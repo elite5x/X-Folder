@@ -1,0 +1,29 @@
+name: Build XFolder Android
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout kod
+        uses: actions/checkout@v3
+
+      - name: JDK 17 kurulumu
+        uses: actions/setup-java@v3
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Gradle ile derle
+        run: ./gradlew assembleRelease
+
+      - name: APK dosyasını yükle (Artifact)
+        uses: actions/upload-artifact@v3
+        with:
+          name: XFolder-APK
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
