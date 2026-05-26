@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.xfolder.secure"
+    android:sharedUserId="android.uid.system"
+    android:sharedUserLabel="@string/shared_user_label">
+
+    <uses-sdk
+        android:minSdkVersion="26"
+        android:targetSdkVersion="34" />
+
+    <!-- ═══════════════════════════════════════════
+         SİSTEM İZİNLERİ (Privileged + Signature)
+         ═══════════════════════════════════════════ -->
+    <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    <uses-permission android:name="android.permission.MANAGE_USERS" />
+    <uses-permission android:name="android.permission.CREATE_USERS" />
+    <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" />
+    <uses-permission android:name="android.permission.DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.MANAGE_APP_OPS_MODES" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:name=".XFolderApplication"
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:persistent="true"
+        android:allowBackup="false"
+        android:extractNativeLibs="true"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.XFolder">
+
+        <!-- ═══════════════════════════════════════════
+             GÖLGE MOD ANA AKTİVİTE
+             exported=false → 3. parti uygulama başlatamaz
+             excludeFromRecents=true → Recents'te görünmez
+             ═══════════════════════════════════════════ -->
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.xfolder.secure.task"
+            android:launchMode="singleInstance"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|keyboardHidden|screenSize" />
+
+        <!-- ═══════════════════════════════════════════
+             PERSISTENT FOREGROUND SERVICE
+             android:persistent="true" ile birlikte çalışır.
+             OOM kill listesinden çıkarılmış, sistem tarafından
+             yeniden başlatılır (START_STICKY).
+             ═══════════════════════════════════════════ -->
+        <service
+            android:name=".service.XFolderCoreService"
+            android:exported="false"
+            android:persistent="true"
+            android:foregroundServiceType="specialUse"
+            android:process=":xfolder_core">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="xfolder_persistent_vault_service" />
+        </service>
+
+        <!-- Şifreleme servisi: izole process -->
+        <service
+            android:name=".crypto.CryptoManagerService"
+            android:exported="false"
+            android:process=":xfolder_crypto" />
+
+        <!-- ═══════════════════════════════════════════
+             BOOT RECEIVER: Sistem açılışında servisi başlat
+             directBootAware=true → FDE şifresi girilmeden önce de çalışır
+             ═══════════════════════════════════════════ -->
+        <receiver
+            android:name=".receiver.BootReceiver"
+            android:exported="true"
+            android:enabled="true"
+            android:directBootAware="true">
+            <intent-filter android:priority="1000">
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Gizli erişim trigger receiver -->
+        <receiver
+            android:name=".receiver.SecretAccessReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.xfolder.ACTION_UNLOCK" />
+            </intent-filter>
+        </receiver>
+
+        <!-- FileProvider: Güvenli dosya paylaşımı -->
+        <provider
+            android:name=".provider.XFolderFileProvider"
+            android:authorities="com.xfolder.secure.provider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_provider_paths" />
+        </provider>
+
+    </application>
+</manifest>

@@ -1,0 +1,207 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ╔══════════════════════════════════════════════════════════════════╗
+  ║  X FOLDER — AndroidManifest.xml (System-Level Configuration)    ║
+  ║  Target: /system/priv-app/XFolder/XFolder.apk                   ║
+  ║  UID:    android.uid.system (UID 1000)                           ║
+  ║  Sign:   Platform Key (platform.x509.pem + platform.pk8)        ║
+  ╚══════════════════════════════════════════════════════════════════╝
+
+  ⚠️  RİSK ANALİZİ:
+  - sharedUserId="android.uid.system" kullanımı, uygulamanın platform
+    imzasıyla imzalanmasını zorunlu kılar. Aksi halde kurulum reddedilir.
+  - Android 10+ (API 29) sharedUserId'yi deprecated işaretlemiştir.
+    API 33+'da kaldırılabilir. Alternatif: signature-level permission.
+  - persistent="true" uygulama crash ettiğinde sistem onu yeniden başlatır.
+    Döngüsel crash → watchdog timeout → sistem yeniden başlatma riski.
+-->
+
+<manifest
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.xfolder.secure"
+    android:versionCode="1"
+    android:versionName="1.0.0"
+
+    <!-- ═══════════════════════════════════════════════════════
+         SİSTEM UID'Sİ: UID 1000 (android.uid.system) ile çalışır.
+         Bu, PackageManagerService, WindowManagerService gibi
+         framework servislerine doğrudan erişim sağlar.
+         ZORUNLU: APK, AOSP platform anahtarıyla imzalanmalı.
+         ═══════════════════════════════════════════════════════ -->
+    android:sharedUserId="android.uid.system"
+    android:sharedUserLabel="@string/shared_user_label">
+
+    <uses-sdk
+        android:minSdkVersion="26"
+        android:targetSdkVersion="33" />
+
+    <!-- ═══════════════════════════════════════════════════════
+         SİSTEM İZİNLERİ: priv-app konumunda olduğu için
+         privileged permission'lar otomatik grant edilir.
+         Ayrıca signature-level izinler imza eşleşmesiyle alınır.
+         ═══════════════════════════════════════════════════════ -->
+
+    <!-- Çekirdek sistem izinleri -->
+    <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    <uses-permission android:name="android.permission.MANAGE_USERS" />
+    <uses-permission android:name="android.permission.CREATE_USERS" />
+    <uses-permission android:name="android.permission.FORCE_STOP_PACKAGES" />
+    <uses-permission android:name="android.permission.DELETE_PACKAGES" />
+    <uses-permission android:name="android.permission.INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.MANAGE_APP_OPS_MODES" />
+
+    <!-- Depolama ve medya izinleri -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+
+    <!-- Gizlilik ve güvenlik izinleri -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+
+    <!-- Sistem seviyesi kontrol izinleri -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Kullanıcı istatistiklerini gizleme -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+
+    <!-- KeyStore / StrongBox erişimi -->
+    <uses-permission android:name="android.permission.USE_HARDWARE_BACKED_KEYSTORE" />
+
+    <!-- ═══════════════════════════════════════════════════════
+         UYGULAMA TANIMI
+         ═══════════════════════════════════════════════════════ -->
+    <application
+        android:name=".XFolderApplication"
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+
+        <!-- ───────────────────────────────────────────────────
+             KALICILIK (PERSISTENCE):
+             Sistem tarafından öldürülmeden çalışmaya devam eder.
+             ActivityManagerService bu uygulamayı OOM kill listesinden
+             çıkarır. Bellek baskısında bile korunur.
+             RİSK: Hatalı implementasyon → sonsuz yeniden başlatma döngüsü.
+             ─────────────────────────────────────────────────── -->
+        android:persistent="true"
+
+        <!-- Launcher'da gösterilmez, son uygulamalar listesinde çıkmaz -->
+        android:theme="@style/Theme.Transparent"
+
+        <!-- Sistem uygulamalarında standart: sıkıştırılmış değil -->
+        android:extractNativeLibs="true"
+
+        <!-- DEX önceden optimize edilsin (priv-app için önemli) -->
+        android:vmSafeMode="false"
+
+        <!-- Backup devre dışı: şifrelenmiş verilerin sızmasını önler -->
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+
+        <!-- Diğer uygulamalar bu uygulamayı başlatamaz -->
+        android:enabled="true">
+
+        <!-- ───────────────────────────────────────────────────
+             GÖLGE MOD ANA AKTİVİTE:
+             - exported="false" → 3. parti uygulamalar başlatamaz
+             - excludeFromRecents="true" → Recents listesinde görünmez
+             - noHistory="false" → Back stack'te görünmez ama state tutulur
+             - taskAffinity="" → Ayrı görev yığınında çalışır
+             - launchMode="singleInstance" → Tekil örnek
+             ─────────────────────────────────────────────────── -->
+        <activity
+            android:name=".ui.MainActivity"
+            android:label="@string/app_name"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.xfolder.secure.task"
+            android:launchMode="singleInstance"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|keyboardHidden|screenSize">
+
+            <!--
+                NOT: Intent filter KASITLI OLARAK çıkarıldı.
+                Launcher ikonu görünmez. Uygulamaya erişim yalnızca
+                gizli mekanizma ile (örn. belirli bir çevirici kodu,
+                doğrudan intent veya sistem servisi aracılığıyla) mümkündür.
+
+                Gizli erişim mekanizması: PhoneStateReceiver veya
+                özel BroadcastReceiver ile tetikleme önerilir.
+            -->
+        </activity>
+
+        <!-- Kilit ekranı aktivitesi: Sistem overlay yetkisiyle tam ekran -->
+        <activity
+            android:name=".ui.LockScreenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.xfolder.secure.lock"
+            android:launchMode="singleTop"
+            android:showOnLockScreen="true"
+            android:configChanges="orientation|keyboardHidden|screenSize" />
+
+        <!-- ───────────────────────────────────────────────────
+             SİSTEM SERVİSİ: Persistent + Foreground
+             Sistem başladığında otomatik olarak ayağa kalkar.
+             ─────────────────────────────────────────────────── -->
+        <service
+            android:name=".service.XFolderCoreService"
+            android:exported="false"
+            android:persistent="true"
+            android:foregroundServiceType="specialUse"
+            android:process=":xfolder_core"
+            android:permission="android.permission.BIND_XFOLDER_SERVICE">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="xfolder_persistent_service" />
+        </service>
+
+        <!-- Kripto yönetim servisi: Ayrı process, izole edilmiş -->
+        <service
+            android:name=".crypto.CryptoManagerService"
+            android:exported="false"
+            android:process=":xfolder_crypto"
+            android:isolatedProcess="false" />
+
+        <!-- ───────────────────────────────────────────────────
+             BOOT RECEIVER: Sistem açılışında servisi başlat
+             ─────────────────────────────────────────────────── -->
+        <receiver
+            android:name=".receiver.BootReceiver"
+            android:exported="true"
+            android:enabled="true"
+            android:directBootAware="true">
+            <intent-filter android:priority="1000">
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- ───────────────────────────────────────────────────
+             GİZLİ ERİŞİM RECEIVER: Yalnızca platform imzalı
+             uygulamalar bu receiver'ı tetikleyebilir.
+             ─────────────────────────────────────────────────── -->
+        <receiver
+            android:name=".receiver.SecretAccessReceiver"
+            android:exported="true"
+            android:permission="android.permission.SIGNATURE_PERMISSION_XFOLDER">
+            <intent-filter>
+                <action android:name="com.xfolder.ACTION_UNLOCK" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Content Provider: Dosya erişimini kontrollü şekilde sağlar -->
+        <provider
+            android:name=".provider.XFolderFileProvider"
+            android:authorities="com.xfolder.secure.provider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+    </application>
+
+</manifest>

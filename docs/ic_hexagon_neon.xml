@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ╔══════════════════════════════════════════════════════════════════╗
+  ║  X FOLDER — hexagon_vector.xml (Futuristic Icon Base)            ║
+  ║  Target: /res/drawable/ic_hexagon_neon.xml                       ║
+  ║  Style:  Neon-Cyan outline, Semi-transparent Cyber-Black fill   ║
+  ╚══════════════════════════════════════════════════════════════════╝
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="110dp"
+    android:viewportWidth="96"
+    android:viewportHeight="110">
+
+    <!-- Hexagonal Path: Start top-center, draw clock-wise -->
+    <!-- Fill color: Dark Cyber-Black with 40% transparency (#66080808) -->
+    <!-- Stroke color: Pure Neon-Cyan (#00F0FF) -->
+    <path
+        android:pathData="M48,2 L90,26 L90,74 L48,98 L6,74 L6,26 Z"
+        android:fillColor="#66080808"
+        android:strokeColor="#00F0FF"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+        
+    <!-- Subtle Inner Hexagon Accent (Cybernetic Hologram Look) -->
+    <path
+        android:pathData="M48,12 L80,30 L80,70 L48,88 L16,70 L16,30 Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#3300F0FF"
+        android:strokeWidth="1.0"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -1,0 +1,18 @@
+# Gradle build outputs
+build/
+.gradle/
+
+# IDE files
+.idea/
+*.iml
+.cxx/
+local.properties
+
+# Secrets, Keys, Certificates and Signatures (Strict Exclusion)
+*.apk
+*.keystore
+*.jks
+*.pem
+*.pk8
+*.der
+*platform.*

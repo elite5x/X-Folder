@@ -1,0 +1,9 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. -->
+    <style name="Theme.XFolder" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Customize your light theme here. -->
+        <item name="colorPrimary">#00F0FF</item>
+        <item name="android:windowBackground">#08080A</item>
+        <item name="android:statusBarColor">#08080A</item>
+    </style>
+</resources>

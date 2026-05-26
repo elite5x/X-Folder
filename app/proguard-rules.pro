@@ -1,0 +1,4 @@
+-dontwarn net.sqlcipher.**
+-keep class net.sqlcipher.** { *; }
+-keep class androidx.sqlite.db.** { *; }
+-keep class androidx.room.** { *; }

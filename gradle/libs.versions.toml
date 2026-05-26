@@ -1,0 +1,100 @@
+[versions]
+# Android & Kotlin
+agp                 = "8.4.0"
+kotlin              = "1.9.24"
+kapt                = "1.9.24"
+
+# AndroidX Core
+coreKtx             = "1.13.1"
+appcompat           = "1.7.0"
+material            = "1.12.0"
+constraintlayout    = "2.1.4"
+activity            = "1.9.0"
+fragment            = "1.7.1"
+lifecycle           = "2.8.2"
+work                = "2.9.0"
+
+# Dependency Injection (Hilt)
+hilt                = "2.51.1"
+
+# Database — SQLCipher + Room
+sqlcipher           = "4.5.6"
+room                = "2.6.1"
+sqlite              = "2.4.0"
+
+# Biometric & Security
+biometric           = "1.2.0-alpha05"
+security            = "1.1.0-alpha06"
+tink                = "1.13.0"
+
+# Coroutines & Flow
+coroutines          = "1.8.1"
+
+# Serialization
+gson                = "2.11.0"
+
+# Testing
+junit               = "4.13.2"
+junitExt            = "1.1.5"
+espresso            = "3.5.1"
+
+[libraries]
+# AndroidX Core
+androidx-core-ktx           = { group = "androidx.core",            name = "core-ktx",                 version.ref = "coreKtx" }
+androidx-appcompat          = { group = "androidx.appcompat",       name = "appcompat",                version.ref = "appcompat" }
+material                    = { group = "com.google.android.material", name = "material",               version.ref = "material" }
+androidx-constraintlayout   = { group = "androidx.constraintlayout", name = "constraintlayout",        version.ref = "constraintlayout" }
+androidx-activity-ktx       = { group = "androidx.activity",        name = "activity-ktx",             version.ref = "activity" }
+androidx-fragment-ktx       = { group = "androidx.fragment",        name = "fragment-ktx",             version.ref = "fragment" }
+
+# Lifecycle
+androidx-lifecycle-viewmodel= { group = "androidx.lifecycle",       name = "lifecycle-viewmodel-ktx",  version.ref = "lifecycle" }
+androidx-lifecycle-runtime  = { group = "androidx.lifecycle",       name = "lifecycle-runtime-ktx",    version.ref = "lifecycle" }
+androidx-lifecycle-service  = { group = "androidx.lifecycle",       name = "lifecycle-service",        version.ref = "lifecycle" }
+
+# WorkManager
+androidx-work-runtime       = { group = "androidx.work",            name = "work-runtime-ktx",         version.ref = "work" }
+
+# DI — Hilt
+hilt-android                = { group = "com.google.dagger",        name = "hilt-android",             version.ref = "hilt" }
+hilt-compiler               = { group = "com.google.dagger",        name = "hilt-compiler",            version.ref = "hilt" }
+
+# ─────────────────────────────────────────────
+# DATABASE — SQLCipher (Hardware AES-256 CBC)
+# SQLCipher Community Edition ücretsiz ve açık kaynaklıdır.
+# AES-256 şifreleme, HMAC-SHA512 doğrulama ve PBKDF2 key türetimini destekler.
+# ─────────────────────────────────────────────
+sqlcipher                   = { group = "net.zetetic",              name = "sqlcipher-android",        version.ref = "sqlcipher" }
+androidx-sqlite             = { group = "androidx.sqlite",          name = "sqlite-ktx",               version.ref = "sqlite" }
+
+# Room ORM (SQLCipher entegrasyonlu)
+room-runtime                = { group = "androidx.room",            name = "room-runtime",             version.ref = "room" }
+room-ktx                    = { group = "androidx.room",            name = "room-ktx",                 version.ref = "room" }
+room-compiler               = { group = "androidx.room",            name = "room-compiler",            version.ref = "room" }
+
+# ─────────────────────────────────────────────
+# GÜVENLİK — Biometric & Crypto
+# ─────────────────────────────────────────────
+androidx-biometric          = { group = "androidx.biometric",       name = "biometric-ktx",            version.ref = "biometric" }
+androidx-security-crypto    = { group = "androidx.security",        name = "security-crypto-ktx",      version.ref = "security" }
+# Google Tink: Yüksek seviyeli kriptografi abstraction katmanı
+# AES-GCM, ChaCha20-Poly1305, RSA-OAEP gibi donanım-hızlandırmalı şifrelemeler
+tink-android                = { group = "com.google.crypto.tink",  name = "tink-android",             version.ref = "tink" }
+
+# Coroutines
+kotlinx-coroutines-android  = { group = "org.jetbrains.kotlinx",   name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+kotlinx-coroutines-core     = { group = "org.jetbrains.kotlinx",   name = "kotlinx-coroutines-core",  version.ref = "coroutines" }
+
+# Serialization
+gson                        = { group = "com.google.code.gson",    name = "gson",                     version.ref = "gson" }
+
+# Testing
+junit                       = { group = "junit",                   name = "junit",                    version.ref = "junit" }
+androidx-junit              = { group = "androidx.test.ext",       name = "junit",                    version.ref = "junitExt" }
+androidx-espresso-core      = { group = "androidx.test.espresso",  name = "espresso-core",            version.ref = "espresso" }
+
+[plugins]
+android-application         = { id = "com.android.application",    version.ref = "agp" }
+kotlin-android              = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-kapt                 = { id = "org.jetbrains.kotlin.kapt",  version.ref = "kapt" }
+hilt-android                = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }

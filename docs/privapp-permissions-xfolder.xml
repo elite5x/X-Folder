@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ╔══════════════════════════════════════════════════════════════════╗
+  ║  X FOLDER — privapp-permissions-com.xfolder.secure.xml           ║
+  ║  Target: /system/etc/permissions/privapp-permissions-xfolder.xml ║
+  ║  Fayda:  Sistem UID'si ile priv-app dizininde çalışan uygulamanın║
+  ║          yetkilendirme doğrulaması sırasında çökmelerini önler.  ║
+  ╚══════════════════════════════════════════════════════════════════╝
+-->
+<permissions>
+    <privapp-permissions package="com.xfolder.secure">
+        <!-- Kritik framework izinlerinin whiteliste eklenmesi -->
+        <permission name="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <permission name="android.permission.MANAGE_USERS" />
+        <permission name="android.permission.CREATE_USERS" />
+        <permission name="android.permission.FORCE_STOP_PACKAGES" />
+        <permission name="android.permission.DELETE_PACKAGES" />
+        <permission name="android.permission.INSTALL_PACKAGES" />
+        <permission name="android.permission.MANAGE_APP_OPS_MODES" />
+        <permission name="android.permission.PACKAGE_USAGE_STATS" />
+        <permission name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    </privapp-permissions>
+</permissions>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- İzole dosya yollarının tanımları -->
+    <files-path name="secured_files" path="secured/" />
+    <cache-path name="secured_cache" path="secured_temp/" />
+</paths>
