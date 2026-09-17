@@ -45,7 +45,7 @@ class OtaManager @Inject constructor(
         private const val USER_AGENT = "XVault-OTA/1.0"
     }
 
-    enum Stage {
+    enum class Stage {
         DOWNLOAD_MANIFEST,
         CHECK_VERSION,
         DOWNLOAD_PAYLOAD,

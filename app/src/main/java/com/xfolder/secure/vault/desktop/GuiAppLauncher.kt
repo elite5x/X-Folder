@@ -9,7 +9,7 @@ import kotlinx.coroutines.withContext
 /**
  * X-Vault Masaüstü — başlatma hata kodları.
  */
-enum LaunchError(val code: Int, val message: String) {
+enum class LaunchError(val code: Int, val message: String) {
     SANDBOX_MISSING(1, "sandbox kurulu değil"),
     BACKEND_MISSING(2, "sandbox çalıştırıcısı bulunamadı"),
     DISPLAY_NOT_READY(3, "X11 ekranı hazır değil"),

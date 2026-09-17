@@ -46,7 +46,7 @@ data class DisplayEndpoint(
 }
 
 /** Ekran hata kodları (arayüz mesajlarıyla birlikte). */
-enum DisplayError(val code: Int, val message: String) {
+enum class DisplayError(val code: Int, val message: String) {
     BACKEND_UNAVAILABLE(1, "X11 arka ucu kullanılamıyor"),
     PROVIDER_MISSING(2, "X11 sağlayıcı uygulaması kurulu değil"),
     SPAWN_FAILED(3, "X11 sunucusu başlatılamadı"),

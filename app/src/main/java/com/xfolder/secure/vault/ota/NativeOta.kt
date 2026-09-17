@@ -58,6 +58,14 @@ internal object NativeOta {
     }
 
     /**
+     * OTA çekirdeğini başlatır: JNI kaydı (self-bootstrap) + kripto arka ucu.
+     * JNI isim-kuralıyla çözümlenir (`jni_ota.cpp`).
+     * @return [OtaStatus] kodu ([OtaStatus.OK] = başarılı).
+     */
+    @Throws(OtaException::class)
+    external fun nativeOtaInit(): Int
+
+    /**
      * Zarfı parse edip Ed25519 imzasını doğrular; politika UYGULAMAZ
      * (sürüm kararı çağıranındır — örn. yükü indirmeden erken eleme).
      * @return doğrulanmış zarf bilgisi. Hata: null + [OtaException].

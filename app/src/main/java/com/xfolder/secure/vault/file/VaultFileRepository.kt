@@ -16,7 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Dosya türü (simge + açılış-davranışı seçimi). */
-enum VaultKind {
+enum class VaultKind {
     DIRECTORY,
     ENCRYPTED,
     DESKTOP_APP,

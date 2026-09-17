@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 @HiltViewModel
 class WindowManagerViewModel @Inject constructor() : ViewModel() {
 
-    enum VaultScreen {
+    enum class VaultScreen {
         TERMINAL,
         DESKTOP,
         FILES,
