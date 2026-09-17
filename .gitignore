@@ -16,3 +16,4 @@ local.properties
 *.pk8
 *.der
 *platform.*
+__pycache__/

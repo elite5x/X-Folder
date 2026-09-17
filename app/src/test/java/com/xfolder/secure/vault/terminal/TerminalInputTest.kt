@@ -1,0 +1,74 @@
+package com.xfolder.secure.vault.terminal
+
+import com.xfolder.secure.vault.desktop.SandboxConfig
+import com.xfolder.secure.vault.terminal.ui.applyKeyModifiers
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/**
+ * X-Vault Terminal — tuş-dönüşümü + kabuk-kurucu testleri (saf JVM).
+ */
+class TerminalInputTest {
+
+    @Test
+    fun `ctrl donusumu`() {
+        assertEquals("\u0003", applyKeyModifiers("c", ctrl = true, alt = false))
+        assertEquals("\u0003", applyKeyModifiers("C", ctrl = true, alt = false))
+        assertEquals("\u001B", applyKeyModifiers("[", ctrl = true, alt = false))
+        assertEquals("\u0000", applyKeyModifiers(" ", ctrl = true, alt = false))
+        assertEquals("\u007F", applyKeyModifiers("?", ctrl = true, alt = false))
+        assertEquals("1", applyKeyModifiers("1", ctrl = true, alt = false))
+    }
+
+    @Test
+    fun `alt ve birlesik donusum`() {
+        assertEquals("\u001Bf", applyKeyModifiers("f", ctrl = false, alt = true))
+        assertEquals("\u001B\u0003", applyKeyModifiers("c", ctrl = true, alt = true))
+        assertEquals("ab", applyKeyModifiers("ab", ctrl = false, alt = false))
+    }
+
+    @Test
+    fun `distro kabuk argv`() {
+        val config = SandboxConfig(
+            distroName = "debian",
+            rootfsDir = File("/r"),
+            guestHomeDir = File("/r/root"),
+            extraBinds = listOf("/s" to "/d"),
+        )
+        val spec = defaultShellSpec(
+            config,
+            display = ":0",
+            extraBinds = listOf("/h/x11/X0" to "/tmp/.X11-unix/X0"),
+        )!!
+        assertEquals(
+            listOf(
+                "proot-distro", "login", "debian",
+                "--bind", "/h/x11/X0:/tmp/.X11-unix/X0",
+                "--bind", "/s:/d",
+            ),
+            spec.argv,
+        )
+        assertEquals("xterm-256color", spec.env["TERM"])
+        assertEquals(":0", spec.env["DISPLAY"])
+        assertEquals("/r", spec.cwd)
+    }
+
+    @Test
+    fun `dogrudan kabuk ve eksik-ikili`() {
+        val config = SandboxConfig(
+            distroName = "d",
+            rootfsDir = File("/r"),
+            guestHomeDir = File("/r/root"),
+            useDirectProot = true,
+            directProotBinary = File("/h/proot"),
+        )
+        val spec = defaultShellSpec(config)!!
+        assertEquals(
+            listOf("/h/proot", "-r", "/r", "-w", "/", "/bin/bash", "--login"),
+            spec.argv,
+        )
+        assertNull(defaultShellSpec(config.copy(directProotBinary = null)))
+    }
+}

@@ -1,0 +1,541 @@
+package com.xfolder.secure.vault.file
+
+import android.content.Context
+import com.xfolder.secure.vault.crypto.VaultCrypto
+import com.xfolder.secure.vault.crypto.VaultException
+import com.xfolder.secure.vault.desktop.DesktopApp
+import com.xfolder.secure.vault.desktop.DesktopEntryParser
+import com.xfolder.secure.vault.desktop.GuiIconResolver
+import com.xfolder.secure.vault.desktop.SandboxConfig
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.nio.file.Files
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Dosya türü (simge + açılış-davranışı seçimi). */
+enum VaultKind {
+    DIRECTORY,
+    ENCRYPTED,
+    DESKTOP_APP,
+    SCRIPT,
+    TEXT,
+    IMAGE,
+    OTHER,
+}
+
+/** Ada göre tür sezimi (saf — test edilir). */
+fun kindOf(name: String, isDir: Boolean): VaultKind {
+    if (isDir) return VaultKind.DIRECTORY
+    val lower = name.lowercase()
+    return when {
+        lower.endsWith(".xvf1") -> VaultKind.ENCRYPTED
+        lower.endsWith(".desktop") -> VaultKind.DESKTOP_APP
+        lower.endsWith(".sh") || lower.endsWith(".py") || lower.endsWith(".bash") -> VaultKind.SCRIPT
+        lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".log") ||
+            lower.endsWith(".json") || lower.endsWith(".xml") || lower.endsWith(".conf") ||
+            lower.endsWith(".cfg") || lower.endsWith(".ini") || lower.endsWith(".list") -> VaultKind.TEXT
+        lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
+            lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".bmp") -> VaultKind.IMAGE
+        else -> VaultKind.OTHER
+    }
+}
+
+/** Gezgin konumu: şifreli kasa ya da sandbox konuk-yolu. */
+sealed interface BrowserLocation {
+    data object Vault : BrowserLocation
+    data class Sandbox(val guestPath: String) : BrowserLocation
+}
+
+/**
+ * Konuk-yolu normalleştirme (saf — test edilir).
+ * `.` yutulur, `..` kökte takılır (YUKARI KAÇIŞ YOK); mutlak-parça
+ * tabanı sıfırlar (standart yol-birleştirme anlami).
+ */
+fun normalizeGuestPath(base: String, segment: String?): String {
+    val parts = ArrayDeque<String>()
+    fun push(p: String) {
+        for (seg in p.split('/')) {
+            when {
+                seg.isEmpty() || seg == "." -> Unit
+                seg == ".." -> if (parts.isNotEmpty()) parts.removeLast()
+                else -> parts.addLast(seg)
+            }
+        }
+    }
+    push(base)
+    if (segment != null) {
+        if (segment.startsWith('/')) parts.clear()
+        push(segment)
+    }
+    return "/" + parts.joinToString("/")
+}
+
+/**
+ * Alt-dizine iniş (saf — test edilir; kanonik-hapsetmeli).
+ * Kaçış/dosya/bozuk-ad → null. rootfs-içi symlinkler serbesttir
+ * (modern debian `/bin → usr/bin`).
+ */
+fun childSandboxLocation(
+    config: SandboxConfig,
+    parent: BrowserLocation.Sandbox,
+    name: String,
+): BrowserLocation.Sandbox? {
+    if (name.isEmpty() || name == "." || name == ".." || '/' in name || '\\' in name) {
+        return null
+    }
+    val next = normalizeGuestPath(parent.guestPath, name)
+    val dir = if (next == "/") {
+        config.rootfsDir
+    } else {
+        config.guestToHost(next) ?: return null
+    }
+    return try {
+        val rootCanon = config.rootfsDir.canonicalPath
+        val dirCanon = dir.canonicalPath
+        val inside = dirCanon == rootCanon || dirCanon.startsWith("$rootCanon/")
+        if (inside && dir.isDirectory) BrowserLocation.Sandbox(next) else null
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** Kasa dosya-adı temizliği (saf — test edilir). */
+internal fun sanitizeFileName(displayName: String): String {
+    val base = displayName.substringAfterLast('/').substringAfterLast('\\')
+        .trim().trim('.')
+    if (base.isEmpty()) return ""
+    val sb = StringBuilder(base.length)
+    for (c in base) {
+        sb.append(if (c.isLetterOrDigit() || c in "._- +(),") c else '_')
+    }
+    val t = sb.toString().trim().trim('.')
+    if (t.isEmpty()) return ""
+    return t.take(64).trimEnd('.').ifEmpty { "dosya" }
+}
+
+/** POSIX tek-tırnak alıntısı (saf — test edilir). */
+internal fun shellQuote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
+
+/** Betik-çalıştırma satırı: `cd <dizin> && <koşucu> <dosya>` (saf). */
+internal fun buildRunCommand(guestDir: String, fileName: String): String {
+    val runner = when {
+        fileName.endsWith(".py") -> "python3"
+        fileName.endsWith(".sh") -> "sh"
+        else -> null
+    }
+    val cd = "cd ${shellQuote(guestDir)}"
+    return if (runner != null) {
+        "$cd && $runner ${shellQuote(fileName)}"
+    } else {
+        "$cd && ./${shellQuote(fileName)}"
+    }
+}
+
+/**
+ * XVF1 başlık-önizlemesi (SADECE GÖRÜNTÜLEME — yetkili doğrulama
+ * çözme-anında `VaultFileFormat.parseHeader` ile yapılır).
+ * @return açık-veri boyutu ya da tanınamazsa null.
+ */
+internal fun peekXvf1PlainLen(prefix: ByteArray): Long? {
+    if (prefix.size < 12) return null
+    if (prefix[0] != 'X'.code.toByte() || prefix[1] != 'V'.code.toByte() ||
+        prefix[2] != 'F'.code.toByte() || prefix[3] != '1'.code.toByte()
+    ) {
+        return null
+    }
+    fun u16(i: Int): Int =
+        ((prefix[i].toInt() and 0xFF) shl 8) or (prefix[i + 1].toInt() and 0xFF)
+    if (u16(4) != 1) return null
+    val aliasLen = u16(8)
+    if (aliasLen <= 0 || aliasLen > 256) return null
+    val wrappedOff = 10 + aliasLen
+    if (prefix.size < wrappedOff + 2) return null
+    val wrappedLen = u16(wrappedOff)
+    if (wrappedLen < 28 || wrappedLen > 4096) return null
+    val plainOff = wrappedOff + 2 + wrappedLen + 12
+    if (prefix.size < plainOff + 8) return null
+    var v = 0L
+    for (i in 0 until 8) v = (v shl 8) or (prefix[plainOff + i].toLong() and 0xFF)
+    return if (v < 0) null else v
+}
+
+/** Liste satırı (ölümsüz). */
+data class VaultEntry(
+    val name: String,
+    val location: BrowserLocation,
+    val isDir: Boolean,
+    val size: Long,
+    val kind: VaultKind,
+    val extra: String? = null,
+)
+
+/**
+ * RAM'deki belge (izole izleyiciye verilir).
+ * Baytlar memfd'den okunmuştur — açık-veri DİSKE YAZILMAMIŞTIR.
+ * Düz sınıf (data değil): `ByteArray` değer-anlami taşımaz.
+ */
+class RamDocument(
+    val name: String,
+    val kind: VaultKind,
+    val bytes: ByteArray,
+    val fullSize: Long,
+    val truncated: Boolean,
+)
+
+/**
+ * X-Vault Dosya Yöneticisi — kasa + sandbox deposu (tekil).
+ *
+ *  - Kasa (`files/vault/*.xvf1`): şifreli blob listesi; açılış
+ *    `decryptToRam` → memfd → [RamDocument] (açık-veri RAM'dedir).
+ *  - Sandbox (`<rootfs>/…`): konuk dosya-gezgini; TÜM yollar kanonik
+ *    hapsetmelidir (symlink kaçışı dahil — [confinedGuestFile]).
+ *  - İçe-aktarma: harici bayt → `VaultCrypto.encrypt` → `.xvf1`.
+ *
+ * Silme YALNIZCA `File.delete()` ile yapılır (dolu-dizin/symlink
+ * özyinelemesi YOK — `deleteRecursively` kasıtlı yasak).
+ */
+@Singleton
+class VaultFileRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val config: SandboxConfig,
+    private val crypto: VaultCrypto,
+) {
+
+    companion object {
+        const val MAX_IMPORT_BYTES: Long = 64L * 1024L * 1024L
+        const val MAX_VIEWER_BYTES: Long = 8L * 1024L * 1024L
+        private const val MAX_LIST_ENTRIES = 2_000
+        private const val HEADER_PEEK_BYTES = 16 * 1024
+        private const val MAX_DESKTOP_BYTES = 256 * 1024
+    }
+
+    val vaultDir: File
+        get() = File(context.filesDir, "vault")
+
+    suspend fun list(location: BrowserLocation): List<VaultEntry> =
+        withContext(Dispatchers.IO) {
+            when (location) {
+                is BrowserLocation.Vault -> listVault()
+                is BrowserLocation.Sandbox -> listSandbox(location.guestPath)
+            }
+        }
+
+    fun parentOf(location: BrowserLocation): BrowserLocation? =
+        when (location) {
+            is BrowserLocation.Vault -> null
+            is BrowserLocation.Sandbox -> {
+                val parent = normalizeGuestPath(location.guestPath, "..")
+                if (parent == location.guestPath) null else BrowserLocation.Sandbox(parent)
+            }
+        }
+
+    /**
+     * Alt-dizine iniş (kanonik-hapsetmeli; kaçış/dosya → null).
+     * rootfs-içi symlinkler serbesttir (modern debian `/bin → usr/bin`).
+     */
+    fun childLocation(parent: BrowserLocation.Sandbox, name: String): BrowserLocation.Sandbox? =
+        childSandboxLocation(config, parent, name)
+
+    /**
+     * Harici baytı şifreleyip kasaya alır.
+     * @throws VaultException kripto/sınır arızasında.
+     */
+    @Throws(VaultException::class)
+    suspend fun importToVault(displayName: String, bytes: ByteArray): VaultEntry =
+        withContext(Dispatchers.IO) {
+            if (bytes.size.toLong() > MAX_IMPORT_BYTES) {
+                throw VaultException(
+                    com.xfolder.secure.vault.crypto.VaultStatus.TOO_LARGE,
+                    "içe-aktarma sınırı aşıldı: ${bytes.size}",
+                )
+            }
+            val safe = sanitizeFileName(displayName).ifEmpty { "dosya" }
+            val stored = "$safe-${System.currentTimeMillis()}.xvf1"
+            val blob = crypto.encrypt(bytes)
+            val dir = vaultDir.apply { mkdirs() }
+            val dest = File(dir, stored)
+            dest.writeBytes(blob)
+            VaultEntry(
+                name = stored,
+                location = BrowserLocation.Vault,
+                isDir = false,
+                size = blob.size.toLong(),
+                kind = VaultKind.ENCRYPTED,
+                extra = "açık ${formatSize(bytes.size.toLong())}",
+            )
+        }
+
+    /**
+     * Kasa dosyasını RAM'de açar (memfd → [RamDocument]).
+     * @throws VaultException okuma/çözme arızasında.
+     */
+    @Throws(VaultException::class)
+    suspend fun openVaultFile(entry: VaultEntry): RamDocument =
+        withContext(Dispatchers.IO) {
+            requireValidStoredName(entry.name)
+            val f = File(vaultDir, entry.name)
+            if (!f.isFile || f.length() > MAX_IMPORT_BYTES + 8192) {
+                throw VaultException(
+                    com.xfolder.secure.vault.crypto.VaultStatus.TOO_LARGE,
+                    "kasa dosyası açılamaz: ${entry.name}",
+                )
+            }
+            val blob = f.readBytes()
+            crypto.decryptToRam(blob).use { ram ->
+                val display = entry.name.removeSuffix(".xvf1")
+                val kind = kindOf(display, false)
+                readRamCapped(ram, display, kind)
+            }
+        }
+
+    /**
+     * Sandbox dosyasını izleyiciye okur (hapsetmeli, tavanlı).
+     * @return null: yol kaçışı/kayıp dosya.
+     */
+    suspend fun readSandboxFile(guestPath: String, name: String): RamDocument? =
+        withContext(Dispatchers.IO) {
+            val f = confinedGuestFile(guestPath, name) ?: return@withContext null
+            val len = try {
+                f.length()
+            } catch (_: Exception) {
+                return@withContext null
+            }
+            if (len < 0 || len > MAX_VIEWER_BYTES * 8) return@withContext null
+            val cap = MAX_VIEWER_BYTES.coerceAtMost(len.coerceAtLeast(0))
+            val bytes = try {
+                f.inputStream().use { stream -> readCapped(stream, cap) }
+            } catch (_: Exception) {
+                return@withContext null
+            }
+            RamDocument(name, kindOf(name, false), bytes, len, len > bytes.size)
+        }
+
+    /** `.desktop` dosyasını başlatılabilir uygulamaya çevirir (null: bozuk). */
+    suspend fun readDesktopApp(guestPath: String, name: String): DesktopApp? =
+        withContext(Dispatchers.IO) {
+            val f = confinedGuestFile(guestPath, name) ?: return@withContext null
+            val len = try {
+                f.length()
+            } catch (_: Exception) {
+                return@withContext null
+            }
+            if (len <= 0 || len > MAX_DESKTOP_BYTES) return@withContext null
+            val text = try {
+                f.readText(Charsets.UTF_8)
+            } catch (_: Exception) {
+                return@withContext null
+            }
+            val e = DesktopEntryParser.parse(text, name) ?: return@withContext null
+            DesktopApp(
+                id = "fm:$guestPath/$name",
+                name = e.name,
+                comment = e.comment,
+                execArgv = e.execArgv,
+                iconFile = GuiIconResolver.resolve(e.icon, config),
+                categories = e.categories,
+                terminalApp = e.terminalApp,
+                sourceName = name,
+            )
+        }
+
+    /**
+     * Silme: YALNIZCA düz-dosya + `File.delete()`.
+     * Dizinler reddedilir (v1 — özyineleme yok).
+     */
+    suspend fun delete(entry: VaultEntry): Boolean =
+        withContext(Dispatchers.IO) {
+            if (entry.isDir) return@withContext false
+            try {
+                when (val loc = entry.location) {
+                    is BrowserLocation.Vault -> {
+                        requireValidStoredName(entry.name)
+                        File(vaultDir, entry.name).delete()
+                    }
+                    is BrowserLocation.Sandbox -> {
+                        val f = confinedGuestFile(loc.guestPath, entry.name)
+                            ?: return@withContext false
+                        if (!f.isFile) return@withContext false
+                        f.delete()
+                    }
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+    // ─────────────────────────────────────────────
+    //  İç yardımcılar
+    // ─────────────────────────────────────────────
+
+    private fun listVault(): List<VaultEntry> {
+        val dir = vaultDir
+        try {
+            dir.mkdirs()
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val files = try {
+            dir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".xvf1") }
+                ?.sortedBy { it.name.lowercase() }
+                ?: emptyList()
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return files.take(MAX_LIST_ENTRIES).map { f ->
+            VaultEntry(
+                name = f.name,
+                location = BrowserLocation.Vault,
+                isDir = false,
+                size = safeLength(f),
+                kind = VaultKind.ENCRYPTED,
+                extra = peekPlainText(f),
+            )
+        }
+    }
+
+    private fun listSandbox(guestPath: String): List<VaultEntry> {
+        val loc = BrowserLocation.Sandbox(normalizeGuestPath("/", guestPath))
+        val dir = if (loc.guestPath == "/") {
+            config.rootfsDir
+        } else {
+            config.guestToHost(loc.guestPath) ?: return emptyList()
+        }
+        val files = try {
+            dir.listFiles()
+                ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+                ?: emptyList()
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return files.take(MAX_LIST_ENTRIES).map { f ->
+            val link = try {
+                Files.isSymbolicLink(f.toPath())
+            } catch (_: Exception) {
+                false
+            }
+            // Bağlantılar izlenir (debian `/bin → usr/bin`); kaçış-güvenliği
+            // iniş-anında kanonik-içerme ile sağlanır (childLocation).
+            val isDir = f.isDirectory
+            VaultEntry(
+                name = f.name,
+                location = loc,
+                isDir = isDir,
+                size = if (isDir) 0 else safeLength(f),
+                kind = kindOf(f.name, isDir),
+                extra = if (link) "bağlantı" else desktopDisplayName(f),
+            )
+        }
+    }
+
+    /** `.desktop` görünen-adı (liste zenginleştirmesi; arızada null). */
+    private fun desktopDisplayName(f: File): String? {
+        if (!f.name.endsWith(".desktop")) return null
+        return try {
+            if (!f.isFile || f.length() > MAX_DESKTOP_BYTES || f.length() <= 0) return null
+            val e = DesktopEntryParser.parse(f.readText(Charsets.UTF_8), f.name)
+                ?: return null
+            e.name.takeIf { it != f.name }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** XVF1 açık-boyut önizlemesi (`açık 12 KB` ya da null). */
+    private fun peekPlainText(f: File): String? {
+        return try {
+            if (!f.isFile || f.length() <= 0) return null
+            val n = HEADER_PEEK_BYTES.toLong().coerceAtMost(f.length()).toInt()
+            val prefix = ByteArray(n)
+            var off = 0
+            f.inputStream().use { stream ->
+                while (off < n) {
+                    val r = stream.read(prefix, off, n - off)
+                    if (r < 0) break
+                    off += r
+                }
+            }
+            val plain = peekXvf1PlainLen(prefix.copyOf(off)) ?: return null
+            "açık ${formatSize(plain)}"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Hapsetmeli konuk-dosyası çözümleme: ad-temizliği + kanonik-içerme.
+     * rootfs-dışı hedef (symlink kaçışı dahil) → null.
+     */
+    private fun confinedGuestFile(guestPath: String, name: String): File? {
+        if (name.isEmpty() || name == "." || name == ".." || '/' in name || '\\' in name) {
+            return null
+        }
+        val next = normalizeGuestPath(guestPath, name)
+        val f = config.guestToHost(next) ?: return null
+        return try {
+            val rootCanon = config.rootfsDir.canonicalPath
+            val canon = f.canonicalPath
+            val inside = canon == rootCanon || canon.startsWith("$rootCanon/")
+            if (inside && f.isFile) f else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun requireValidStoredName(name: String) {
+        require(name.isNotEmpty() && '/' !in name && '\\' !in name && name != "." && name != "..") {
+            "geçersiz kasa adı"
+        }
+    }
+
+    private fun safeLength(f: File): Long =
+        try {
+            f.length().coerceAtLeast(0)
+        } catch (_: Exception) {
+            0
+        }
+
+    private fun readRamCapped(
+        ram: com.xfolder.secure.vault.crypto.SecureRamFile,
+        display: String,
+        kind: VaultKind,
+    ): RamDocument {
+        val full = ram.sizeBytes.coerceAtLeast(0)
+        return if (full <= MAX_VIEWER_BYTES) {
+            RamDocument(display, kind, ram.copyToHeap(), full, false)
+        } else {
+            val bytes = ram.openInputStream().use { stream ->
+                readCapped(stream, MAX_VIEWER_BYTES)
+            }
+            RamDocument(display, kind, bytes, full, true)
+        }
+    }
+
+    private fun readCapped(stream: java.io.InputStream, cap: Long): ByteArray {
+        val out = java.io.ByteArrayOutputStream(cap.coerceAtMost(1024 * 1024).toInt().coerceAtLeast(1024))
+        val buf = ByteArray(32 * 1024)
+        var remaining = cap
+        while (remaining > 0) {
+            val r = stream.read(buf, 0, buf.size.toLong().coerceAtMost(remaining).toInt())
+            if (r < 0) break
+            out.write(buf, 0, r)
+            remaining -= r
+        }
+        return out.toByteArray()
+    }
+
+    companion object {
+        fun formatSize(bytes: Long): String {
+            val b = bytes.coerceAtLeast(0)
+            return when {
+                b < 1024 -> "$b B"
+                b < 1024 * 1024 -> "${(b + 512) / 1024} KB"
+                b < 1024 * 1024 * 1024 -> "${(b + 512 * 1024) / (1024 * 1024)} MB"
+                else -> "${(b + 512 * 1024 * 1024) / (1024 * 1024 * 1024)} GB"
+            }
+        }
+    }
+}

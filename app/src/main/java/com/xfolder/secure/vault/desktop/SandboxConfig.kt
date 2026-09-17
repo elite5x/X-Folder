@@ -1,0 +1,79 @@
+package com.xfolder.secure.vault.desktop
+
+import java.io.File
+
+/**
+ * X-Vault Masaüstü — PRoot sandbox yapılandırması (saf `java.io` mantığı).
+ *
+ * İki çalıştırma kipi desteklenir:
+ *  1. **proot-distro kipi** (varsayılan): `proot-distro login <dağıtım> --
+ *     <komut>` önekiyle çalıştırma. Bağlamalar `--bind host:konuk`
+ *     bayraklarıyla öneke eklenir.
+ *  2. **Doğrudan proot kipi** ([useDirectProot]): paketlenmiş `proot`
+ *     ikilisi `-r <rootfs> -b …` ile çağrılır (proot-distro betiği yoksa).
+ *
+ * Tüm konuk-mutlak yollar ([guestToHost]) rootfs içine hapsedilir: `..`
+ * bileşeni içeren yol reddedilir (dizin-kaşışı yok).
+ */
+data class SandboxConfig(
+    /** Dağıtım adı (örn. `debian`); yalnızca proot-distro kipinde kullanılır. */
+    val distroName: String = "debian",
+    /** Konuk kök dosya sistemi (`/` karşılığı, host tarafı). */
+    val rootfsDir: File,
+    /** Konuk ev dizini (host tarafı karşılığı, örn. `<rootfs>/root`). */
+    val guestHomeDir: File,
+    /** Konuk komutunun önüne eklenen giriş öneki (kabuk YOK, argv dizisi). */
+    val loginPrefix: List<String> = listOf("proot-distro", "login", distroName),
+    /** Doğrudan kipte kullanılacak `proot` ikilisi (host yolu). */
+    val directProotBinary: File? = null,
+    /** true ise [directProotBinary] kullanılır, [loginPrefix] yoksayılır. */
+    val useDirectProot: Boolean = false,
+    /**
+     * Harici X11 sağlayıcı uygulama paketi (örn. Termux-X11 tabanlı).
+     * null ise gömülü sunucu beklenir ([EmbeddedX11Backend] stub'u
+     * fail-closed hata verir — bkz. `docs/MODULE_DESKTOP_GUI.md`).
+     */
+    val x11ProviderPackage: String? = null,
+    /** Ek bağlamalar: (hostYolu → konukYolu) çiftleri. */
+    val extraBinds: List<Pair<String, String>> = emptyList(),
+) {
+
+    /** İzlenen uygulama dizinleri: sistem + kullanıcı (sıralama önemli). */
+    fun applicationsDirs(): List<File> = listOf(
+        File(rootfsDir, "usr/share/applications"),
+        File(guestHomeDir, ".local/share/applications"),
+    )
+
+    /** En azından kök dizin mevcutsa sandbox "kurulu" sayılır. */
+    fun isInstalled(): Boolean = try {
+        rootfsDir.isDirectory
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Konuk-mutlak yolu (`/usr/bin/x`) host `File` karşılığına çevirir.
+     * `..` bileşeni, göreli yol veya boş girdi → null (red).
+     */
+    fun guestToHost(guestAbsPath: String): File? {
+        if (!guestAbsPath.startsWith("/")) return null
+        val parts = guestAbsPath.split('/')
+            .filter { it.isNotEmpty() && it != "." }
+        if (parts.isEmpty() || ".." in parts) return null
+        var f = rootfsDir
+        for (p in parts) f = File(f, p)
+        return f
+    }
+
+    companion object {
+        /** Uygulama-özel dizin altında varsayılan yerleşim. */
+        fun default(filesDir: File, distroName: String = "debian"): SandboxConfig {
+            val root = File(filesDir, "sandbox/$distroName")
+            return SandboxConfig(
+                distroName = distroName,
+                rootfsDir = root,
+                guestHomeDir = File(root, "root"),
+            )
+        }
+    }
+}

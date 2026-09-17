@@ -61,6 +61,20 @@
             android:configChanges="orientation|keyboardHidden|screenSize" />
 
         <!-- ═══════════════════════════════════════════
+             X-VAULT MASAÜSTÜ (Terminal + GUI kabuğu)
+             exported=false → yalnızca uygulama-içi başlatma
+             (GuiDesktopActivity.intent ile).
+             ═══════════════════════════════════════════ -->
+        <activity
+            android:name=".vault.desktop.GuiDesktopActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.xfolder.secure.task"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize" />
+
+        <!-- ═══════════════════════════════════════════
              PERSISTENT FOREGROUND SERVICE
              android:persistent="true" ile birlikte çalışır.
              OOM kill listesinden çıkarılmış, sistem tarafından

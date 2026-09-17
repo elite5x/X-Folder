@@ -14,6 +14,13 @@ fragment            = "1.7.1"
 lifecycle           = "2.8.2"
 work                = "2.9.0"
 
+# Jetpack Compose (X-Vault Desktop/GUI) — Kotlin 1.9.24 ile uyumlu set.
+# BOM 2024.04.00 → ui/foundation 1.6.8, material3 1.2.1.
+composeBom          = "2024.04.00"
+composeCompiler     = "1.5.14"
+activityCompose     = "1.9.0"
+hiltNavigation      = "1.2.0"
+
 # Dependency Injection (Hilt)
 hilt                = "2.51.1"
 
@@ -54,6 +61,21 @@ androidx-lifecycle-service  = { group = "androidx.lifecycle",       name = "life
 
 # WorkManager
 androidx-work-runtime       = { group = "androidx.work",            name = "work-runtime-ktx",         version.ref = "work" }
+
+# ─────────────────────────────────────────────
+# Jetpack Compose (X-Vault Desktop/GUI modülü)
+# Sürümler BOM ile yönetilir (tek tek sürüm yazılmaz).
+# ─────────────────────────────────────────────
+compose-bom                       = { group = "androidx.compose",            name = "compose-bom",              version.ref = "composeBom" }
+androidx-compose-ui               = { group = "androidx.compose.ui",         name = "ui" }
+androidx-compose-foundation       = { group = "androidx.compose.foundation", name = "foundation" }
+androidx-compose-animation        = { group = "androidx.compose.animation",  name = "animation" }
+androidx-compose-material3        = { group = "androidx.compose.material3",  name = "material3" }
+androidx-compose-runtime          = { group = "androidx.compose.runtime",    name = "runtime" }
+androidx-compose-tooling-preview  = { group = "androidx.compose.ui",         name = "ui-tooling-preview" }
+androidx-activity-compose         = { group = "androidx.activity",           name = "activity-compose",         version.ref = "activityCompose" }
+androidx-lifecycle-runtime-compose= { group = "androidx.lifecycle",          name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
+hilt-navigation-compose           = { group = "androidx.hilt",               name = "hilt-navigation-compose",  version.ref = "hiltNavigation" }
 
 # DI — Hilt
 hilt-android                = { group = "com.google.dagger",        name = "hilt-android",             version.ref = "hilt" }

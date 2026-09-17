@@ -1,0 +1,234 @@
+package com.xfolder.secure.vault.terminal.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.xfolder.secure.vault.terminal.PtySession
+import com.xfolder.secure.vault.terminal.TerminalViewModel
+import com.xfolder.secure.vault.terminal.VtTheme
+
+/**
+ * X-Vault Terminal — uçbirim ekranı.
+ *
+ * Katmanlar: başlık şeridi (başlık + durum + yeniden-başlat) →
+ * [TerminalGrid] (Canvas ızgara) → [QuickKeyBar] (geliştirici tuşları).
+ * Yazılım-klavyesi görünmez bir [BasicTextField] ile yakalanır: değer
+ * hep boş tutulur, her değişim PTY'ye yazılır (`\n` → CR).
+ *
+ * Donanım Enter/Backspace [onKeyEvent] ile yakalanır; bazı klavyeler
+ * boş-alanda Backspace üretmez — o durumda çubuktaki DEL kullanılır.
+ */
+@Composable
+fun TerminalScreen(vm: TerminalViewModel = hiltViewModel()) {
+    val frame by vm.frame.collectAsStateWithLifecycle()
+    val title by vm.title.collectAsStateWithLifecycle()
+    val status by vm.status.collectAsStateWithLifecycle()
+    val installed by vm.installed.collectAsStateWithLifecycle()
+    val error by vm.error.collectAsStateWithLifecycle()
+
+    var ctrl by remember { mutableStateOf(false) }
+    var alt by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        vm.start()
+        focusRequester.requestFocus()
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Color(VtTheme.DEFAULT_BG)),
+    ) {
+        // Başlık şeridi.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = title.ifBlank { "Terminal" },
+                style = MaterialTheme.typography.labelLarge,
+                color = Color(VtTheme.DEFAULT_FG),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = statusLabel(status),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(VtTheme.DEFAULT_FG).copy(alpha = 0.6f),
+            )
+            TextButton(onClick = { vm.restart() }) { Text("Yeniden") }
+        }
+
+        val failed = status as? PtySession.Status.Failed
+        val exited = status as? PtySession.Status.Exited
+        when {
+            !installed || error != null -> TerminalErrorPane(
+                message = error ?: "sandbox kurulu değil",
+                onRetry = { vm.restart() },
+            )
+            failed != null -> TerminalErrorPane(
+                message = failed.message,
+                onRetry = { vm.restart() },
+            )
+            exited != null -> TerminalExitedPane(
+                status = exited,
+                onRestart = { vm.restart() },
+            )
+            else -> Box(Modifier.weight(1f)) {
+                // Kararlı referans: her karede pointerInput yeniden-kurulmasın.
+                val gridTap = remember(focusRequester, keyboard) {
+                    {
+                        focusRequester.requestFocus()
+                        keyboard?.show()
+                    }
+                }
+                TerminalGrid(
+                    frame = frame,
+                    onResize = { c, r -> vm.resize(c, r) },
+                    onTap = gridTap,
+                )
+                // Görünmez giriş alanı (değer hep "" — değişim PTY'ye akar).
+                BasicTextField(
+                    value = "",
+                    onValueChange = { v ->
+                        if (v.isNotEmpty()) {
+                            val cr = v.replace("\n", "\r")
+                            vm.sendText(
+                                applyKeyModifiers(cr, ctrl, alt),
+                                paste = v.length > 1,
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.None),
+                    modifier = Modifier
+                        .size(1.dp)
+                        .alpha(0f)
+                        .focusRequester(focusRequester)
+                        .onKeyEvent { e ->
+                            if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                            when (e.key) {
+                                Key.Enter, Key.NumPadEnter -> {
+                                    vm.sendBytes(byteArrayOf(0x0D))
+                                    true
+                                }
+                                Key.Backspace -> {
+                                    vm.sendBytes(byteArrayOf(0x7F))
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                )
+            }
+        }
+
+        if (failed == null && exited == null && installed && error == null) {
+            QuickKeyBar(
+                ctrlActive = ctrl,
+                altActive = alt,
+                onToggleCtrl = { ctrl = !ctrl },
+                onToggleAlt = { alt = !alt },
+                onKey = { vm.sendBytes(it) },
+                onText = { vm.sendText(applyKeyModifiers(it, ctrl, alt)) },
+            )
+        }
+    }
+}
+
+private fun statusLabel(status: PtySession.Status): String =
+    when (status) {
+        is PtySession.Status.Starting -> "başlatılıyor…"
+        is PtySession.Status.Running -> "çalışıyor"
+        is PtySession.Status.Failed -> "hata"
+        is PtySession.Status.Exited -> when {
+            status.bySignal -> "sinyal ${status.code}"
+            status.code >= 0 -> "çıkış ${status.code}"
+            else -> "kapandı"
+        }
+    }
+
+@Composable
+private fun TerminalErrorPane(message: String, onRetry: () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(24.dp),
+        ) {
+            Text(
+                "Terminal açılamadı",
+                style = MaterialTheme.typography.titleLarge,
+                color = Color(VtTheme.DEFAULT_FG),
+            )
+            Text(
+                message,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = Color(VtTheme.DEFAULT_FG).copy(alpha = 0.7f),
+            )
+            Button(onClick = onRetry) { Text("Yeniden dene") }
+        }
+    }
+}
+
+@Composable
+private fun TerminalExitedPane(status: PtySession.Status.Exited, onRestart: () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(24.dp),
+        ) {
+            Text(
+                "Kabuk sonlandı",
+                style = MaterialTheme.typography.titleLarge,
+                color = Color(VtTheme.DEFAULT_FG),
+            )
+            Text(
+                statusLabel(status),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(VtTheme.DEFAULT_FG).copy(alpha = 0.7f),
+            )
+            Button(onClick = onRestart) { Text("Yeniden başlat") }
+        }
+    }
+}

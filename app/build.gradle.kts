@@ -21,6 +21,8 @@ plugins {
 android {
     namespace   = "com.xfolder.secure"
     compileSdk  = 34
+    // X-Vault Modül 1: libxvault (C++20 NDK çekirdeği) için sabit NDK.
+    ndkVersion  = "26.1.10909125"
 
     defaultConfig {
         applicationId   = "com.xfolder.secure"
@@ -28,6 +30,25 @@ android {
         targetSdk       = 34
         versionCode     = 1
         versionName     = "1.0.0"
+
+        // ── X-Vault Modül 1: Native çekirdek (libxvault) ──────────
+        // BoringSSL'siz derleme: ./gradlew assembleRelease -PxvaultBoringSsl=false
+        val boringSsl = (project.findProperty("xvaultBoringSsl") as? String)?.toBooleanStrictOrNull() ?: true
+        // ── X-Vault Modül 4: APK imzalayan-pin (64-hex; herkese-açık bilgi).
+        // Pin-çıkarma: docs/MODULE_ANTI_TAMPER.md ("İmzalayan-pini üretimi").
+        // Örn: ./gradlew assembleRelease -PxvaultSignerPin=<64-hex>
+        // Verilmezse derleme UNPINNED olur (degraded-bulgu; fail-open DEĞİL).
+        val signerPin = ((project.findProperty("xvaultSignerPin") as? String)?.trim()).orEmpty()
+        externalNativeBuild {
+            cmake {
+                cppFlags += listOf("-std=c++20")
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DXVAULT_USE_BORINGSSL=${if (boringSsl) "ON" else "OFF"}",
+                    "-DXV_APK_SIGNER_SHA256=$signerPin",
+                )
+            }
+        }
 
         // Room + SQLCipher için schema export
         javaCompileOptions {
@@ -51,6 +72,13 @@ android {
         debug {
             isDebuggable    = true
             isMinifyEnabled = false
+            // X-Vault OTA: debug derlemesine TEST güven-anchor'ı gömülür
+            // (enstrümantasyon testleri için; release'de YOK).
+            externalNativeBuild {
+                cmake {
+                    arguments += listOf("-DXV_OTA_ENABLE_TEST_KEY=1")
+                }
+            }
             // Debug'da imzalama gerekmez (platform keystore üzerinde test yapıyorsan)
             buildConfigField("boolean", "IS_SYSTEM_APP", "true")
             buildConfigField("String", "DB_SCHEMA_VERSION", "\"1\"")
@@ -90,6 +118,12 @@ android {
     buildFeatures {
         viewBinding    = true
         buildConfig    = true
+        // X-Vault Desktop/GUI: Jetpack Compose pencere yöneticisi.
+        compose        = true
+    }
+
+    composeOptions {
+        kotlinCompilerExtensionVersion = libs.versions.compose.compiler.get()
     }
 
     // ─────────────────────────────────────────────
@@ -159,6 +193,21 @@ dependencies {
     // ─── Coroutines ───────────────────────────────────────────────
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)
+
+    // ─── Jetpack Compose (X-Vault Desktop/GUI) ──────────────────────
+    // BOM: tüm Compose yapaylarının sürümünü tek elden yönetir.
+    val composeBom = platform(libs.compose.bom)
+    implementation(composeBom)
+    androidTestImplementation(composeBom)
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.animation)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.runtime)
+    implementation(libs.androidx.compose.tooling.preview)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.hilt.navigation.compose)
 
     // ─── Serialization ────────────────────────────────────────────
     implementation(libs.gson)
