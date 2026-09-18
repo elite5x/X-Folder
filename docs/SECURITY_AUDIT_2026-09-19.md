@@ -9,9 +9,18 @@ Dinamik analiz (fuzzing/sanitizer) bu turda YAPILMADI — aşağıda "AÇIK" ola
 **Rol dağılımı:** Kıdemli Sistem Mimarı · Baş Siber Güvenlik Uzmanı ·
 UI/UX Tasarımcısı · SysAdmin.
 
-**Derleme kanıtı:** Güvenlik paketi (`K-1`, `Y-1`, `Y-2`, `Y-3`, `O-3`)
-commit `a436755` ile derlendi — CI run **`35401290799` ✅ SUCCESS** (~7 dk,
-BoringSSL + NDK + R8 dahil, sıfır hata).
+**Derleme kanıtı:**
+* Güvenlik paketi (`K-1`, `Y-1`, `Y-2`, `Y-3`, `O-3`) — commit `a436755`,
+  CI run **`35401290799` ✅ SUCCESS**.
+* Tüm paket (güvenlik + tasarım sistemi + izole web + terminal UX +
+  regresyon testleri) — commit `3d68d4d`, CI run **`35402795634` ✅ SUCCESS**
+  (BoringSSL + NDK + R8 dahil, **sıfır hata**; artifact `XFolder-APK`,
+  2.097.648 bayt).
+
+> Not (şeffaflık): ilk UI derlemesi `TerminalScreen.kt` içinde eksik
+> `CircleShape` import'u nedeniyle `compileReleaseKotlin` aşamasında
+> düştü (`Unresolved reference`); import eklenerek giderildi ve yukarıdaki
+> run ile doğrulandı.
 
 ---
 
