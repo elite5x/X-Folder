@@ -1,10 +1,9 @@
 [versions]
-# Android & Kotlin — Gradle 9.7 uyumlu zincir (AGP 9.4 + KGP 2.4 + Compose Compiler eklentisi).
-# NOT: AGP 8.x, Gradle 9.6+'da kaldirilan InternalProblems API'sini kullanir
-# (BUILD FAILED) → AGP 9.x zorunludur.
+# Android & Kotlin — Gradle 9.7 uyumlu zincir (AGP 9.4 dahili-Kotlin + KGP 2.4 + Compose eklentisi).
+# NOT: kotlin.android/kotlin.kapt eklentileri AGP 9 ile KALDIRILDI (dahili-Kotlin);
+# kapt yerine com.android.legacy-kapt (AGP sürümüyle) kullanılır.
 agp                 = "9.4.0"
 kotlin              = "2.4.20"
-kapt                = "2.4.20"
 
 # AndroidX Core
 coreKtx             = "1.13.1"
@@ -118,7 +117,6 @@ androidx-espresso-core      = { group = "androidx.test.espresso",  name = "espre
 
 [plugins]
 android-application         = { id = "com.android.application",    version.ref = "agp" }
-kotlin-android              = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
-kotlin-kapt                 = { id = "org.jetbrains.kotlin.kapt",  version.ref = "kapt" }
+legacy-kapt                 = { id = "com.android.legacy-kapt",    version.ref = "agp" }
 kotlin-compose              = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 hilt-android                = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
