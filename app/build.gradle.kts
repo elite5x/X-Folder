@@ -108,15 +108,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // KGP 2.x: kotlinOptions KALDIRILDI → compilerOptions kullanılır.
-    kotlin {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-            freeCompilerArgs.add("-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi")
-            freeCompilerArgs.add("-opt-in=kotlinx.coroutines.FlowPreview")
-        }
-    }
-
     buildFeatures {
         viewBinding    = true
         buildConfig    = true
@@ -142,6 +133,16 @@ android {
         jniLibs {
             keepDebugSymbols += listOf("**/*.so")
         }
+    }
+}
+
+// KGP 2.x: kotlinOptions KALDIRILDI → üst-seviye compilerOptions kullanılır.
+// (NOT: bu blok `android {}` DIŞINDA olmalı — KGP eklenti-uzantısıdır.)
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        freeCompilerArgs.add("-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi")
+        freeCompilerArgs.add("-opt-in=kotlinx.coroutines.FlowPreview")
     }
 }
 
