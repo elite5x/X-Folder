@@ -13,10 +13,18 @@
 
 #include <string.h>
 
-#if !defined(XV_OTA_PROD_KEYS)
-// -Werror güvenli derleme notu (#warning yerine pragma message).
+// ⚠️  KRİTİK GÜVENLİK KAPISI
+// Aşağıdaki EXAMPLE anchor RFC 8032 TEST 1 anahtarıdır — HERKESÇE BİLİNİR.
+// Release derlemesine girmesi hâlinde SALDIRGAN kendi OTA zarfını imzalayıp
+// doğrulatabilir (sistem UID'sinde kod çalıştırma). Bu yüzden yalnızca
+// AÇIKÇA izin verilen derlemelerde gömülür:
+//   -DXV_OTA_ALLOW_EXAMPLE_ANCHOR=1   (yalnızca dev/debug)
+#if defined(XV_OTA_ALLOW_EXAMPLE_ANCHOR)
 #pragma message( \
-    "XVault OTA: EXAMPLE trust anchor derleniyor — uretimde degistirin!")
+    "XVault OTA: EXAMPLE/DEMO trust anchor derlendi (ASLA release'e cikmayin!)")
+#elif !defined(XV_OTA_PROD_KEYS)
+#pragma message( \
+    "XVault OTA: gercek trust anchor YOK - OTA dogrulamasi fail-closed (kKeyUnknown)")
 #endif
 
 namespace xvault {
@@ -25,12 +33,14 @@ namespace {
 // RFC 8032 §7.1 TEST 1 public key (YALNIZCA ÖRNEK — gizli değil,
 // herkesçe bilinir; üretimde KULLANMAYIN).
 // hex: d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+#if defined(XV_OTA_ALLOW_EXAMPLE_ANCHOR)
 constexpr OtaTrustAnchor kExampleAnchor = {
     "xvault-ota-root-EXAMPLE-v1",
     {0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe,
      0xd3, 0xc9, 0x64, 0x07, 0x3a, 0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6,
      0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a},
 };
+#endif  // XV_OTA_ALLOW_EXAMPLE_ANCHOR
 
 #ifdef XV_OTA_ENABLE_TEST_KEY
 // Enstrümantasyon test anahtarı — YALNIZCA DEBUG derlemelerinde.
@@ -47,11 +57,15 @@ constexpr OtaTrustAnchor kTestAnchor = {
 #endif
 
 constexpr const OtaTrustAnchor* kAnchors[] = {
-    &kExampleAnchor,
+#if defined(XV_OTA_ALLOW_EXAMPLE_ANCHOR)
+    &kExampleAnchor,   // yalnızca dev/demo (herkesçe bilinen anahtar)
+#endif
 #ifdef XV_OTA_ENABLE_TEST_KEY
-    &kTestAnchor,
+    &kTestAnchor,      // yalnızca debug (enstrümantasyon testleri)
 #endif
 };
+// Üretimde bu dizi BOŞTUR → OtaFindAnchor her zaman nullptr döner ve
+// OTA paketleri kKeyUnknown ile reddedilir (fail-closed).
 
 }  // namespace
 

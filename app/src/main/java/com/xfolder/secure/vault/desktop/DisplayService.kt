@@ -40,9 +40,32 @@ data class DisplayEndpoint(
     /** Konağa aktarılan ortam (`proot … env DISPLAY=:0 …`). */
     fun env(): Map<String, String> = mapOf("DISPLAY" to display)
 
-    /** PRoot bağlama bayrakları (`-b/--bind host:konuk`). */
-    fun bindArgs(flag: String = "--bind"): List<String> =
-        listOf(flag, "${hostSocket.absolutePath}:$guestSocketPath")
+    /**
+     * PRoot bağlama bayrakları (`-b/--bind host:konuk`).
+     *
+     * ⚠️ GÜVENLİK: [allowRoots] verilirse soket yolu bu köklerin ALTINDA
+     * olmalıdır; aksi hâlde bağlama YAPILMAZ (boş liste) — kötü
+     * yapılandırılmış bir soket yolu sandbox'a keyfî host dizini açamaz.
+     */
+    fun bindArgs(flag: String = "--bind", allowRoots: List<File> = emptyList()): List<String> {
+        if (allowRoots.isNotEmpty()) {
+            val canon = try {
+                hostSocket.canonicalPath
+            } catch (_: Exception) {
+                return emptyList()
+            }
+            val ok = allowRoots.any { r ->
+                val rc = try {
+                    r.canonicalPath
+                } catch (_: Exception) {
+                    return@any false
+                }
+                canon == rc || canon.startsWith("$rc/")
+            }
+            if (!ok) return emptyList()
+        }
+        return listOf(flag, "${hostSocket.absolutePath}:$guestSocketPath")
+    }
 }
 
 /** Ekran hata kodları (arayüz mesajlarıyla birlikte). */

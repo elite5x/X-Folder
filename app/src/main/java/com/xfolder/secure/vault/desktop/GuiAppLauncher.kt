@@ -98,8 +98,8 @@ fun buildDistroHostArgv(
 ): List<String> {
     val out = ArrayList<String>(config.loginPrefix.size + guestArgv.size + 8)
     out.addAll(config.loginPrefix)
-    out.addAll(endpoint.bindArgs("--bind"))
-    for ((h, g) in config.extraBinds) {
+    out.addAll(endpoint.bindArgs("--bind", config.bindAllowRoots))
+    for ((h, g) in config.effectiveExtraBinds) {
         out.add("--bind")
         out.add("$h:$g")
     }
@@ -126,8 +126,8 @@ fun buildDirectProotArgv(
     out.add(config.rootfsDir.absolutePath)
     out.add("-w")
     out.add("/")
-    out.addAll(endpoint.bindArgs("-b"))
-    for ((h, g) in config.extraBinds) {
+    out.addAll(endpoint.bindArgs("-b", config.bindAllowRoots))
+    for ((h, g) in config.effectiveExtraBinds) {
         out.add("-b")
         out.add("$h:$g")
     }

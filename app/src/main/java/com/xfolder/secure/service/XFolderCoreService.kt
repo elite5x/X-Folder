@@ -32,8 +32,16 @@ class XFolderCoreService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         Log.i(TAG, "Initializing XFolder Security Core Service...")
-        createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildForegroundNotification())
+        // FAIL-SAFE: startForeground, Android 12+ FGS kısıtları veya bildirim
+        // izni eksikliğinde İSTİSNA fırlatabilir (ForegroundServiceStartNotAllowed/
+        // SecurityException). Sistem-UID'li kalıcı serviste çökme kabul edilemez:
+        // hata loglanır, servis START_STICKY ile ayakta kalır.
+        try {
+            createNotificationChannel()
+            startForeground(NOTIFICATION_ID, buildForegroundNotification())
+        } catch (e: Exception) {
+            Log.e(TAG, "startForeground başarısız (servis arka planda devam ediyor)", e)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

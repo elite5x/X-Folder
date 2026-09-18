@@ -34,9 +34,67 @@ data class SandboxConfig(
      * fail-closed hata verir — bkz. `docs/MODULE_DESKTOP_GUI.md`).
      */
     val x11ProviderPackage: String? = null,
-    /** Ek bağlamalar: (hostYolu → konukYolu) çiftleri. */
+    /**
+     * Ek bağlamalar: (hostYolu → konukYolu) çiftleri.
+     *
+     * ⚠️ GÜVENLİK: Bu liste [bindAllowRoots] ile doğrulanır; kök dizin (`/`),
+     * `/system`, `/proc`, `/data` gibi sistem yolları ve `..` içeren yollar
+     * REDDEDİLİR (PRoot kaçışı / host dosya-sistemi sızıntısı). argv kurucuları
+     * doğrulanmış liste için [effectiveExtraBinds] kullanır.
+     */
     val extraBinds: List<Pair<String, String>> = emptyList(),
+    /**
+     * Bağlamaya izin verilen host kökleri (uygulama-özel dizinler).
+     *
+     * Boş ise yalnızca kötüye-kullanım listesi ([DENIED_HOST_BIND_ROOTS])
+     * uygulanır (geriye dönük uyum). Uygulamada [default] bunu `filesDir` ile
+     * doldurur → katı allowlist.
+     */
+    val bindAllowRoots: List<File> = emptyList(),
 ) {
+
+    /**
+     * Verilen host yolunun sandbox'a bağlanması güvenli mi?
+     *  - mutlak olmalı, `..` bileşeni içermemeli, kök dizin olmamalı
+     *  - [bindAllowRoots] doluysa: kanonik yol bu köklerden birinin ALTINDA
+     *  - aksi hâlde: [DENIED_HOST_BIND_ROOTS] altındaki yollar reddedilir
+     */
+    fun isBindAllowed(hostPath: String): Boolean {
+        if (hostPath.isEmpty() || !hostPath.startsWith("/")) return false
+        if (hostPath.split('/').any { it == ".." }) return false
+        val canon = try {
+            File(hostPath).canonicalPath
+        } catch (_: Exception) {
+            return false
+        }
+        if (canon == "/") return false
+        if (bindAllowRoots.isNotEmpty()) {
+            return bindAllowRoots.any { root ->
+                val rc = try {
+                    root.canonicalPath
+                } catch (_: Exception) {
+                    return@any false
+                }
+                canon == rc || canon.startsWith("$rc/")
+            }
+        }
+        return DENIED_HOST_BIND_ROOTS.none { denied ->
+            canon == denied || canon.startsWith("$denied/")
+        }
+    }
+
+    /** Konuk-mutlak yol güvenli mi? (`/` ile başlar, `..` yok, uzunluk sınırı). */
+    fun isSafeGuestPath(guestPath: String): Boolean =
+        guestPath.startsWith("/") &&
+            guestPath.length <= MAX_GUEST_PATH &&
+            guestPath.split('/').none { it == ".." }
+
+    /**
+     * Yalnızca doğrulanmış bağlamalar (argv kurucuları bunu kullanır).
+     * Reddedilenler argv'ye ASLA girmez.
+     */
+    val effectiveExtraBinds: List<Pair<String, String>>
+        get() = extraBinds.filter { (h, g) -> isBindAllowed(h) && isSafeGuestPath(g) }
 
     /** İzlenen uygulama dizinleri: sistem + kullanıcı (sıralama önemli). */
     fun applicationsDirs(): List<File> = listOf(
@@ -66,13 +124,31 @@ data class SandboxConfig(
     }
 
     companion object {
-        /** Uygulama-özel dizin altında varsayılan yerleşim. */
+        /** Konuk yol uzunluk sınırı (savunma-derinliği). */
+        const val MAX_GUEST_PATH: Int = 4096
+
+        /**
+         * Sandbox'a ASLA bağlanmaması gereken host kökleri: PRoot kaçışı ve
+         * host dosya-sistemi / çekirdek arayüzü sızıntısı riski taşırlar.
+         */
+        val DENIED_HOST_BIND_ROOTS: List<String> = listOf(
+            "/data", "/system", "/vendor", "/product", "/apex", "/proc", "/sys",
+            "/dev", "/etc", "/root", "/sbin", "/init", "/metadata", "/config",
+        )
+
+        /**
+         * Uygulama-özel dizin altında varsayılan yerleşim.
+         *
+         * [bindAllowRoots] = `filesDir` → sandbox'a YALNIZCA uygulamanın kendi
+         * özel dizini bağlanabilir (katı allowlist).
+         */
         fun default(filesDir: File, distroName: String = "debian"): SandboxConfig {
             val root = File(filesDir, "sandbox/$distroName")
             return SandboxConfig(
                 distroName = distroName,
                 rootfsDir = root,
                 guestHomeDir = File(root, "root"),
+                bindAllowRoots = listOf(filesDir),
             )
         }
     }

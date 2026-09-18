@@ -74,7 +74,12 @@ android {
             // (enstrümantasyon testleri için; release'de YOK).
             externalNativeBuild {
                 cmake {
-                    arguments += listOf("-DXV_OTA_ENABLE_TEST_KEY=1")
+                    arguments += listOf(
+                        "-DXV_OTA_ENABLE_TEST_KEY=1",
+                        // ÖRNEK (herkesçe bilinen) OTA anchor'ı yalnızca debug'da
+                        // gömülür; release'te tanımsız → OTA fail-closed.
+                        "-DXV_OTA_ALLOW_EXAMPLE_ANCHOR=ON",
+                    )
                 }
             }
             // Debug'da imzalama gerekmez (platform keystore üzerinde test yapıyorsan)

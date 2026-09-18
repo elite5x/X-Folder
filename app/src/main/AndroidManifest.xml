@@ -80,7 +80,6 @@
         <service
             android:name=".service.XFolderCoreService"
             android:exported="false"
-            android:persistent="true"
             android:foregroundServiceType="specialUse"
             android:process=":xfolder_core">
             <property
@@ -100,7 +99,7 @@
              ═══════════════════════════════════════════ -->
         <receiver
             android:name=".receiver.BootReceiver"
-            android:exported="true"
+            android:exported="false"
             android:enabled="true"
             android:directBootAware="true">
             <intent-filter android:priority="1000">

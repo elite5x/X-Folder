@@ -97,8 +97,19 @@ else()
   set(XVAULT_BACKEND_DEF XV_USE_BORINGSSL=0)
 endif()
 
+# X-Vault OTA: ÖRNEK (RFC 8032 TEST 1) güven-anchor'ı.
+# VARSAYILAN KAPALI — herkesçe bilinen anahtar release'e girerse OTA
+# imza sahteciliğine yol açar. Gradle debug derlemesinde açıkça açar;
+# release'te asla tanımlanmaz.
+option(XV_OTA_ALLOW_EXAMPLE_ANCHOR "Embed the public EXAMPLE OTA trust anchor (DEV ONLY)" OFF)
+
 # X-Vault OTA: test güven-anchor'ı (yalnızca debug; Gradle
 # -DXV_OTA_ENABLE_TEST_KEY=1 geçer; tanımsızsa bu blok etkisizdir).
+if(XV_OTA_ALLOW_EXAMPLE_ANCHOR)
+  message(WARNING "[xvault] OTA EXAMPLE anchor ETKIN (yalnizca dev/demo!)")
+  add_compile_definitions(XV_OTA_ALLOW_EXAMPLE_ANCHOR=1)
+endif()
+
 if(XV_OTA_ENABLE_TEST_KEY)
   message(WARNING "[xvault] OTA TEST trust anchor ENABLED — debug/test only, NEVER ship release with this!")
   add_compile_definitions(XV_OTA_ENABLE_TEST_KEY=1)
