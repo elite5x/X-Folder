@@ -19,7 +19,10 @@ enum class LaunchError(val code: Int, val message: String) {
 
 /** Başlatma sonucu (arayüz bunları tüketir). */
 sealed interface LaunchResult {
-    /** Konuk işlemi başlatıldı (ayrık; çıktı yoksayılır). */
+    /**
+     * Konuk işlemi başlatıldı (ayrık; çıktı yoksayılır).
+     * @param pid işlem kimliği; platform vermiyorsa -1 (bilinmiyor).
+     */
     data class Started(val pid: Long, val appName: String) : LaunchResult
 
     /** Terminal uygulaması: GUI yerine uçbirimde açılmalı. */
@@ -30,10 +33,33 @@ sealed interface LaunchResult {
 
 /**
  * İşlem-üretim soyutlaması (testlerde sahte-gerçekleme takılır).
- * @return üretilen işlemin PID'si.
+ * @return üretilen işlemin PID'si; platform PID'yi vermiyorsa -1
+ *         (`PID_UNKNOWN`).
  */
 interface GuiProcessRunner {
     fun spawn(argv: List<String>, env: Map<String, String>, workDir: File?): Long
+}
+
+/** PID çıkarılamadığında dönen değer (yalnızca bilgilendirici). */
+private const val PID_UNKNOWN: Long = -1L
+
+/**
+ * İşlem PID'si — en-iyi-çaba.
+ *
+ * `java.lang.Process.pid()` platform **37.2**'de eklendi; `compileSdk = 37`
+ * ile derlenirken ÇÖZÜMLENMEZ ("Unresolved reference 'pid'"). Bu yüzden
+ * yansıma ile çağrılır: destekleyen platformlarda gerçek PID, aksi hâlde
+ * [PID_UNKNOWN] döner. Değer yalnızca bilgilendirici UI olayı taşır —
+ * süreç yönetimi PID'ye BAĞLI DEĞİLDİR.
+ */
+private fun Process.bestEffortPid(): Long = try {
+    when (val v = javaClass.getMethod("pid").invoke(this)) {
+        is Long -> v
+        is Int -> v.toLong()
+        else -> PID_UNKNOWN
+    }
+} catch (_: Throwable) {
+    PID_UNKNOWN
 }
 
 /** `ProcessBuilder` gerçeklemesi (çıktılar /dev/null — GUI sessizdir). */
@@ -48,7 +74,7 @@ class ProcessBuilderRunner @Inject constructor() : GuiProcessRunner {
             .redirectOutput(devNull)
             .redirectError(devNull)
         pb.environment().putAll(env)
-        return pb.start().pid()
+        return pb.start().bestEffortPid()
     }
 }
 
