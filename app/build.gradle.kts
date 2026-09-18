@@ -116,7 +116,18 @@ android {
     // (org.jetbrains.kotlin.plugin.compose) derleyici-sürümünü KGP'den alır.
 
     // ─────────────────────────────────────────────
-    //  PACKAGING: SQLCipher .so çakışmalarını önle
+    //  LINT — release derlemesinde KAPALI
+    //  CI runner'i 8 GB; lintVital* görevleri bellek-zirvesi yapıp
+    //  runner'i kilitliyordu (OOM). `assembleRelease` grafiğinden
+    //  çıkarılır (bkz. .github/workflows/main.yml).
+    // ─────────────────────────────────────────────
+    lint {
+        checkReleaseBuilds = false
+        abortOnError       = false
+    }
+
+    // ─────────────────────────────────────────────
+    //  PACKAGING: native .so paketleme ayarları
     // ─────────────────────────────────────────────
     packaging {
         resources {
