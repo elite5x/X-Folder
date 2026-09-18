@@ -21,9 +21,9 @@ plugins {
 
 android {
     namespace   = "com.xfolder.secure"
-    // Compose-BOM 2026.06.01 AAR'ları minCompileSdk 35+ bildirir → 36.
+    // Compose-BOM 2026.06.01 + Hilt 2.60 AAR zeminleri (36 yetmedi) → 37.
     // targetSdk 34'te kalır (çalışma-zamanı davranışı değişmez).
-    compileSdk  = 36
+    compileSdk  = 37
     // X-Vault Modül 1: libxvault (C++20 NDK çekirdeği) için sabit NDK.
     ndkVersion  = "26.1.10909125"
 
