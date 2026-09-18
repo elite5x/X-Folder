@@ -1,10 +1,12 @@
 [versions]
-# Android & Kotlin — Gradle 9.7 uyumlu zincir (AGP 9.4 + KGP 2.4 + Compose eklentisi).
+# Android & Kotlin — Gradle 9.7 uyumlu zincir (AGP 9.4 + KGP 2.2 + Compose eklentisi).
 # AGP 9 dahili-Kotlin KAPALI (gradle.properties: android.builtInKotlin=false) →
 # klasik org.jetbrains.kotlin.android + org.jetbrains.kotlin.kapt kullanılır.
-# (Dahili kapt, AGP 9.4.0'da "duplicate class" stub hatası veriyor.)
+# KGP sürümü AGP 9.4.0'ın KENDİ taşıdığı sürümle BİREBİR aynı olmalı:
+# com.android.tools.build:gradle:9.4.0 POM → kotlin-gradle-plugin:2.2.10
+# (2.4.20 ile kapt stub üretimi "duplicate class" hatası veriyordu.)
 agp                 = "9.4.0"
-kotlin              = "2.4.20"
+kotlin              = "2.2.10"
 
 # AndroidX Core
 coreKtx             = "1.13.1"

@@ -53,16 +53,11 @@ android {
             }
         }
 
-        // Room + SQLCipher için schema export
-        javaCompileOptions {
-            annotationProcessorOptions {
-                arguments["room.schemaLocation"]   = "$projectDir/schemas"
-                arguments["room.incremental"]      = "true"
-                arguments["room.expandProjection"] = "true"
-            }
-        }
+        // NOT: Room kullanılmadığı için (kodda `androidx.room` importu yok)
+        // room.* işlemci argümanları kaldırıldı — kapt'in "tanınmayan seçenek"
+        // uyarısını ve ölü işlemci yükünü ortadan kaldırır.
 
-        // Native kütüphaneler (SQLCipher'ın .so dosyaları için)
+        // Native kütüphaneler
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
@@ -174,17 +169,12 @@ dependencies {
     kapt(libs.hilt.compiler)
 
     // ─────────────────────────────────────────────
-    //  DATABASE — SQLCipher + Room
-    //  SQLCipher: AES-256 CBC şifrelemeli SQLite fork'u.
-    //  Room: Compile-time doğrulamalı ORM katmanı.
-    //  Entegrasyon: Room'un SupportSQLiteOpenHelper'ı,
-    //  SQLCipher'ın SupportFactory'si ile override edilir.
+    //  DATABASE — KALDIRILDI
+    //  SQLCipher + Room bağımlılıkları kaldırıldı: kodda `androidx.room` /
+    //  `net.zetetic` / `androidx.sqlite` kullanımı yok (0 import). Kaldırılan
+    //  2023-tarihli Room 2.6.1 işlemcisi kapt işlemci yolundaydı ve `room.*`
+    //  argümanlarını hiç tanımıyordu ("not recognized by any processor").
     // ─────────────────────────────────────────────
-    implementation(libs.sqlcipher)
-    implementation(libs.androidx.sqlite)
-    implementation(libs.room.runtime)
-    implementation(libs.room.ktx)
-    kapt(libs.room.compiler)
 
     // ─────────────────────────────────────────────
     //  GÜVENLİK — Biometric + Crypto + Tink
