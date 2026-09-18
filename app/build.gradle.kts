@@ -133,6 +133,9 @@ android {
         // SQLCipher native kütüphanelerini dahil et
         jniLibs {
             keepDebugSymbols += listOf("**/*.so")
+            // AGP 9: manifestteki `android:extractNativeLibs="true"` YASAK →
+            // aynı davranış burada bildirilir (legacy paketleme = .so çıkarılır).
+            useLegacyPackaging = true
         }
     }
 }

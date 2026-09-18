@@ -39,7 +39,6 @@
         android:icon="@mipmap/ic_launcher"
         android:persistent="true"
         android:allowBackup="false"
-        android:extractNativeLibs="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.XFolder">
 
