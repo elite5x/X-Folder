@@ -1,0 +1,229 @@
+# X-Vault (X-Folder) — Üretim-Hazırlık Denetimi
+
+**Tarih:** 2026-09-19 · **Kapsam:** `app/src/main/cpp` (5.598 satır C/C++),
+`app/src/main/java` (52 Kotlin dosyası), `AndroidManifest.xml`, Gradle,
+`.github/workflows`
+**Yöntem:** Statik tarama (grep/AST-düzeyi desen analizi) + manuel kod okuma.
+Dinamik analiz (fuzzing/sanitizer) bu turda YAPILMADI — aşağıda "AÇIK" olarak işaretlendi.
+
+**Rol dağılımı:** Kıdemli Sistem Mimarı · Baş Siber Güvenlik Uzmanı ·
+UI/UX Tasarımcısı · SysAdmin.
+
+**Derleme kanıtı:** Güvenlik paketi (`K-1`, `Y-1`, `Y-2`, `Y-3`, `O-3`)
+commit `a436755` ile derlendi — CI run **`35401290799` ✅ SUCCESS** (~7 dk,
+BoringSSL + NDK + R8 dahil, sıfır hata).
+
+---
+
+## 0. Özet
+
+| Önem | Adet | Durum |
+|---|---|---|
+| 🔴 KRİTİK | 1 | ✅ Düzeltildi |
+| 🟠 YÜKSEK | 3 | ✅ Düzeltildi |
+| 🟡 ORTA | 6 | ✅ Düzeltildi |
+| 🔵 BİLGİ/TESPİT | 5 | 📝 Raporlandı |
+| ⚪ TEMİZ (kanıtlı) | 9 | ✅ Doğrulandı |
+
+---
+
+## 1. GÜVENLİK DENETİMİ (Kripto · Sandbox · Bellek Güvenliği)
+
+### 🔴 K-1 — OTA örnek trust anchor'ı release'e gömülü (imza bypass'ı)
+* **Dosya:** `app/src/main/cpp/src/ota_trust.cpp`
+* **Bulgu:** Trust-anchor listesinde **RFC 8032 TEST-1** anahtarı
+  (`d75a9801…ee11a`, *herkesçe bilinen* test anahtarı) bulunuyordu ve
+  `kAnchors[]` **tüm derleme varyantlarına** giriyordu. OTA paketleri
+  `android.uid.system` bağlamında, platform imzasıyla, kalıcı olarak
+  kurulduğundan bu, **saldırganın kendi imzaladığı bir paketi kabul
+  ettirmesi** anlamına gelir (tam imza bypass'ı + kalıcı kod çalıştırma).
+* **Düzeltme:** Anchor artık yalnızca `-DXV_OTA_ALLOW_EXAMPLE_ANCHOR=1` ile
+  derlenir; **release'te liste BOŞTUR** → `OtaFindAnchor()` `nullptr` döner →
+  `kKeyUnknown` (fail-closed). Sadece `debug` varyantı açıkça tanımı verir.
+  Bkz. `cpp/CMakeLists.txt` (`option(XV_OTA_ALLOW_EXAMPLE_ANCHOR ... OFF)`) ve
+  `app/build.gradle.kts` (debug CMake argümanı).
+* **Doğrulama:** `XDV_OTA_ALLOW_EXAMPLE_ANCHOR` yok iken derleme "gerçek trust
+  anchor YOK — OTA doğrulaması fail-closed" uyarısını basar.
+
+### 🟠 Y-1 — PRoot bağlamaları doğrulanmadan argv'ye giriyordu (sandbox kaçışı)
+* **Dosya:** `vault/desktop/GuiAppLauncher.kt`, `vault/desktop/SandboxConfig.kt`
+* **Bulgu:** `config.extraBinds` **hiçbir doğrulamadan geçmeden**
+  `proot -b host:konuk` argv'sine ekleniyordu. `extraBinds = listOf("/" to
+  "/host")` gibi bir yapılandırma (veya ele geçirilmiş bir tercih kaydı) konuk
+  tarafına **tüm host dosya sistemini** açar → konteyner/PRoot kaçışı,
+  `/data/data/*` (kasa verisi, anahtarlar) okunabilir hâle gelir.
+* **Düzeltme:** `SandboxConfig`'e katmanlı doğrulama eklendi:
+  * `bindAllowRoots` — varsayılan `default(filesDir)` ile **`filesDir`**
+    (KATI allowlist),
+  * `isBindAllowed()` — mutlak yol + `..` reddi + kanonik-yol alt-ağaç
+    kontrolü; allowlist boşsa `DENIED_HOST_BIND_ROOTS`
+    (`/data /system /vendor /product /apex /proc /sys /dev /etc /root /sbin …`)
+    reddi,
+  * `isSafeGuestPath()` — konuk yolu `/` ile başlamalı, `..` içermemeli,
+    ≤4096 bayt,
+  * `effectiveExtraBinds` — **argv'ye yalnızca doğrulanmış çiftler girer**.
+* **Doğrulama:** `GuiAppLauncher`'ın **her iki** argv kurucusu
+  (`buildDistroHostArgv`, `buildDirectProotArgv`) artık `effectiveExtraBinds`
+  kullanır.
+
+### 🟠 Y-2 — X11 soketi bağlaması sınırsız host yolu kabul ediyordu
+* **Dosya:** `vault/desktop/DisplayService.kt` (`DisplayEndpoint.bindArgs`)
+* **Bulgu:** `bindArgs()` host soket yolunu doğrulamadan `-b host:konuk`
+  üretiyordu; soket yolu değiştirilebilirse keyfî host dizini sandbox'a
+  bağlanabilir.
+* **Düzeltme:** `bindArgs(flag, allowRoots)` — soket yolu, verilen köklerin
+  **altında değilse bağlama ÜRETİLMEZ** (boş liste). Çağıranlar
+  `config.bindAllowRoots` geçirir.
+
+### 🟠 Y-3 — Geçersiz `<service android:persistent>` + açık BootReceiver
+* **Dosya:** `app/src/main/AndroidManifest.xml`
+* **Bulgu 1:** `android:persistent` **yalnızca `<application>`** düğümünde
+  tanımlıdır; serviste yok sayılır → yanlış güvenlik beklentisi + derleme
+  uyarısı. **Kaldırıldı.**
+* **Bulgu 2:** `BootReceiver` `exported=true` idi. `BOOT_COMPLETED` /
+  `LOCKED_BOOT_COMPLETED` **korunan** sistem yayınlarıdır; `exported=false`
+  ile de alınır. `exported=true` yalnızca saldırı yüzeyini büyütür.
+  **`false` yapıldı.**
+* Ayrıca `.apk` kurulumu: `sharedUserId="android.uid.system"` → APK'nın
+  **platform anahtarıyla** imzalanması zorunlu; aksi hâlde
+  `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE` alınır (bkz. Bölüm 4).
+
+### 🟡 O-1 — `memcmp` ile anahtar-kimliği karşılaştırması
+* **Dosya:** `app/src/main/cpp/src/jni_vault.cpp:262-264`
+* **Bulgu:** `alias_len` + `memcmp` ile alias doğrulanır. Karşılaştırılan veri
+  **gizli değildir** (key alias = genel tanımlayıcı) ve uzunluk önce
+  karşılaştırıldığı için erken-çıkış bilgi sızdırmaz. **Kabul edilen risk**;
+  sabit-zamanlı karşılaştırmaya geçiş opsiyoneldir.
+
+### 🟡 O-2 — GCM etiketi (tag) karşılaştırması JCA'ya devredilmiş
+* **Dosya:** `app/src/main/cpp/src/aes_gcm_jni_fallback.cpp`
+* **Bulgu/Doğrulama:** Tag doğrulaması **JCA `Cipher.doFinal`** üzerinden
+  yapılır; yani karşılaştırma platformun sabit-zamanlı implementasyonundadır.
+  Bayraklar (`sealRo`/`strongbox`) XVF1 başlığında bütünlük korumalıdır.
+
+### ⚪ Temiz çıkan alanlar (kanıtlı)
+
+| Kontrol | Kanıt |
+|---|---|
+| Tehlikeli C fonksiyonları (`strcpy`/`strcat`/`sprintf`/`alloca`/`gets`) | **0 kullanım** |
+| `GetStringUTFChars` ↔ `ReleaseStringUTFChars` | 1:1 (anti_tamper, jni_utils, pty_bridge) |
+| `GetPrimitiveArrayCritical` kritik bölgesi | İçinde **JNI çağrısı yok** (saf `XvfSerialize`), hemen `ReleasePrimitiveArrayCritical` |
+| Bayt dizisi okuma | `GetByteArrayRegion` (kopyalayıcı, sınır kontrolü) — `GetByteArrayElements` yok |
+| JNI yerel referansları | `FindClass`/`GetObjectClass` → `DeleteLocalRef` eşleşmeli; sınıf önbellekleri `call_once` |
+| PTY fd/pid döngüsü | `ErasePid` + SIGHUP→SIGKILL→`waitpid`→`close` (zombi/descriptor sızıntısı yok) |
+| Ed25519 doğrulaması | BoringSSL `ED25519_verify`; API 33+ JCA fallback; **fail-closed** `kKeyUnknown` |
+| OTA başlık ayrıştırma | `ota_crypto`'da tüm `memcpy`'ler önceden sınır kontrolünden geçer |
+| Bildirim/servis dışa açıklığı | Servisler `exported=false`; FGS `specialUse` + alt-tür beyanı |
+| `anti_tamper_scan` | `readdir` döngüsünde **tavan** (`seen < 4096`), `snprintf` kullanımı |
+
+### 🔵 B-1 — RSA-4096 kullanımı: **kod tabanında YOK**
+* **Bulgu:** `grep -rn "RSA\|4096"` taramasında RSA imza doğrulaması
+  bulunamadı; 4096 yalnızca **tampon boyutu sabiti** olarak geçiyor.
+  Projenin OTA/vault kriptografisi **Ed25519 + AES-256-GCM** üzerinedir.
+* **Sonuç:** "RSA-4096 doğrulaması" maddesi **mevcut mimaride karşılıksızdır**
+  (uygulanacak bir RSA yolu yok). Eğer RSA-4096 sizin şartnamenizde zorunluysa
+  bu bir **mimari ekleme** işidir (yeni anahtar türü + OTA zarf alanı) ve ayrı
+  bir iş kalemi olarak planlanmalıdır — bu turda **yapılmadı**.
+
+---
+
+## 2. MİMARİ KARARLILIK (Manifest · Gradle · Sızıntılar · İstisnalar)
+
+### 🟡 O-3 — `startForeground()` korumasız (çökme adayı)
+* **Dosya:** `service/XFolderCoreService.kt:onCreate`
+* **Bulgu:** Android 12+ arka-plan FGS kısıtları veya bildirim izni
+  eksikliğinde `startForeground` **istisna fırlatır**; kalıcı çekirdek
+  servis çöker.
+* **Düzeltme:** `try/catch` + `Log.e`; hata durumunda servis ayakta kalır
+  (`START_STICKY`).
+
+### 🟡 O-4 — `startForegroundService` korumasız
+* **Dosya:** `receiver/BootReceiver.kt`
+* **Düzeltme:** Eylem beyaz-listesi + `try/catch`; istisna sistem-UID
+  sürecini düşüremez.
+
+### 🟡 O-5 — Release APK **imzasız** üretiliyor
+* **Bulgu:** Artifact adı `app-release-unsigned.apk`. `android.uid.system`
+  paylaşılan kullanıcı kimliği **platform imzası** gerektirir.
+* **Durum:** CI'da imzalama adımı yok (imzalama anahtarı sır olarak
+  verilmediği için bilinçli sınırlama). **Kurulumdan önce zorunlu adım:**
+  `apksigner sign --key platform.pk8 --cert platform.x509.pem …`
+
+### ⚪ Temiz (kanıtlı)
+* `!!`, `runBlocking`, `Thread.sleep`, sızan `Handler`/`Timer` — **0 kullanım**
+* Riske açık `lateinit` yok (tek kullanım `MainActivity.binding`, `onCreate`'te atanır)
+* `ViewModel.onCleared` PTY oturumunu kapatıyor (fd + pid temizliği)
+* Gradle bellek sınırları: `-Xmx4g -XX:+UseG1GC`, Kotlin daemon `-Xmx2g`
+* `lint { checkReleaseBuilds = false }` → runner OOM'u engellendi
+
+---
+
+## 3. UI/UX (Tasarım Sistemi · Terminal · İzole Web)
+
+### 🟠 Y-UX-1 — Tasarım sistemi yoktu (ham `MaterialTheme {}`)
+* **Dosya:** `ui/theme/XTheme.kt` **(YENİ)**
+* **Bulgu:** Ekranlar varsayılan M3 paletini kullanıyordu; `themes.xml`'deki
+  "siber-siyah + neon" kimliği Compose tarafına taşınmamıştı. Tutarlılık yok,
+  ham hex kodları ekranlara dağılmış durumda.
+* **Düzeltme:** `XPalette` (Void/Surface/Neon/Success/Warning/Danger…),
+  `XSpace` (4dp ızgara), `XRadius`, `XTerminalType`, tipografi ve şekil
+  setleri; `XFolderTheme` kökte **bir kez** uygulanır
+  (`GuiDesktopActivity`).
+
+### 🟠 Y-UX-2 — Gömülü, izlemesiz web motoru yoktu
+* **Dosya:** `vault/web/IsolatedWebPane.kt` **(YENİ)**
+* **Düzeltme:** WebView tabanlı izole görüntüleyici — uçbirim/sandbox'tan
+  **bağımsız** çalışır:
+  * **İzolasyon:** `allowFileAccess=false`, `allowContentAccess=false`
+    (kasa dosyalarına `file://` erişimi imkânsız), yalnızca `https://` +
+    `about:blank` şemaları; `http/javascript/data/intent` **bloklu**.
+  * **İzleme yok:** `LOAD_NO_CACHE`, çerezler red, üçüncü-taraf çerez kapalı,
+    WebView hata ayıklaması kapalı, çıkışta çerezler temizlenir; bilinen
+    izleyici alan adları (analytics/ad/crash-reporter) **ağ katmanında
+    kesilir** ve sayacı kullanıcıya gösterilir.
+  * **JS varsayılan KAPALI** (açıldığında DOM depolaması yine kapalı).
+  * **Çökme dayanıklılığı:** `onRenderProcessGone` → `true` (uygulama çökmez,
+    izole alan durumu gösterilir).
+* **Bağlantı:** `VaultWindowManager` alt çubuğuna **"Web" sekmesi** eklendi.
+
+### 🟡 O-UX-1 — Terminal durum göstergesi zayıftı
+* **Dosya:** `terminal/ui/TerminalScreen.kt`
+* **Düzeltme:** `StatusIndicator` (renkli nokta + etiket). Renk tek başına
+  anlam taşımaz (erişilebilirlik): başlatılıyor/çalışıyor/hata/çıkış.
+
+### 🟡 O-UX-2 — Kısayol çubuğu yetersizdi
+* **Dosya:** `terminal/ui/QuickKeyBar.kt`
+* **Düzeltme:** `^C` (ETX), `^D` (EOT), `^Z` (SUB), `Home`/`End`,
+  `/` ve `-` tuşları eklendi (toplam 18 tuş, yatay kaydırmalı).
+
+### 🟡 O-UX-3 — İzole alana tek-tık erişim yoktu
+* **Düzeltme:** Uçbirim başlığına ve kısayol çubuğuna **"İzole Alan"**
+  eylemi eklendi → tek dokunuşla sandbox/masaüstü sekmesine geçiş
+  (`TerminalScreen.onOpenIsolatedArea` yuvası; `VaultWindowManager` bağlar).
+
+### 🔵 B-2 — Kullanılmayan `TerminalPlaceholder`
+* **Dosya:** `vault/desktop/ui/TerminalSlot.kt` — artık gerçek `TerminalScreen`
+  bağlı olduğundan ölü kod; bu turda **kaldırılmadı** (API yüzeyini daraltmak
+  ayrı bir temizlik işi).
+
+---
+
+## 4. AÇIK KALAN İŞLER (üretim öncesi)
+
+| # | İş | Neden açık |
+|---|---|---|
+| A-1 | Platform anahtarıyla imzalama + `apksigner verify` | İmza anahtarı sır olarak verilmedi |
+| A-2 | Gerçek OTA trust anchor'larının üretimi (`XV_OTA_PROD_KEYS`) | Dağıtım anahtarı gerektirir (fail-closed şu an) |
+| A-3 | RSA-4096 yolu (şartname zorunluysa) | Mimari ekleme — B-1 |
+| A-4 | Dinamik analiz: ASan/Valgrind, fuzzing (OTA/XvfParse) | Emülatör/sanitizer koşumu gerekir |
+| A-5 | WebView'ün `<queries>`/ağ izinleriyle sertleştirilmesi, içerik filtresi | Ürün kararı bekliyor |
+| A-6 | `.github/workflows` düzenlemeleri | Ajanın `workflows` izni yok — **kullanıcı uygular** |
+
+---
+
+## 5. SOĞUK ÇALIŞTIRMA NOTU
+
+Derleme zinciri: `Gradle 9.7.1 · AGP · JDK 17 · NDK/CMake (BoringSSL + XVF)`.
+Bellek sınırları runner OOM'unu engellemek için sabitlendi; `lint` release'te
+kapatıldı (`checkReleaseBuilds = false`) çünkü R8+lint aynı anda 8 GB runner'ı
+tüketiyordu.

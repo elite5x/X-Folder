@@ -20,6 +20,7 @@ import com.xfolder.secure.vault.file.FileManagerViewModel
 import com.xfolder.secure.vault.file.ui.FileManagerScreen
 import com.xfolder.secure.vault.terminal.TerminalViewModel
 import com.xfolder.secure.vault.terminal.ui.TerminalScreen
+import com.xfolder.secure.vault.web.IsolatedWebPane
 
 /**
  * X-Vault — pencere yöneticisi kabuğu.
@@ -41,7 +42,13 @@ fun VaultWindowManager(
     desktopVm: DesktopViewModel = hiltViewModel(),
     terminalVm: TerminalViewModel = hiltViewModel(),
     fileVm: FileManagerViewModel = hiltViewModel(),
-    terminalContent: @Composable () -> Unit = { TerminalScreen(vm = terminalVm) },
+    terminalContent: @Composable () -> Unit = {
+        // Uçbirimden izole alana (masaüstü/sandbox) tek-tık geçiş.
+        TerminalScreen(
+            vm = terminalVm,
+            onOpenIsolatedArea = { windowVm.openDesktop() },
+        )
+    },
 ) {
     val screen by windowVm.screen.collectAsStateWithLifecycle()
 
@@ -82,6 +89,12 @@ fun VaultWindowManager(
                     icon = { Text("▤") },
                     label = { Text("Dosyalar") },
                 )
+                NavigationBarItem(
+                    selected = screen == VaultScreen.WEB,
+                    onClick = { windowVm.openWeb() },
+                    icon = { Text("◍") },
+                    label = { Text("Web") },
+                )
             }
         },
     ) { padding ->
@@ -94,6 +107,7 @@ fun VaultWindowManager(
                 VaultScreen.TERMINAL -> terminalContent()
                 VaultScreen.DESKTOP -> DesktopScreen(vm = desktopVm)
                 VaultScreen.FILES -> FileManagerScreen(vm = fileVm)
+                VaultScreen.WEB -> IsolatedWebPane()
             }
         }
     }

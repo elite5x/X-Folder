@@ -21,6 +21,7 @@ class WindowManagerViewModel @Inject constructor() : ViewModel() {
         TERMINAL,
         DESKTOP,
         FILES,
+        WEB,
     }
 
     private val _screen = MutableStateFlow(VaultScreen.TERMINAL)
@@ -33,4 +34,7 @@ class WindowManagerViewModel @Inject constructor() : ViewModel() {
     fun openTerminal() = open(VaultScreen.TERMINAL)
 
     fun openDesktop() = open(VaultScreen.DESKTOP)
+
+    /** İzole hafif web alanı (izlemesiz, dosya/çerez erişimi kapalı). */
+    fun openWeb() = open(VaultScreen.WEB)
 }

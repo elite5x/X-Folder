@@ -29,6 +29,8 @@ fun QuickKeyBar(
     onKey: (ByteArray) -> Unit,
     onText: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** İzole alana (sandbox/masaüstü) tek-tık geçiş; null → düğme gizlenir. */
+    onOpenIsolatedArea: (() -> Unit)? = null,
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -36,17 +38,37 @@ fun QuickKeyBar(
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
+        // ── Yapışkan değiştiriciler ──
         ToggleKey("Ctrl", ctrlActive, onToggleCtrl)
         ToggleKey("Alt", altActive, onToggleAlt)
+
+        // ── Kontrol karakterleri (tek-tık) ──
+        // Ctrl+C (ETX) / Ctrl+D (EOT) / Ctrl+Z (SUB): kabuk yönetimi.
+        Key("^C") { onKey(byteArrayOf(0x03)) }
+        Key("^D") { onKey(byteArrayOf(0x04)) }
+        Key("^Z") { onKey(byteArrayOf(0x1A)) }
+
+        // ── Düzenleme/sözdizimi tuşları ──
         Key("Esc") { onKey(byteArrayOf(0x1B)) }
         Key("Tab") { onKey(byteArrayOf(0x09)) }
         Key("Del") { onKey(byteArrayOf(0x7F)) }
         Key("|") { onText("|") }
         Key("~") { onText("~") }
+        Key("/") { onText("/") }
+        Key("-") { onText("-") }
+
+        // ── Gezinme (ANSI xterm kaçış dizileri) ──
         Key("←") { onKey("\u001B[D".toByteArray(Charsets.UTF_8)) }
         Key("↑") { onKey("\u001B[A".toByteArray(Charsets.UTF_8)) }
         Key("↓") { onKey("\u001B[B".toByteArray(Charsets.UTF_8)) }
         Key("→") { onKey("\u001B[C".toByteArray(Charsets.UTF_8)) }
+        Key("Home") { onKey("\u001B[H".toByteArray(Charsets.UTF_8)) }
+        Key("End") { onKey("\u001B[F".toByteArray(Charsets.UTF_8)) }
+
+        // ── Tek-tık izole alan ──
+        onOpenIsolatedArea?.let { open ->
+            AccentKey("İzole Alan") { open() }
+        }
     }
 }
 
@@ -54,6 +76,21 @@ fun QuickKeyBar(
 private fun Key(label: String, onPress: () -> Unit) {
     Button(
         onClick = onPress,
+        contentPadding = ButtonDefaults.TextButtonContentPadding,
+    ) {
+        Text(label)
+    }
+}
+
+/** Vurgulu eylem düğmesi (izole alana geçiş gibi birincil eylemler). */
+@Composable
+private fun AccentKey(label: String, onPress: () -> Unit) {
+    Button(
+        onClick = onPress,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
         contentPadding = ButtonDefaults.TextButtonContentPadding,
     ) {
         Text(label)

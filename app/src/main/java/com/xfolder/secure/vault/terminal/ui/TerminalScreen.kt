@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.xfolder.secure.ui.theme.XPalette
 import com.xfolder.secure.vault.terminal.PtySession
 import com.xfolder.secure.vault.terminal.TerminalViewModel
 import com.xfolder.secure.vault.terminal.VtTheme
@@ -54,7 +56,11 @@ import com.xfolder.secure.vault.terminal.VtTheme
  * boş-alanda Backspace üretmez — o durumda çubuktaki DEL kullanılır.
  */
 @Composable
-fun TerminalScreen(vm: TerminalViewModel = hiltViewModel()) {
+fun TerminalScreen(
+    vm: TerminalViewModel = hiltViewModel(),
+    /** İzole alana (masaüstü/sandbox) tek-tık geçiş; verilmezse düğme yoktur. */
+    onOpenIsolatedArea: (() -> Unit)? = null,
+) {
     val frame by vm.frame.collectAsStateWithLifecycle()
     val title by vm.title.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
@@ -90,11 +96,12 @@ fun TerminalScreen(vm: TerminalViewModel = hiltViewModel()) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = statusLabel(status),
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(VtTheme.DEFAULT_FG).copy(alpha = 0.6f),
-            )
+            // Canlı durum göstergesi (nokta + etiket): renk körlüğü için
+            // renk TEK başına anlam taşımaz, etiket her zaman görünür.
+            StatusIndicator(status)
+            if (onOpenIsolatedArea != null) {
+                TextButton(onClick = onOpenIsolatedArea) { Text("İzole Alan") }
+            }
             TextButton(onClick = { vm.restart() }) { Text("Yeniden") }
         }
 
@@ -172,8 +179,43 @@ fun TerminalScreen(vm: TerminalViewModel = hiltViewModel()) {
                 onToggleAlt = { alt = !alt },
                 onKey = { vm.sendBytes(it) },
                 onText = { vm.sendText(applyKeyModifiers(it, ctrl, alt)) },
+                onOpenIsolatedArea = onOpenIsolatedArea,
             )
         }
+    }
+}
+
+/**
+ * Durum göstergesi: renkli nokta + metin.
+ *
+ * Nokta rengi durumun önem derecesini, metin ise tam durumu verir;
+ * yalnızca renge bağlı bilgi aktarımı YOK (erişilebilirlik).
+ */
+@Composable
+private fun StatusIndicator(status: PtySession.Status) {
+    val dot = when (status) {
+        is PtySession.Status.Running -> XPalette.Success
+        is PtySession.Status.Starting -> XPalette.Warning
+        is PtySession.Status.Failed -> XPalette.Danger
+        is PtySession.Status.Exited -> XPalette.TextDim
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dot),
+        )
+        Text(
+            text = statusLabel(status),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(VtTheme.DEFAULT_FG).copy(alpha = 0.75f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

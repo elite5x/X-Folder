@@ -5,7 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
+import com.xfolder.secure.ui.theme.XFolderTheme
 import com.xfolder.secure.vault.desktop.ui.VaultWindowManager
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -22,7 +22,8 @@ class GuiDesktopActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            // Tasarım sistemi kökte bir kez uygulanır (tek noktadan tema).
+            XFolderTheme {
                 VaultWindowManager()
             }
         }
