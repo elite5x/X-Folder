@@ -1,6 +1,8 @@
 [versions]
-# Android & Kotlin — Gradle 9.7 uyumlu zincir (AGP 8.13 + KGP 2.4 + Compose Compiler eklentisi).
-agp                 = "8.13.2"
+# Android & Kotlin — Gradle 9.7 uyumlu zincir (AGP 9.4 + KGP 2.4 + Compose Compiler eklentisi).
+# NOT: AGP 8.x, Gradle 9.6+'da kaldirilan InternalProblems API'sini kullanir
+# (BUILD FAILED) → AGP 9.x zorunludur.
+agp                 = "9.4.0"
 kotlin              = "2.4.20"
 kapt                = "2.4.20"
 
