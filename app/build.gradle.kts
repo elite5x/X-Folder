@@ -15,6 +15,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.kapt)
+    alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.hilt.android)
 }
 
@@ -107,12 +108,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-        freeCompilerArgs += listOf(
-            "-Xopt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
-            "-Xopt-in=kotlinx.coroutines.FlowPreview"
-        )
+    // KGP 2.x: kotlinOptions KALDIRILDI → compilerOptions kullanılır.
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            freeCompilerArgs.add("-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi")
+            freeCompilerArgs.add("-opt-in=kotlinx.coroutines.FlowPreview")
+        }
     }
 
     buildFeatures {
@@ -122,9 +124,8 @@ android {
         compose        = true
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion = libs.versions.composeCompiler.get()
-    }
+    // KGP 2.x: composeOptions KALDIRILDI — Compose-Compiler-Gradle eklentisi
+    // (org.jetbrains.kotlin.plugin.compose) derleyici-sürümünü KGP'den alır.
 
     // ─────────────────────────────────────────────
     //  PACKAGING: SQLCipher .so çakışmalarını önle

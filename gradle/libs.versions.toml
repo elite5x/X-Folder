@@ -1,8 +1,8 @@
 [versions]
-# Android & Kotlin
-agp                 = "8.4.0"
-kotlin              = "1.9.24"
-kapt                = "1.9.24"
+# Android & Kotlin — Gradle 9.7 uyumlu zincir (AGP 8.13 + KGP 2.4 + Compose Compiler eklentisi).
+agp                 = "8.13.2"
+kotlin              = "2.4.20"
+kapt                = "2.4.20"
 
 # AndroidX Core
 coreKtx             = "1.13.1"
@@ -14,15 +14,14 @@ fragment            = "1.7.1"
 lifecycle           = "2.8.2"
 work                = "2.9.0"
 
-# Jetpack Compose (X-Vault Desktop/GUI) — Kotlin 1.9.24 ile uyumlu set.
-# BOM 2024.04.00 → ui/foundation 1.6.8, material3 1.2.1.
-composeBom          = "2024.04.00"
-composeCompiler     = "1.5.14"
+# Jetpack Compose (X-Vault Desktop/GUI) — KGP 2.x ile Compose-Compiler-Gradle
+# eklentisi kullanılır (derleyici-sürümü = KGP-sürümü; ayrı compiler-sürümü YOK).
+composeBom          = "2026.06.01"
 activityCompose     = "1.9.0"
 hiltNavigation      = "1.2.0"
 
 # Dependency Injection (Hilt)
-hilt                = "2.51.1"
+hilt                = "2.60.1"
 
 # Database — SQLCipher + Room
 sqlcipher           = "4.5.6"
@@ -119,4 +118,5 @@ androidx-espresso-core      = { group = "androidx.test.espresso",  name = "espre
 android-application         = { id = "com.android.application",    version.ref = "agp" }
 kotlin-android              = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-kapt                 = { id = "org.jetbrains.kotlin.kapt",  version.ref = "kapt" }
+kotlin-compose              = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 hilt-android                = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
