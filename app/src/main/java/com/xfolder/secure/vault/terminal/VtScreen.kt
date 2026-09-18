@@ -186,7 +186,7 @@ class VtScreen(
     private var utf8Min = 0
 
     // ── Ayrıştırıcı durumu ──
-    private enum State {
+    private enum class State {
         GROUND, ESC, ESC_INT, CSI, OSC, OSC_ESC, SOS, SOS_ESC, SCS,
     }
     private var state = State.GROUND

@@ -188,7 +188,7 @@ class RamDocument(
 /**
  * X-Vault Dosya Yöneticisi — kasa + sandbox deposu (tekil).
  *
- *  - Kasa (`files/vault/*.xvf1`): şifreli blob listesi; açılış
+ *  - Kasa (`files/vault` dizinindeki `*.xvf1` blobları): şifreli liste; açılış
  *    `decryptToRam` → memfd → [RamDocument] (açık-veri RAM'dedir).
  *  - Sandbox (`<rootfs>/…`): konuk dosya-gezgini; TÜM yollar kanonik
  *    hapsetmelidir (symlink kaçışı dahil — [confinedGuestFile]).

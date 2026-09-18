@@ -285,8 +285,8 @@ class PtySession(
                 synchronized(screenLock) { screen?.feed(buf, 0, n) }
                 emitThrottled()
             }
-        } catch (_: CancellationException) {
-            throw // close() yolu — sessiz çık.
+        } catch (e: CancellationException) {
+            throw e // close() yolu — sessiz çık.
         } catch (_: Exception) {
             finishFailed()
         }

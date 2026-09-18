@@ -1,13 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest
     xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.xfolder.secure"
     android:sharedUserId="android.uid.system"
     android:sharedUserLabel="@string/shared_user_label">
 
-    <uses-sdk
-        android:minSdkVersion="26"
-        android:targetSdkVersion="34" />
+    <!-- NOT: `<uses-sdk>` ve `package` nitelikleri AGP 9'da manifestten
+         KALDIRILDI; namespace/minSdk/targetSdk artık app/build.gradle.kts'te. -->
 
     <!-- ═══════════════════════════════════════════
          SİSTEM İZİNLERİ (Privileged + Signature)
