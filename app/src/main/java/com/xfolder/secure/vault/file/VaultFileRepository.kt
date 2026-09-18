@@ -210,6 +210,16 @@ class VaultFileRepository @Inject constructor(
         private const val MAX_LIST_ENTRIES = 2_000
         private const val HEADER_PEEK_BYTES = 16 * 1024
         private const val MAX_DESKTOP_BYTES = 256 * 1024
+
+        fun formatSize(bytes: Long): String {
+            val b = bytes.coerceAtLeast(0)
+            return when {
+                b < 1024 -> "$b B"
+                b < 1024 * 1024 -> "${(b + 512) / 1024} KB"
+                b < 1024 * 1024 * 1024 -> "${(b + 512 * 1024) / (1024 * 1024)} MB"
+                else -> "${(b + 512 * 1024 * 1024) / (1024 * 1024 * 1024)} GB"
+            }
+        }
     }
 
     val vaultDir: File
@@ -525,17 +535,5 @@ class VaultFileRepository @Inject constructor(
             remaining -= r
         }
         return out.toByteArray()
-    }
-
-    companion object {
-        fun formatSize(bytes: Long): String {
-            val b = bytes.coerceAtLeast(0)
-            return when {
-                b < 1024 -> "$b B"
-                b < 1024 * 1024 -> "${(b + 512) / 1024} KB"
-                b < 1024 * 1024 * 1024 -> "${(b + 512 * 1024) / (1024 * 1024)} MB"
-                else -> "${(b + 512 * 1024 * 1024) / (1024 * 1024 * 1024)} GB"
-            }
-        }
     }
 }

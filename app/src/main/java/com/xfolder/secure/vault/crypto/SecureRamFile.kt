@@ -1,7 +1,6 @@
 package com.xfolder.secure.vault.crypto
 
 import android.os.ParcelFileDescriptor
-import android.system.Os
 import java.io.Closeable
 import java.io.FileInputStream
 import java.io.InputStream
@@ -161,13 +160,15 @@ class SecureRamFile private constructor(
     }
 
     /**
-     * FD kopyalama: `Os.dup` (API 21+) + public PFD ctor (API 1) — minSdk 26
-     * için sürüm şüphesi taşımayan kombinasyon.
+     * FD kopyalama: `ParcelFileDescriptor.dup()` (API 13+).
+     * NOT: API 37'de `ParcelFileDescriptor(FileDescriptor)` YAPICISI KALDIRILDI
+     * (artık tek public yapıcı `ParcelFileDescriptor(ParcelFileDescriptor)`);
+     * bu yüzden fabrika metodu kullanılır.
      */
     @Throws(VaultException::class)
     private fun dupFd(src: ParcelFileDescriptor): ParcelFileDescriptor {
         return try {
-            ParcelFileDescriptor(Os.dup(src.fileDescriptor))
+            src.dup()
         } catch (e: Exception) {
             throw VaultException(VaultStatus.IO, "FD dup'lanamadı: ${e.message}", e)
         }

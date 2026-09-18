@@ -115,10 +115,13 @@ fun TerminalScreen(vm: TerminalViewModel = hiltViewModel()) {
             )
             else -> Box(Modifier.weight(1f)) {
                 // Kararlı referans: her karede pointerInput yeniden-kurulmasın.
-                val gridTap = remember(focusRequester, keyboard) {
+                // NOT: `keyboard?.show()` `Unit?` döndürür; `onTap: () -> Unit`
+                // beklediği için gövde açıkça `Unit` ile kapatılır.
+                val gridTap: () -> Unit = remember(focusRequester, keyboard) {
                     {
                         focusRequester.requestFocus()
                         keyboard?.show()
+                        Unit
                     }
                 }
                 TerminalGrid(

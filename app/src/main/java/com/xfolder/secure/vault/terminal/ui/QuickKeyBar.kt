@@ -99,7 +99,7 @@ internal fun applyKeyModifiers(text: String, ctrl: Boolean, alt: Boolean): Strin
             val upper = ch.uppercaseChar()
             val code = when {
                 upper in 'A'..'Z' -> upper - 'A' + 1
-                ch in '@'..'_' -> ch.code - '@'
+                ch in '@'..'_' -> ch.code - '@'.code
                 ch == ' ' -> 0
                 ch == '?' -> 0x7F
                 else -> null

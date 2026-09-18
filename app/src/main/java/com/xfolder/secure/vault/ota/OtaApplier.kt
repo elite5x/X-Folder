@@ -2,7 +2,6 @@ package com.xfolder.secure.vault.ota
 
 import android.content.Context
 import android.os.ParcelFileDescriptor
-import android.system.Os
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -75,8 +74,10 @@ class OtaApplier @Inject constructor(
         val tmp = File(dest.parentFile, ".${dest.name}.tmp")
 
         // Ödünç FD'yi dup'la (sahiplik karışıklığı yok).
+        // NOT: API 37'de `ParcelFileDescriptor(FileDescriptor)` yapıcısı
+        // kaldırıldı → statik fabrika `ParcelFileDescriptor.dup(FileDescriptor)`.
         val dup = try {
-            ParcelFileDescriptor(Os.dup(stagedFd))
+            ParcelFileDescriptor.dup(stagedFd)
         } catch (e: Exception) {
             throw OtaException(OtaStatus.APPLY, "FD dup'lanamadı: ${e.message}", e)
         }

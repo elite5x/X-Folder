@@ -36,13 +36,17 @@ interface GuiProcessRunner {
     fun spawn(argv: List<String>, env: Map<String, String>, workDir: File?): Long
 }
 
-/** `ProcessBuilder` gerçeklemesi (çıktılar DISCARD — GUI sessizdir). */
+/** `ProcessBuilder` gerçeklemesi (çıktılar /dev/null — GUI sessizdir). */
 class ProcessBuilderRunner @Inject constructor() : GuiProcessRunner {
     override fun spawn(argv: List<String>, env: Map<String, String>, workDir: File?): Long {
+        // NOT: Android'in android.jar'ında `ProcessBuilder.Redirect.DISCARD` YOK
+        // (JDK 9 eklentisi) → `/dev/null` dosyasına yönlendirme kullanılır;
+        // `redirectOutput(File)` / `redirectError(File)` API 1'den beri var.
+        val devNull = File("/dev/null")
         val pb = ProcessBuilder(argv)
             .directory(workDir)
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .redirectOutput(devNull)
+            .redirectError(devNull)
         pb.environment().putAll(env)
         return pb.start().pid()
     }
