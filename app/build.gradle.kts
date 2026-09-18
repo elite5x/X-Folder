@@ -14,7 +14,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.kapt)
+    alias(libs.plugins.ksp)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.hilt.android)
 }
@@ -166,7 +166,8 @@ dependencies {
 
     // ─── DI — Hilt ────────────────────────────────────────────────
     implementation(libs.hilt.android)
-    kapt(libs.hilt.compiler)
+    // KSP: kapt'in javac-stub katmanı kaldırıldı (bkz. libs.versions.toml notu).
+    ksp(libs.hilt.android.compiler)
 
     // ─────────────────────────────────────────────
     //  DATABASE — KALDIRILDI

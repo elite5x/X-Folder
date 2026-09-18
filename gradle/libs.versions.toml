@@ -1,12 +1,22 @@
 [versions]
-# Android & Kotlin — Gradle 9.7 uyumlu zincir (AGP 9.4 + KGP 2.2 + Compose eklentisi).
-# AGP 9 dahili-Kotlin KAPALI (gradle.properties: android.builtInKotlin=false) →
-# klasik org.jetbrains.kotlin.android + org.jetbrains.kotlin.kapt kullanılır.
-# KGP sürümü AGP 9.4.0'ın KENDİ taşıdığı sürümle BİREBİR aynı olmalı:
-# com.android.tools.build:gradle:9.4.0 POM → kotlin-gradle-plugin:2.2.10
-# (2.4.20 ile kapt stub üretimi "duplicate class" hatası veriyordu.)
+# Android & Kotlin — Gradle 9.7 uyumlu zincir (AGP 9.4 + KGP 2.2.20 + KSP + Compose).
+#
+# NEDEN KAPT DEĞİL: kapt'in javac-stub katmanı bu projede "duplicate class"
+# üretiyordu (kaptGenerateStubs + kaptReleaseKotlin). Üç ayrı kapt ile
+# doğrulandı ve üçünde de aynı hata: (1) AGP 9 dahili kapt (legacy-kapt),
+# (2) klasik kapt + KGP 2.4.20, (3) klasik kapt + KGP 2.2.10. Bu yüzden
+# Google'ın göç-rehberindeki öneriye uyulup KSP'ye geçildi; KSP Java stub
+# üretmez, bu hata sınıfı tümden ortadan kalkar.
+#
+# SÜRÜM HİZASI (üçü birbirine bağlı):
+#   Kotlin 2.2.20        → Hilt 2.59.2'nin derlendiği sürüm
+#                          (hilt-android-compiler POM: kotlin-metadata-jvm 2.2.20)
+#   KSP 2.2.20-2.0.4     → Kotlin 2.2.20 hattı; Hilt'in istediği
+#                          ksp-api 2.2.20-2.0.3'ü kapsar (>=)
+#   Hilt 2.59.2          → ksp-api 2.2.20-2.0.3 + metadata 2.2.20
 agp                 = "9.4.0"
-kotlin              = "2.2.10"
+kotlin              = "2.2.20"
+ksp                 = "2.2.20-2.0.4"
 
 # AndroidX Core
 coreKtx             = "1.13.1"
@@ -25,7 +35,7 @@ activityCompose     = "1.9.0"
 hiltNavigation      = "1.2.0"
 
 # Dependency Injection (Hilt)
-hilt                = "2.60.1"
+hilt                = "2.59.2"
 
 # Database — SQLCipher + Room
 sqlcipher           = "4.5.6"
@@ -82,7 +92,7 @@ hilt-navigation-compose           = { group = "androidx.hilt",               nam
 
 # DI — Hilt
 hilt-android                = { group = "com.google.dagger",        name = "hilt-android",             version.ref = "hilt" }
-hilt-compiler               = { group = "com.google.dagger",        name = "hilt-compiler",            version.ref = "hilt" }
+hilt-android-compiler       = { group = "com.google.dagger",        name = "hilt-android-compiler",    version.ref = "hilt" }
 
 # ─────────────────────────────────────────────
 # DATABASE — SQLCipher (Hardware AES-256 CBC)
@@ -121,6 +131,6 @@ androidx-espresso-core      = { group = "androidx.test.espresso",  name = "espre
 [plugins]
 android-application         = { id = "com.android.application",    version.ref = "agp" }
 kotlin-android              = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
-kotlin-kapt                 = { id = "org.jetbrains.kotlin.kapt",  version.ref = "kotlin" }
+ksp                         = { id = "com.google.devtools.ksp",    version.ref = "ksp" }
 kotlin-compose              = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 hilt-android                = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
