@@ -134,7 +134,7 @@ fun SystemStatusScreen(
 
         // ── 3) Son çökme ─────────────────────────────────────────────
         StatusCard(title = "Son Çökme Kaydı") {
-            val crash = state.lastCrash
+            val crash = state.boot.lastCrash
             if (crash.isNullOrBlank()) {
                 Text(
                     "kayıtlı çökme yok",

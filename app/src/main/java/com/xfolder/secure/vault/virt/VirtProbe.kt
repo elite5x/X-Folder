@@ -120,7 +120,7 @@ class AndroidVirtProbe @Inject constructor(
     private fun supports(caps: Any, constName: String): Boolean = runCatching {
         val cls = caps.javaClass
         val constant = cls.getField(constName).getInt(caps)
-        cls.getMethod("isCapabilitySupported", Int::class.javaPrimitiveType)
+        cls.getMethod("isCapabilitySupported", java.lang.Integer.TYPE)
             .invoke(caps, constant) as Boolean
     }.getOrDefault(false)
 

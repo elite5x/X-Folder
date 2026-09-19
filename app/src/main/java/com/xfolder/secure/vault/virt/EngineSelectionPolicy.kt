@@ -94,7 +94,7 @@ object EngineSelectionPolicy {
         !capability.avfServiceReachable ->
             "AVF VM servisine erişilemedi (microdroid/virt APEX kurulu değil olabilir)"
 
-        !protectedVmSupported && !capability.nonProtectedVmSupported ->
+        !capability.protectedVmSupported && !capability.nonProtectedVmSupported ->
             "AVF çalışıyor ama VM yeteneği bildirilmiyor"
 
         !payloadAvailable ->

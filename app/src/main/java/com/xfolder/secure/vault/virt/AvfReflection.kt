@@ -100,10 +100,10 @@ internal object AvfReflection {
         val builder = newBuilder() ?: return@runCatching null
 
         // Opsiyonel ayarlar: varsa çağrılır, yoksa sessizce atlanır (API farkı).
-        callIfPresent(builder, "setProtectedVm", Boolean::class.javaPrimitiveType, protectedVm)
-        callIfPresent(builder, "setMemoryBytes", Long::class.javaPrimitiveType, memoryBytes)
-        callIfPresent(builder, "setVcpuCount", Int::class.javaPrimitiveType, vcpuCount)
-        callIfPresent(builder, "setDebugLevel", Int::class.javaPrimitiveType, DEBUG_LEVEL_NONE)
+        callIfPresent(builder, "setProtectedVm", java.lang.Boolean.TYPE, protectedVm)
+        callIfPresent(builder, "setMemoryBytes", java.lang.Long.TYPE, memoryBytes)
+        callIfPresent(builder, "setVcpuCount", java.lang.Integer.TYPE, vcpuCount)
+        callIfPresent(builder, "setDebugLevel", java.lang.Integer.TYPE, DEBUG_LEVEL_NONE)
         callIfPresent(builder, "setPayloadBinaryName", String::class.java, PAYLOAD_BINARY)
         callIfPresent(builder, "setPayloadConfigPath", String::class.java, payload.source)
 
