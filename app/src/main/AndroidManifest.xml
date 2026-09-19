@@ -83,24 +83,27 @@
 
         <!-- ═══════════════════════════════════════════
              BAŞLATICI (LAUNCHER) GİRİŞİ
-             GuiDesktopActivity doğrudan `exported=false` kalır; dışa açılan
-             tek bileşen bu takma addır (activity-alias). Böylece:
-               • normal kurulumda uygulama menüde görünür ve açılabilir,
-               • system varyantında alias DEVRE DIŞI edilir (gölge mod korunur:
-                 xVaultLauncherEnabled=false) → menüde simge yok.
+             Kasa arayüzü `exported=false` kalır; menüden açılabilmesi için
+             yalnızca bu ince yönlendirici aktivite dışa açılır:
+               • normal kurulumda menüde "X Folder" simgesi görünür,
+               • system varyantında xVaultLauncherEnabled=false ile DEVRE DIŞI
+                 (gölge mod: menüde simge yok).
              ═══════════════════════════════════════════ -->
-        <activity-alias
-            android:name=".VaultLauncher"
-            android:targetActivity=".vault.desktop.GuiDesktopActivity"
+        <activity
+            android:name=".ui.LauncherActivity"
             android:exported="true"
             android:enabled="${xVaultLauncherEnabled}"
             android:icon="@mipmap/ic_launcher"
-            android:label="@string/app_name">
+            android:label="@string/app_name"
+            android:theme="@style/Theme.XFolder"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:noHistory="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity-alias>
+        </activity>
 
         <!-- ═══════════════════════════════════════════
              PERSISTENT FOREGROUND SERVICE

@@ -444,6 +444,11 @@ val aliasLegacyReleaseApk = tasks.register("aliasLegacyReleaseApk") {
                 )
                 val hasSharedUid = xml.lineSequence().any { it.contains("sharedUserId") }
                 println("$tag sharedUserId=${if (hasSharedUid) "VAR (normal cihazda KURULAMAZ)" else "yok"}")
+                // Menu girisinin PAKETLENMIS manifestte oldugunun kaniti:
+                xml.lineSequence()
+                    .filter { it.contains("LauncherActivity") || it.contains("LAUNCHER") }
+                    .take(6)
+                    .forEach { println("$tag manifest| ${it.trim()}") }
             } else {
                 println("$tag UYARI aapt2 bulunamadi (SDK build-tools yok)")
             }
