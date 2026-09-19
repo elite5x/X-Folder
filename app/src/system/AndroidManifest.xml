@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ══════════════════════════════════════════════════════════════════
+   X-Vault — `system` VARYANTI MANİFEST KAPLAMASI
+   (yalnızca ./gradlew assembleSystem / installSystem derlemesinde birleşir)
+
+   Neden ayrı dosya?
+   `android:sharedUserId="android.uid.system"` + `android:persistent="true"`
+   AOSP **platform anahtarıyla** imzalanmış bir APK gerektirir. Bu nitelikler
+   ana manifestte kalsaydı, normal (debug/CI) imzalı APK'lar HİÇ KURULAMAZDI:
+
+     • İmzasız APK            → INSTALL_PARSE_FAILED_NO_CERTIFICATES
+                                (kullanıcıya: "Uygulama yüklenmedi")
+     • sharedUserId + normal
+       imza                   → INSTALL_FAILED_SHARED_USER_INCOMPATIBLE
+
+   Bu yüzden sistem nitelikleri buraya taşındı: varsayılan varyantlar normal
+   uygulama gibi kurulur, sistem dağıtımı yalnızca bu varyantta etkinleşir.
+  ══════════════════════════════════════════════════════════════════
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sharedUserId="android.uid.system"
+    android:sharedUserLabel="@string/shared_user_label">
+
+    <!-- Sistem uygulaması: OOM-kill listesinden çıkar (yalnızca priv-app). -->
+    <application android:persistent="true" />
+
+</manifest>

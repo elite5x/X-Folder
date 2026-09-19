@@ -17,3 +17,6 @@ local.properties
 *.der
 *platform.*
 __pycache__/
+
+# İmza anahtarı bilgileri (ASLA commit edilmez)
+keystore.properties

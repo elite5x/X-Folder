@@ -1,0 +1,153 @@
+# X-Vault — KURULUM KILAVUZU
+
+> **Kısa cevap:** "Uygulama yüklenmedi" hatasının nedeni, CI artifact'ının
+> **imzasız** (`app-release-unsigned.apk`) olması ve manifest'te
+> `sharedUserId="android.uid.system"` bulunmasıydı. İkisi de düzeltildi
+> (bkz. §1). Artık indirdiğiniz APK doğrudan kurulabilir.
+
+---
+
+## 1. Neden "Uygulama yüklenmedi"?
+
+Android, kurulan **her** APK'nın imzalı olmasını zorunlu kılar. Üç ayrı
+engel vardı:
+
+| # | Engel | Android'in verdiği hata | Sonuç |
+|---|---|---|---|
+| 1 | APK **imzasız** üretiliyordu (`signingConfig` kasıtlı boş) | `INSTALL_PARSE_FAILED_NO_CERTIFICATES` | Dosya yöneticisinden/`adb install` ile **"Uygulama yüklenmedi"** |
+| 2 | Manifest: `android:sharedUserId="android.uid.system"` | `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE` | Platform (AOSP) anahtarıyla imzalanmamış APK **hiç kurulamaz** |
+| 3 | Hiç `LAUNCHER` girişi yok (tüm aktiviteler `exported=false`) | — | Kurulsa bile **menüde simge yok**, açılacak bileşen bulunamaz |
+
+Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>`
+**geçersiz** bir nitelikti (yalnızca `<application>` düzeyinde tanımlıdır).
+
+### Uygulanan düzeltmeler
+
+| Düzeltme | Dosya |
+|---|---|
+| **İmzalama**: release artık imzalı üretilir; özel anahtar yoksa debug anahtarına düşer (APK yine kurulabilir) | `app/build.gradle.kts` → `signingConfigs` + `release { signingConfig = … }` |
+| **sharedUserId + persistent** yalnızca `system` varyantına taşındı | `app/src/system/AndroidManifest.xml` (yeni) |
+| **Launcher girişi**: `activity-alias` (`.VaultLauncher` → `GuiDesktopActivity`); hedef aktivite `exported=false` kalır | `app/src/main/AndroidManifest.xml` |
+| **Kanıt görevi**: her CI çalıştırması imza + launcher + sharedUserId durumunu günlüğe basar | `app/build.gradle.kts` → `aliasLegacyReleaseApk` |
+
+---
+
+## 2. Normal kurulum (herhangi bir cihaz, root gerekmez)
+
+```bash
+# 1) CI artifact'ını indirin (Actions → son başarılı run → XFolder-APK)
+unzip XFolder-APK.zip          # app-release-unsigned.apk (artık İMZALI kopya)
+
+# 2) Kurun
+adb install -r app-release-unsigned.apk
+
+# veya telefonda: Dosyalar → APK'ya dokun → "Bilinmeyen kaynaklara izin ver"
+```
+
+Kurulumdan sonra menüde **"X Folder"** simgesi görünür ve uygulama açılır
+(alias → `GuiDesktopActivity`: Terminal / Masaüstü / Dosyalar / Web sekmeleri).
+
+> **"İmzalar uyuşmuyor"** (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) alırsanız,
+> daha önce farklı anahtarla imzalanmış bir sürüm kuruludur:
+> `adb uninstall com.xfolder.secure` sonra tekrar kurun.
+
+### Kendi anahtarınızla imzalamak (üretim)
+
+Depoda anahtar **tutulmaz**. `keystore.properties` (gitignore'da) oluşturun:
+
+```properties
+RELEASE_STORE_FILE=/yol/xfolder-release.jks
+RELEASE_STORE_PASSWORD=…
+RELEASE_KEY_ALIAS=xfolder
+RELEASE_KEY_PASSWORD=…
+```
+
+Anahtar üretimi:
+```bash
+keytool -genkeypair -v -keystore xfolder-release.jks -alias xfolder \
+  -keyalg RSA -keysize 4096 -validity 10000
+```
+Aynı anahtar kullanılmadıkça cihaz **güncelleme kuramaz** (imza uyuşmazlığı).
+
+---
+
+## 3. Sistem uygulaması kurulumu (`android.uid.system`)
+
+`sharedUserId="android.uid.system"`, `android:persistent="true"` ve gizli
+(gölge) mod **yalnızca** `system` varyantındadır. Bu APK **AOSP platform
+anahtarıyla** imzalanmadan kurulamaz.
+
+```bash
+# Platform anahtarı: AOSP build/target/product/security/platform.{x509.pem,pk8}
+# (JKS/PKCS12 karşılığı üretin)
+cat > keystore.properties <<'EOF'
+PLATFORM_STORE_FILE=/yol/platform.jks
+PLATFORM_STORE_PASSWORD=…
+PLATFORM_KEY_ALIAS=platform
+PLATFORM_KEY_PASSWORD=…
+EOF
+
+./gradlew assembleSystem                      # platform imzası + gizli mod
+adb root && adb remount
+adb push app/build/outputs/apk/system/app-system.apk /system/priv-app/XFolder/XFolder.apk
+adb shell chmod 644 /system/priv-app/XFolder/XFolder.apk
+adb reboot
+```
+
+Alternatif (harici imzalama, CI artifact'ı için):
+```bash
+apksigner sign --key platform.pk8 --cert platform.x509.pem \
+  --out XFolder-platform.apk app/build/outputs/apk/release/app-release.apk
+```
+
+Doğrulama:
+```bash
+apksigner verify --print-certs XFolder-platform.apk
+adb shell dumpsys package com.xfolder.secure | grep -i "userId\|sharedUser"
+```
+
+---
+
+## 4. "Kuruldu ama kasa kilitli" (beklenen davranış)
+
+Release derlemesi **strict** anti-tamper modundadır. İmzalayan-pin
+(`-PxvaultSignerPin=<64-hex>`) verilmediği sürece bulgu `SignerUnpinned`
+(**degraded**) olur → kasa kilitli kalır, uygulama çalışır.
+
+Pin'i kendi anahtarınız için üretip derlemeye verin:
+```bash
+./gradlew assembleRelease -PxvaultSignerPin=<SHA-256(imzalama sertifikası)>
+```
+Ayrıntı: `docs/MODULE_ANTI_TAMPER.md`.
+
+**Fatal** bulgular (yalnızca şunlar süreci sonlandırır): debugger izi,
+Frida/Xposed, imzalayan-pin uyuşmazlığı, `ro.debuggable=1`.
+
+---
+
+## 5. Hata → neden tablosu
+
+| Hata mesajı | Neden | Çözüm |
+|---|---|---|
+| "Uygulama yüklenmedi" / `INSTALL_PARSE_FAILED_NO_CERTIFICATES` | APK imzasız | Yeni CI artifact'ını kullanın (§2) veya `apksigner sign` |
+| `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE` | `sharedUserId=android.uid.system` + normal imza | `assembleRelease` (normal) kullanın ya da platform anahtarıyla imzalayın (§3) |
+| `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | Farklı anahtarla imzalı eski sürüm | `adb uninstall com.xfolder.secure` |
+| `INSTALL_FAILED_OLDER_SDK` | Cihaz < Android 8.0 (minSdk 26) | Desteklenmiyor |
+| Kuruluyor ama simge yok | `system` varyantı (gölge mod) veya alias kapalı | §3; `xVaultLauncherEnabled` true olan varyantı kurun |
+| Uygulama açılıp hemen kapanıyor | Fatal anti-tamper bulgusu (debugger/Frida/root tespiti) | `logcat | grep XFolder` ile doğrulayın |
+
+---
+
+## 6. CI iş akışı (kullanıcı tarafından uygulanır)
+
+`.github/workflows/main.yml` hâlâ eski (artık üretilmeyen) dosya adını
+yüklüyor. Gradle tarafında geçici bir uyum kopyası bırakıldı; kalıcı çözüm
+için yükleme yolunu güncelleyin:
+
+```yaml
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: XFolder-APK
+          path: app/build/outputs/apk/release/*.apk   # artık app-release.apk
+```

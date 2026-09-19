@@ -1,8 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- ═══════════════════════════════════════════════════════════════
+     KURULUM NOTU (neden burada sharedUserId YOK):
+     `android:sharedUserId="android.uid.system"` AOSP **platform
+     anahtariyla** imza zorunlulugu getirir; normal (debug/test) anahtarla
+     imzalanan APK kurulamaz:
+       install → INSTALL_FAILED_SHARED_USER_INCOMPATIBLE
+     Ayrica hic imzalanmamis APK da kurulamaz:
+       install → INSTALL_PARSE_FAILED_NO_CERTIFICATES ("Uygulama yüklenmedi")
+     Bu nedenle sharedUserId + persistent yalnizca **system** varyantinda,
+     `src/system/AndroidManifest.xml` kaplamasinda tanimlidir:
+       ./gradlew assembleSystem   (platform anahtari ortam degiskenleriyle)
+     Varsayilan release/debug varyantlari normal bir uygulama gibi kurulur.
+     ═══════════════════════════════════════════════════════════════ -->
 <manifest
-    xmlns:android="http://schemas.android.com/apk/res/android"
-    android:sharedUserId="android.uid.system"
-    android:sharedUserLabel="@string/shared_user_label">
+    xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- NOT: `<uses-sdk>` ve `package` nitelikleri AGP 9'da manifestten
          KALDIRILDI; namespace/minSdk/targetSdk artık app/build.gradle.kts'te. -->
@@ -37,7 +48,6 @@
         android:name=".XFolderApplication"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
-        android:persistent="true"
         android:allowBackup="false"
         android:supportsRtl="true"
         android:theme="@style/Theme.XFolder">
@@ -70,6 +80,27 @@
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize" />
+
+        <!-- ═══════════════════════════════════════════
+             BAŞLATICI (LAUNCHER) GİRİŞİ
+             GuiDesktopActivity doğrudan `exported=false` kalır; dışa açılan
+             tek bileşen bu takma addır (activity-alias). Böylece:
+               • normal kurulumda uygulama menüde görünür ve açılabilir,
+               • system varyantında alias DEVRE DIŞI edilir (gölge mod korunur:
+                 xVaultLauncherEnabled=false) → menüde simge yok.
+             ═══════════════════════════════════════════ -->
+        <activity-alias
+            android:name=".VaultLauncher"
+            android:targetActivity=".vault.desktop.GuiDesktopActivity"
+            android:exported="true"
+            android:enabled="${xVaultLauncherEnabled}"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- ═══════════════════════════════════════════
              PERSISTENT FOREGROUND SERVICE

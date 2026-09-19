@@ -28,9 +28,9 @@ UI/UX Tasarımcısı · SysAdmin.
 
 | Önem | Adet | Durum |
 |---|---|---|
-| 🔴 KRİTİK | 1 | ✅ Düzeltildi |
-| 🟠 YÜKSEK | 3 | ✅ Düzeltildi |
-| 🟡 ORTA | 6 | ✅ Düzeltildi |
+| 🔴 KRİTİK | 2 | ✅ Düzeltildi |
+| 🟠 YÜKSEK | 4 | ✅ Düzeltildi |
+| 🟡 ORTA | 5 | ✅ Düzeltildi |
 | 🔵 BİLGİ/TESPİT | 5 | 📝 Raporlandı |
 | ⚪ TEMİZ (kanıtlı) | 9 | ✅ Doğrulandı |
 
@@ -151,12 +151,32 @@ UI/UX Tasarımcısı · SysAdmin.
 * **Düzeltme:** Eylem beyaz-listesi + `try/catch`; istisna sistem-UID
   sürecini düşüremez.
 
-### 🟡 O-5 — Release APK **imzasız** üretiliyor
-* **Bulgu:** Artifact adı `app-release-unsigned.apk`. `android.uid.system`
-  paylaşılan kullanıcı kimliği **platform imzası** gerektirir.
-* **Durum:** CI'da imzalama adımı yok (imzalama anahtarı sır olarak
-  verilmediği için bilinçli sınırlama). **Kurulumdan önce zorunlu adım:**
-  `apksigner sign --key platform.pk8 --cert platform.x509.pem …`
+### 🔴 K-2 — Uygulama HİÇ KURULAMIYORDU (üçlü kurulum engeli)
+* **Kullanıcı bildirimi:** "uygulama yüklenmedi diyor".
+* **Bulgu 1 (KRİTİK):** `signingConfig` **kasıtlı olarak boş** bırakılmıştı →
+  artifact `app-release-unsigned.apk`; Android imzasız APK'yı kurmaz:
+  `INSTALL_PARSE_FAILED_NO_CERTIFICATES`.
+* **Bulgu 2 (KRİTİK):** Manifestte `android:sharedUserId="android.uid.system"`
+  vardı → normal (debug/CI) anahtarla imzalanan APK'da
+  `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`; yalnızca AOSP **platform
+  anahtarıyla** imzalı APK kurulabilir.
+* **Bulgu 3 (YÜKSEK):** Kod tabanında **hiç `LAUNCHER` girişi yoktu** (tüm
+  aktiviteler `exported=false`) → kurulsa bile menüde simge yok, açılacak
+  bileşen bulunamaz.
+* **Düzeltme:**
+  * İmzalama: release artık **imzalı** üretilir; `keystore.properties`/
+    ortam değişkenleriyle üretim anahtarı, yoksa **debug anahtarına
+    güvenli geri düşüş** (APK yine İMZALI ve kurulabilir kalır).
+  * `sharedUserId` + `android:persistent` → `src/system/AndroidManifest.xml`
+    kaplamasına taşındı; yalnızca `./gradlew assembleSystem` varyantında
+    etkin (normal varyantlar platform anahtarı gerektirmez).
+  * `activity-alias` `.VaultLauncher` → `GuiDesktopActivity` eklendi
+    (hedef aktivite `exported=false` kalır); `system` varyantında
+    `xVaultLauncherEnabled=false` ile gölge mod korunur.
+  * Kurulum kılavuzu: `docs/INSTALL.md` (hata→neden tablosu dâhil).
+* **Kanıt:** `aliasLegacyReleaseApk` görevi her CI çalıştırmasında günlüğe
+  `XVAULT_APK_EVIDENCE` satırları basar: `apksigner verify` sonucu,
+  `launchable-activity` varlığı ve `sharedUserId` yokluğu.
 
 ### ⚪ Temiz (kanıtlı)
 * `!!`, `runBlocking`, `Thread.sleep`, sızan `Handler`/`Timer` — **0 kullanım**
@@ -221,7 +241,7 @@ UI/UX Tasarımcısı · SysAdmin.
 
 | # | İş | Neden açık |
 |---|---|---|
-| A-1 | Platform anahtarıyla imzalama + `apksigner verify` | İmza anahtarı sır olarak verilmedi |
+| A-1 | **Üretim** anahtarıyla imzalama (`keystore.properties`) + `apksigner verify` | Çözüm uygulandı (debug anahtarına geri düşüşle kurulabilirlik sağlandı); üretim anahtarı sır olarak verilmedi |
 | A-2 | Gerçek OTA trust anchor'larının üretimi (`XV_OTA_PROD_KEYS`) | Dağıtım anahtarı gerektirir (fail-closed şu an) |
 | A-3 | RSA-4096 yolu (şartname zorunluysa) | Mimari ekleme — B-1 |
 | A-4 | Dinamik analiz: ASan/Valgrind, fuzzing (OTA/XvfParse) | Emülatör/sanitizer koşumu gerekir |

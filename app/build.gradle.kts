@@ -19,6 +19,46 @@ plugins {
     alias(libs.plugins.hilt.android)
 }
 
+// ══════════════════════════════════════════════════════════════════
+//  İMZALAMA (SIGNING) — "Uygulama yüklenmedi" hatasının çözümü
+//
+//  Android, İMZASIZ hiçbir APK'yı kurmaz:
+//    INSTALL_PARSE_FAILED_NO_CERTIFICATES  → "Uygulama yüklenmedi"
+//  Ayrıca `android:sharedUserId="android.uid.system"` (AOSP platform
+//  anahtarı gerektirir) normal imzayla kurulumu reddettirir:
+//    INSTALL_FAILED_SHARED_USER_INCOMPATIBLE
+//
+//  Bu yüzden:
+//   • release/debug  → normal, KURULABİLİR uygulama (aşağıdaki imza)
+//   • system         → sharedUserId + platform imzası (assembleSystem)
+//
+//  Anahtar kaynağı (ilk bulunan kazanır): keystore.properties → ortam
+//  değişkenleri. Hiçbiri yoksa **debug anahtarına** düşülür; bu, APK'nın
+//  yine de İMZALI ve kurulabilir olmasını sağlar (test/CI için).
+//
+//  keystore.properties (depoda TUTULMAZ — .gitignore):
+//    RELEASE_STORE_FILE=/yol/xfolder-release.jks
+//    RELEASE_STORE_PASSWORD=...
+//    RELEASE_KEY_ALIAS=xfolder
+//    RELEASE_KEY_PASSWORD=...
+//  Platform (sistem) imzası için aynı anahtarlar PLATFORM_ önekiyle:
+//    PLATFORM_STORE_FILE=... PLATFORM_KEY_ALIAS=platform ...
+// ══════════════════════════════════════════════════════════════════
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = java.util.Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
+}
+fun signingProp(key: String): String? =
+    (keystoreProps.getProperty(key) ?: System.getenv(key))?.takeIf { it.isNotBlank() }
+
+/** Üretim/geliştirme imza anahtarı verildi mi? */
+val hasReleaseSigning: Boolean = signingProp("RELEASE_STORE_FILE") != null
+
+/** AOSP platform imza anahtarı verildi mi? (yalnızca `system` varyantı) */
+val hasPlatformSigning: Boolean = signingProp("PLATFORM_STORE_FILE") != null
+
 android {
     namespace   = "com.xfolder.secure"
     // Compose-BOM 2026.06.01 + Hilt 2.60 AAR zeminleri (36 yetmedi) → 37.
@@ -33,6 +73,11 @@ android {
         targetSdk       = 34
         versionCode     = 1
         versionName     = "1.0.0"
+
+        // Başlatıcı (activity-alias) varsayılan olarak ETKİN → uygulama
+        // menüde görünür ve açılabilir. `system` varyantında kapatılır
+        // (gölge mod: simgesiz, yalnızca sistem tarafından başlatılır).
+        manifestPlaceholders["xVaultLauncherEnabled"] = "true"
 
         // ── X-Vault Modül 1: Native çekirdek (libxvault) ──────────
         // BoringSSL'siz derleme: ./gradlew assembleRelease -PxvaultBoringSsl=false
@@ -60,6 +105,30 @@ android {
         // Native kütüphaneler
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
+    }
+
+    // ─────────────────────────────────────────────
+    //  SIGNING CONFIGS
+    // ─────────────────────────────────────────────
+    signingConfigs {
+        // Normal dağıtım imzası (keystore.properties / ortam değişkenleri).
+        create("vaultRelease") {
+            signingProp("RELEASE_STORE_FILE")?.let { path ->
+                storeFile = rootProject.file(path)
+                storePassword = signingProp("RELEASE_STORE_PASSWORD")
+                keyAlias = signingProp("RELEASE_KEY_ALIAS")
+                keyPassword = signingProp("RELEASE_KEY_PASSWORD")
+            }
+        }
+        // AOSP platform imzası — YALNIZCA `system` varyantı için.
+        create("platform") {
+            signingProp("PLATFORM_STORE_FILE")?.let { path ->
+                storeFile = rootProject.file(path)
+                storePassword = signingProp("PLATFORM_STORE_PASSWORD")
+                keyAlias = signingProp("PLATFORM_KEY_ALIAS")
+                keyPassword = signingProp("PLATFORM_KEY_PASSWORD")
+            }
         }
     }
 
@@ -95,8 +164,34 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // ⚠️ Platform key ile harici imzalama yapılacak (apksigner)
-            // Burada signingConfig KASITLI OLARAK boş bırakıldı.
+            // KURULABİLİRLİK: release artık İMZALI üretilir. Özel anahtar
+            // verilmediyse debug anahtarına düşülür (APK yine kurulabilir;
+            // üretim için keystore.properties verin).
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("vaultRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+            buildConfigField("boolean", "IS_SYSTEM_APP", "true")
+            buildConfigField("String", "DB_SCHEMA_VERSION", "\"1\"")
+        }
+
+        // ─────────────────────────────────────────────
+        //  SİSTEM DAĞITIMI (/system/priv-app) — ayrı varyant
+        //  sharedUserId + android:persistent yalnızca burada
+        //  (bkz. src/system/AndroidManifest.xml). Kurulum için AOSP
+        //  platform anahtarı ZORUNLU; anahtar yoksa debug imzasına düşer
+        //  (bu durumda cihaz kurulumu reddedebilir — beklenen davranış).
+        // ─────────────────────────────────────────────
+        create("system") {
+            initWith(getByName("release"))
+            signingConfig = if (hasPlatformSigning) {
+                signingConfigs.getByName("platform")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+            // Gölge mod: menüde simge YOK (sistem tarafından başlatılır).
+            manifestPlaceholders["xVaultLauncherEnabled"] = "false"
             buildConfigField("boolean", "IS_SYSTEM_APP", "true")
             buildConfigField("String", "DB_SCHEMA_VERSION", "\"1\"")
         }
@@ -230,4 +325,129 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+}
+// ══════════════════════════════════════════════════════════════════
+//  GEÇİCİ UYUM + KURULABİLİRLİK KANITI
+//
+//  Release artık İMZALI üretildiği için dosya adı `app-release.apk` olur.
+//  `.github/workflows/main.yml` hâlâ eski adı yüklediğinden, iş akışı
+//  güncellenene kadar imzalı APK'nın bayt-kopyası eski adla bırakılır
+//  (kopya bayt-özdeş olduğundan imzası geçerli kalır).
+//
+//  Aynı görev, iş günlüğüne MAKİNE-OKUNUR kanıt basar (XVAULT_APK_EVIDENCE):
+//    • apksigner verify  → APK gerçekten imzalı mı? (imzasız APK KURULAMAZ)
+//    • aapt2 badging     → launchable-activity var mı? (yoksa açılacak giriş yok)
+//    • aapt2 xmltree     → sharedUserId var mı? (varsa normal cihaz kurulumu
+//                          INSTALL_FAILED_SHARED_USER_INCOMPATIBLE ile düşer)
+//  İş akışı `app/build/outputs/apk/release/*.apk` kullanacak şekilde
+//  güncellenince bu blok SİLİNEBİLİR (kanıt görevi ayrıca tutulabilir).
+// ══════════════════════════════════════════════════════════════════
+val xvReleaseApkDir = layout.buildDirectory.dir("outputs/apk/release")
+
+val aliasLegacyReleaseApk = tasks.register("aliasLegacyReleaseApk") {
+    description = "CI uyumu + kurulabilirlik kaniti (imza/launcher/sharedUserId)"
+    group = "verification"
+    val outDir = xvReleaseApkDir
+
+    doLast {
+        runCatching {
+            val dir = outDir.get().asFile
+            val signed = java.io.File(dir, "app-release.apk")
+            val alias = java.io.File(dir, "app-release-unsigned.apk")
+            val tag = "XVAULT_APK_EVIDENCE"
+
+            if (!signed.exists()) {
+                println("$tag HATA imzali APK yok: ${signed.absolutePath} " +
+                    "(is akisi yukleme yolu bos kalir)")
+                return@runCatching
+            }
+
+            java.nio.file.Files.copy(
+                signed.toPath(),
+                alias.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+
+            fun sha256(f: java.io.File): String =
+                java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(f.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+
+            println("$tag apk=${signed.name} boyut=${signed.length}B sha256=${sha256(signed)}")
+            println("$tag kopya=${alias.name} boyut=${alias.length}B sha256=${sha256(alias)}")
+
+            // ── SDK araçlarını bul (ANDROID_HOME/ANDROID_SDK_ROOT) ──
+            val sdkRoot = sequenceOf(
+                System.getenv("ANDROID_HOME"),
+                System.getenv("ANDROID_SDK_ROOT"),
+                System.getProperty("android.home"),
+            ).filterNotNull().map { java.io.File(it) }.firstOrNull { it.isDirectory }
+
+            fun tool(name: String): java.io.File? {
+                val root = sdkRoot ?: return null
+                val bt = java.io.File(root, "build-tools")
+                if (!bt.isDirectory) return null
+                return bt.listFiles()
+                    ?.sortedByDescending { it.name }
+                    ?.map { java.io.File(it, name) }
+                    ?.firstOrNull { it.exists() }
+            }
+
+            fun run(vararg cmd: String): Pair<Int, String> {
+                val pb = ProcessBuilder(*cmd).redirectErrorStream(true)
+                val proc = pb.start()
+                val out = proc.inputStream.bufferedReader().readText()
+                val code = proc.waitFor()
+                return code to out
+            }
+
+            // ── 1) İMZA DOĞRULAMASI ──
+            val apksigner = tool("apksigner")
+            if (apksigner != null) {
+                val (code, out) = run(
+                    apksigner.absolutePath, "verify", "--verbose", "--print-certs",
+                    signed.absolutePath,
+                )
+                println("$tag apksigner_exit=$code")
+                out.lineSequence()
+                    .filter { it.isNotBlank() }
+                    .take(8)
+                    .forEach { println("$tag imza| $it") }
+            } else {
+                println("$tag UYARI apksigner bulunamadi (SDK build-tools yok)")
+            }
+
+            // ── 2) LAUNCHER GİRİŞİ ──
+            val aapt2 = tool("aapt2")
+            if (aapt2 != null) {
+                val (_, badging) = run(aapt2.absolutePath, "dump", "badging", signed.absolutePath)
+                println("$tag launcher| " +
+                    (badging.lineSequence().firstOrNull { it.startsWith("launchable-activity:") }
+                        ?: "launchable-activity YOK (uygulama menusunde gorunmez!)"))
+                println("$tag paket| " +
+                    (badging.lineSequence().firstOrNull { it.startsWith("package:") } ?: "?"))
+                println("$tag sdk| " +
+                    (badging.lineSequence().filter {
+                        it.startsWith("sdkVersion:") || it.startsWith("targetSdkVersion:")
+                    }.joinToString(" ")))
+
+                // ── 3) sharedUserId (normal kurulumu engeller) ──
+                val (_, xml) = run(
+                    aapt2.absolutePath, "dump", "xmltree",
+                    "--file", "AndroidManifest.xml", signed.absolutePath,
+                )
+                val hasSharedUid = xml.lineSequence().any { it.contains("sharedUserId") }
+                println("$tag sharedUserId=${if (hasSharedUid) "VAR (normal cihazda KURULAMAZ)" else "yok"}")
+            } else {
+                println("$tag UYARI aapt2 bulunamadi (SDK build-tools yok)")
+            }
+        }.onFailure { e ->
+            println("XVAULT_APK_EVIDENCE UYARI kanit uretilemedi: ${e.message}")
+        }
+    }
+}
+
+// assembleRelease bittiğinde kopya + kanıt üret.
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    finalizedBy(aliasLegacyReleaseApk)
 }
