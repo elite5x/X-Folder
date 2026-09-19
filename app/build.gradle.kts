@@ -379,8 +379,8 @@ val aliasLegacyReleaseApk = tasks.register("aliasLegacyReleaseApk") {
                     .digest(f.readBytes())
                     .joinToString("") { "%02x".format(it) }
 
-            println("$tag apk=${signed.name} boyut=${signed.length}B sha256=${sha256(signed)}")
-            println("$tag kopya=${alias.name} boyut=${alias.length}B sha256=${sha256(alias)}")
+            println("$tag apk=${signed.name} boyut=${signed.length()}B sha256=${sha256(signed)}")
+            println("$tag kopya=${alias.name} boyut=${alias.length()}B sha256=${sha256(alias)}")
 
             // ── SDK araçlarını bul (ANDROID_HOME/ANDROID_SDK_ROOT) ──
             val sdkRoot = sequenceOf(
