@@ -1,3 +1,9 @@
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.Properties
+
 // ══════════════════════════════════════════════════════════════════
 //  X FOLDER — app/build.gradle.kts
 //  Target Build: /system/priv-app/XFolder/XFolder.apk
@@ -45,7 +51,7 @@ plugins {
 //    PLATFORM_STORE_FILE=... PLATFORM_KEY_ALIAS=platform ...
 // ══════════════════════════════════════════════════════════════════
 val keystorePropsFile = rootProject.file("keystore.properties")
-val keystoreProps = java.util.Properties().apply {
+val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) {
         keystorePropsFile.inputStream().use { load(it) }
     }
@@ -352,8 +358,8 @@ val aliasLegacyReleaseApk = tasks.register("aliasLegacyReleaseApk") {
     doLast {
         runCatching {
             val dir = outDir.get().asFile
-            val signed = java.io.File(dir, "app-release.apk")
-            val alias = java.io.File(dir, "app-release-unsigned.apk")
+            val signed = File(dir, "app-release.apk")
+            val alias = File(dir, "app-release-unsigned.apk")
             val tag = "XVAULT_APK_EVIDENCE"
 
             if (!signed.exists()) {
@@ -362,14 +368,14 @@ val aliasLegacyReleaseApk = tasks.register("aliasLegacyReleaseApk") {
                 return@runCatching
             }
 
-            java.nio.file.Files.copy(
+            Files.copy(
                 signed.toPath(),
                 alias.toPath(),
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.REPLACE_EXISTING,
             )
 
-            fun sha256(f: java.io.File): String =
-                java.security.MessageDigest.getInstance("SHA-256")
+            fun sha256(f: File): String =
+                MessageDigest.getInstance("SHA-256")
                     .digest(f.readBytes())
                     .joinToString("") { "%02x".format(it) }
 
@@ -381,15 +387,15 @@ val aliasLegacyReleaseApk = tasks.register("aliasLegacyReleaseApk") {
                 System.getenv("ANDROID_HOME"),
                 System.getenv("ANDROID_SDK_ROOT"),
                 System.getProperty("android.home"),
-            ).filterNotNull().map { java.io.File(it) }.firstOrNull { it.isDirectory }
+            ).filterNotNull().map { File(it) }.firstOrNull { it.isDirectory }
 
-            fun tool(name: String): java.io.File? {
+            fun tool(name: String): File? {
                 val root = sdkRoot ?: return null
-                val bt = java.io.File(root, "build-tools")
+                val bt = File(root, "build-tools")
                 if (!bt.isDirectory) return null
                 return bt.listFiles()
                     ?.sortedByDescending { it.name }
-                    ?.map { java.io.File(it, name) }
+                    ?.map { File(it, name) }
                     ?.firstOrNull { it.exists() }
             }
 
