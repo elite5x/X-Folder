@@ -78,6 +78,10 @@ almayı önerir. Bu kayıtlar ESKI yapıtlardan geliyordu; kökler KAPANDI:
 | Ana iş parçacığında native tarama (ANR) | onCreate SIFIR riskli iş; anti-tamper/motor/servis arka planda |
 | UI kurulum hatası → süreç çökmesi | `LauncherActivity`/`MainActivity` runCatching + **Güvenli Mod** (düz-View) düşüşü; hata `files/diag/last_crash.txt` |
 
+**Doğrulama:** CI run `35451761064` ✅ SUCCESS — `BUILD SUCCESSFUL in 5m 3s`;
+APK 2.472.476 B (artifact 1.891.242 B; sha256 `c0f9b067…`), `apksigner
+Verifies (v2)`, launcher ✓, `sharedUserId=yok`.
+
 **Kullanıcı yapması gerekenler (Samsung):**
 1. Uygulamayı açın → **Sistem Durumu** sekmesi → *Batarya Kısıtı* kartında
    "Kısıtlamasız batarya izni ver" düğmesine dokunun.

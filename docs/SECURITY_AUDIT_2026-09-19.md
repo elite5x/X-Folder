@@ -234,6 +234,9 @@ UI/UX Tasarımcısı · SysAdmin.
   * `BatteryOptimizationHelper` + saf `BatteryPolicy` + manifest izni:
     kullanıcıya "Kısıtlamasız batarya" diyaloğu (Sistem Durumu ekranı).
 * **Testler:** `BootScopeTest`, `BatteryPolicyTest`.
+* **Derleme kanıtı:** CI run **`35451761064` ✅ SUCCESS** — `BUILD SUCCESSFUL
+  in 5m 3s`; APK 2.472.476 B (sha256 `c0f9b067…`), `apksigner Verifies (v2)`,
+  launcher ✓, `sharedUserId=yok`.
 
 
 ### ⚪ Temiz (kanıtlı)
