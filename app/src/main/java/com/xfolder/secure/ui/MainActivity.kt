@@ -1,7 +1,9 @@
 package com.xfolder.secure.ui
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -24,30 +26,56 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import dagger.hilt.android.AndroidEntryPoint
+import com.xfolder.secure.boot.BootDiagnostics
 import com.xfolder.secure.ui.theme.XFolderTheme
 import com.xfolder.secure.ui.theme.XPalette
 import com.xfolder.secure.vault.desktop.GuiDesktopActivity
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 /**
  * X-Vault — ana aktivite (kasa kabuğu + sistem teşhisi).
  *
  * İki sekme:
- *  • **Sistem Durumu** — sanallaştırma motoru (pKVM pVM ↔ PRoot), önyükleme
- *    adımları, son çökme kaydı. Açılış sorunlarının TEK ekrandan teşhisi.
+ *  • **Sistem Durumu** — sanallaştırma motoru (pKVM pVM ↔ PRoot), batarya
+ *    kısıtı, önyükleme adımları, son çökme kaydı. Açılış sorunlarının TEK
+ *    ekrandan teşhisi; çökme varsa **Güvenli Mod** bandı görünür.
  *  • **Kasa** — gerçek Terminal/Masaüstü/Dosyalar/Web kabuğuna geçiş.
  *
- * Kabuk içeriği ayrı aktivitede ([GuiDesktopActivity]) tutulur: PTY/GUI
- * oturumları aktivite yaşam döngüsünden bağımsız yaşamalıdır.
+ * FAIL-SAFE: Compose kurulumu herhangi bir sebeple düşerse (tema/Hilt/
+ * kütüphane) aktivite ÇÖKMEZ; düz-View güvenli moda düşer ve hatayı diske
+ * yazar (bkz. [safeFallback]).
  */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
+    @Inject
+    lateinit var boot: BootDiagnostics
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            XFolderTheme { MainShell() }
+        runCatching { setContent { XFolderTheme { MainShell() } } }
+            .onFailure { safeFallback(it) }
+    }
+
+    /**
+     * Güvenli mod: Compose YOK, tema YOK, bağımlılık minimum — her koşulda
+     * çizilebilir. Hata BootDiagnostics'e yazılır (sonraki açılışta Sistem
+     * Durumu ekranında görünür).
+     */
+    private fun safeFallback(t: Throwable) {
+        runCatching { boot.recordCrash(t) }
+        val view = TextView(this).apply {
+            setBackgroundColor(Color.parseColor("#08080A"))
+            setTextColor(Color.parseColor("#E6EAF2"))
+            textSize = 14f
+            setPadding(48, 64, 48, 48)
+            text = "X-Vault GÜVENLİ MOD\n\n" +
+                "Arayüz kurulamadı; uygulama çökmedi.\n" +
+                "${t.javaClass.simpleName}: ${t.message ?: "-"}\n\n" +
+                "Ayrıntı Sistem Durumu kaydına yazıldı."
         }
+        runCatching { setContentView(view) }
     }
 }
 

@@ -38,7 +38,20 @@ class XFolderCoreService : LifecycleService() {
         // hata loglanır, servis START_STICKY ile ayakta kalır.
         try {
             createNotificationChannel()
-            startForeground(NOTIFICATION_ID, buildForegroundNotification())
+            // Android 14 (API 34): manifest'te foregroundServiceType bildirildiyse
+            // startForeground TIPLI overload ile çağrılmalıdır; aksi hâlde
+            // MissingForegroundServiceTypeException → süreç ÇÖKER (Samsung Device
+            // Care'in saydığı çökme sınıfı). API 29+: 3-arg, altı: 2-arg.
+            val notification = buildForegroundNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "startForeground başarısız (servis arka planda devam ediyor)", e)
         }

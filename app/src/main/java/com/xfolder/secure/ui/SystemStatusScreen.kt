@@ -72,6 +72,59 @@ fun SystemStatusScreen(
             color = XPalette.Text,
         )
 
+        // ── GÜVENLİ MOD bandı: son çökme ya da başlatma arızası varsa ──
+        if (state.boot.lastCrash != null || state.boot.failed > 0) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = XPalette.Danger.copy(alpha = 0.14f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(XSpace.m),
+                    verticalArrangement = Arrangement.spacedBy(XSpace.s),
+                ) {
+                    Text(
+                        "GÜVENLİ MOD",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = XPalette.Danger,
+                    )
+                    Text(
+                        "Önceki çalıştırmada arıza kaydedildi (çıkmalar=${state.boot.failed}). " +
+                            "Uygulama kasa-kapısıyla korunarak AÇIK: sırlar kilitli, " +
+                            "teşhis aşağıda. 'Kaydı temizle' ile sıfırlayabilirsiniz.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = XPalette.Text,
+                    )
+                }
+            }
+        }
+
+        // ── BATARYA / SAMSUNG DERİN UYKU kartı ──────────────────────
+        state.battery?.let { bat ->
+            StatusCard(title = "Batarya Kısıtı (Samsung Device Care)") {
+                StatusRow(
+                    label = "Durum",
+                    value = bat.state.userLabel,
+                    tone = when (bat.state) {
+                        com.xfolder.secure.power.BatteryReport.State.UNRESTRICTED -> Tone.OK
+                        com.xfolder.secure.power.BatteryReport.State.RESTRICTED -> Tone.FAIL
+                        com.xfolder.secure.power.BatteryReport.State.POWER_SAVE -> Tone.WARN
+                        else -> Tone.WARN
+                    },
+                )
+                StatusRow(label = "Ayrıntı", value = bat.detail)
+                if (bat.shouldPrompt) {
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    Button(
+                        onClick = {
+                            vm.unrestrictedBatteryIntent()?.let { intent ->
+                                runCatching { ctx.startActivity(intent) }
+                            }
+                        },
+                    ) { Text("Kısıtlamasız batarya izni ver") }
+                }
+            }
+        }
+
         // ── 1) Sanallaştırma motoru ──────────────────────────────────
         StatusCard(title = "Sanallaştırma Motoru") {
             val virt = state.virt

@@ -25,12 +25,14 @@ class SystemStatusViewModel @Inject constructor(
     private val virtEngine: HybridVirtualizationEngine,
     private val probe: com.xfolder.secure.vault.virt.VirtProbe,
     private val payloads: com.xfolder.secure.vault.virt.PayloadProvider,
+    private val battery: com.xfolder.secure.power.BatteryOptimizationHelper,
 ) : ViewModel() {
 
     data class UiState(
         val boot: BootState = BootState(),
         val virt: HybridVirtualizationEngine.State = HybridVirtualizationEngine.State(),
         val payloadAvailable: Boolean = false,
+        val battery: com.xfolder.secure.power.BatteryReport? = null,
     )
 
     private val _uiState = MutableStateFlow(UiState())
@@ -42,6 +44,7 @@ class SystemStatusViewModel @Inject constructor(
             boot = boot.state.value,
             virt = virtEngine.state.value,
             payloadAvailable = payloads.payload() != null,
+            battery = runCatching { battery.report() }.getOrNull(),
         )
 
         viewModelScope.launch {
@@ -58,6 +61,7 @@ class SystemStatusViewModel @Inject constructor(
             runCatching { virtEngine.ensureStarted() }
             _uiState.value = _uiState.value.copy(
                 payloadAvailable = runCatching { payloads.payload() != null }.getOrDefault(false),
+                battery = runCatching { battery.report() }.getOrNull(),
             )
         }
     }
@@ -68,6 +72,7 @@ class SystemStatusViewModel @Inject constructor(
             runCatching { virtEngine.refresh() }
             _uiState.value = _uiState.value.copy(
                 payloadAvailable = runCatching { payloads.payload() != null }.getOrDefault(false),
+                battery = runCatching { battery.report() }.getOrNull(),
             )
         }
     }
@@ -79,4 +84,8 @@ class SystemStatusViewModel @Inject constructor(
 
     /** Cihaz yetenek ölçümü (UI "ayrıntı" isteği). */
     fun capability() = runCatching { probe.capability() }.getOrNull()
+
+    /** "Kısıtlamasız batarya" izin diyaloğu (null → ayar ekranı açılmalı). */
+    fun unrestrictedBatteryIntent(): android.content.Intent? =
+        runCatching { battery.unrestrictedIntent() }.getOrNull()
 }

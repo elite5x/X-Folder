@@ -2,8 +2,10 @@ package com.xfolder.secure
 
 import android.app.Application
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import com.xfolder.secure.boot.BootDiagnostics
+import com.xfolder.secure.boot.BootScope
 import com.xfolder.secure.service.XFolderCoreService
 import com.xfolder.secure.vault.tamper.AntiTamperManager
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
@@ -12,6 +14,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.HiltAndroidApp
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,19 +22,20 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * XFolderApplication — FAIL-SAFE önyükleme.
+ * XFolderApplication — FAIL-SAFE + SÜREÇ-FARKINDALIKLI önyükleme.
  *
- * TASARIM İLKESİ: Hiçbir alt sistem hatası uygulamanın AÇILMASINI
- * engelleyemez. Her adım [BootDiagnostics.step] ile ayrı ayrı çalışır;
- * hata yakalanır, kaydedilir ve akış devam eder. Sırların korunması
- * (fail-closed) kasa-kapısı ([AntiTamperManager] + `TamperGate`) ile
- * yapılır — süreç sonlandırma ile DEĞİL.
- *
- * Önyükleme sırası:
- *  1. Çökme yakalayıcı (son çökmeyi diske yazar).
- *  2. Anti-tamper (RAPOR modu; süreç-sonlandırma varsayılan kapalı).
- *  3. Sanallaştırma motoru dağıtımı (AVF/pKVM → PRoot fallback) — arka planda.
- *  4. Çekirdek ön plan servisi (FGS kısıtlarına dayanıklı).
+ * İLKELER:
+ *  1. **Ana iş parçacığında SIFIR riskli iş**: onCreate yalnızca çökme
+ *     yakalayıcıyı kurar (ucuz); her ağır adım (native anti-tamper taraması,
+ *     sanallaştırma ölçümü, servis başlatma) arka plan coroutine'ine
+ *     taşınır → ANR/cold-start gecikmesi yok.
+ *  2. **Çok-süreç bilinci**: `:xfolder_core` ve `:xfolder_crypto` süreçleri
+ *     Application.onCreate'ı TEKRAR çalıştırır; ağır init yalnızca ana
+ *     süreçte yapılır ([BootScope]) → pil tüketimi ve çökme yüzeyi
+ *     üçe katlanmaz (Samsung Device Care sorununun bileşeni).
+ *  3. **Hiçbir adım uygulamayı öldüremez**: hatalar kaydedilir (Sistem
+ *     Durumu ekranı) ve akış sürer. Süreç-sonlandırma ancak
+ *     `TAMPER_EXIT_ON_FATAL=true` ile AÇIKÇA istenirse devreye girer.
  */
 @HiltAndroidApp
 class XFolderApplication : Application() {
@@ -55,17 +59,32 @@ class XFolderApplication : Application() {
         super.onCreate()
         Log.i(TAG, "XFolderApplication started — UID=${android.os.Process.myUid()}")
 
-        // 1) Çökme yakalayıcı: her şeyden ÖNCE (sonraki adımlar düşerse kayıt olsun).
+        // 1) Çökme yakalayıcı: TÜM süreçlerde, her şeyden ÖNCE (ucuz).
         boot.step("crash-handler") { boot.installCrashHandler() }
 
-        // 2) Anti-tamper: RAPOR modu (bkz. AntiTamperManager.processExitOnFatal).
-        boot.step("anti-tamper") { startAntiTamper() }
+        // 2) Süreç kapsamı: ağır işler yalnızca ana süreçte.
+        val scope = BootScope.of(processName(), packageName)
+        boot.record("boot-scope", ok = true, detail = "süreç=${scope.name}")
 
-        // 3) Sanallaştırma motoru: AVF/pKVM varsa pVM, yoksa PRoot fallback.
-        boot.step("virt-dispatch") { dispatchVirtualizationEngine() }
+        if (!scope.runsHeavyInit) {
+            // İkincil süreç (:xfolder_core / :xfolder_crypto): Tembel-bootstrap
+            // (TamperGate) ihtiyaç anında gerekli parçayı kaldırır. UYARI:
+            // burada startForegroundService çağrilmaz (yeniden-başlatma döngüsü).
+            Log.i(TAG, "ikincil süreç ($scope): ağır başlatma atlandı")
+            return
+        }
 
-        // 4) Çekirdek servis (persistent; sistem öldürse de yeniden başlar).
-        boot.step("core-service") { startCoreService() }
+        // 3) Anti-tamper — ARKA PLANDA (native tarama main thread'i bloklamaz).
+        appScope.launch { boot.step("anti-tamper") { startAntiTamper() } }
+
+        // 4) Sanallaştırma motoru: AVF/pKVM varsa pVM, yoksa PRoot fallback.
+        appScope.launch { boot.step("virt-dispatch") { dispatchVirtualizationEngine() } }
+
+        // 5) Çekirdek servis — arka planda (binder çağrısı hızlıdır ama
+        //    kısıtlı cihazlarda gecikebilir; UI önceliği korunur).
+        appScope.launch(Dispatchers.IO) {
+            boot.step("core-service") { startCoreService() }
+        }
     }
 
     /**
@@ -120,6 +139,17 @@ class XFolderApplication : Application() {
             Log.e(TAG, "Failed to start XFolderCoreService", e)
         }
     }
+
+    /** Süreç adı (API 28+: API; altı: /proc/self/cmdline). */
+    private fun processName(): String? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Application.getProcessName()
+        } else {
+            File("/proc/self/cmdline").readText()
+                .trim('\u0000', ' ', '\n')
+                .ifEmpty { null }
+        }
+    }.getOrNull()
 
     private companion object {
         const val TAG = "XFolder:App"

@@ -65,6 +65,30 @@ XVAULT_APK_EVIDENCE manifest| A: …:name="android.intent.category.LAUNCHER"
 
 ---
 
+## 1.2 Samsung Device Care / "Derin uyku" (B-3 düzeltmesi)
+
+Samsung, geçen hafta biriken çökmeler için uygulamayı "derin uyku"ya
+almayı önerir. Bu kayıtlar ESKI yapıtlardan geliyordu; kökler KAPANDI:
+
+| Eski çökme kaynağı | Düzeltme |
+|---|---|
+| Strict anti-tamper tek FATAL bulguda `_exit(1)` | `TAMPER_EXIT_ON_FATAL=false` (varsayılan) + native `g_strict=false` başlangıcı → süreç **asla** kendi kendini öldürmez |
+| Android 14 FGS tipi eksik (`MissingForegroundServiceTypeException`) | `startForeground(id, n, FOREGROUND_SERVICE_TYPE_SPECIAL_USE)` (API 29+ tipli çağrı) |
+| `:xfolder_core` / `:xfolder_crypto` süreçlerinde Application.onCreate ağır init ×3 | `BootScope` süzgeci: ağır başlatma YALNIZCA ana süreçte (pil tüketimi düştü) |
+| Ana iş parçacığında native tarama (ANR) | onCreate SIFIR riskli iş; anti-tamper/motor/servis arka planda |
+| UI kurulum hatası → süreç çökmesi | `LauncherActivity`/`MainActivity` runCatching + **Güvenli Mod** (düz-View) düşüşü; hata `files/diag/last_crash.txt` |
+
+**Kullanıcı yapması gerekenler (Samsung):**
+1. Uygulamayı açın → **Sistem Durumu** sekmesi → *Batarya Kısıtı* kartında
+   "Kısıtlamasız batarya izni ver" düğmesine dokunun.
+2. Ayarlar → Pil → Arka plan kullanımı → **X Folder** → **Kısıtlamayın**.
+3. Device Care → Pil → Uygulama güç tasarrufu → X Folder → **Kısıtlama yok**.
+4. X Folder Device Care listesindeyse: uygulama kartına dokunup
+   "Derin uyku" önerisini REDDEDİN (kısıt kaldırıldıkça sistem servisi
+   serbest çalışır).
+
+---
+
 ## 2. Normal kurulum (herhangi bir cihaz, root gerekmez)
 
 ```bash

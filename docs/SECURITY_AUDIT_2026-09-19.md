@@ -211,6 +211,31 @@ UI/UX Tasarımcısı · SysAdmin.
   Testler: `EngineSelectionPolicyTest` (karar matrisi), `BootLogTest`.
 
 
+### 🔴 B-3 — SAMSUNG DEVICE CARE "10+ ÇÖKME" ZİNCİRİ (çoklu-süreç + FGS tipi + ana-iş-parçacığı)
+* **Kullanıcı kanıtı:** One UI Device Care — "Bu uygulama geçen hafta 10'dan
+  fazla çöktü" + derin-uyku önerisi; günlük pil %74.
+* **Kök nedenler (tamamı giderildi):**
+  1. `XFolderCoreService` manifest'te `foregroundServiceType="specialUse"`
+     bildirdiği hâlde **2-parametreli** `startForeground` çağırıyordu →
+     Android 14'te `MissingForegroundServiceTypeException` (süreç çökmesi).
+  2. `:xfolder_core` + `:xfolder_crypto` süreçleri Application.onCreate'ı
+     tekrar çalıştırıyor → native anti-tamper taraması ×3, sanallaştırma
+     ölçümü ×3, servis yeniden-başlatma döngüsü (pil + çökme yüzeyi).
+  3. Native `g_strict` varsayılanı `true`: `nativeInit`'ten önce tetiklenen
+     her yol `_exit(1)` riski taşıyordu.
+  4. Ağır native tarama ana iş parçacığında (ANR sınıfı).
+* **Düzeltmeler:**
+  * Tip-düzeltilmiş FGS çağrısı (API 29+ `FOREGROUND_SERVICE_TYPE_SPECIAL_USE`).
+  * `BootScope` (saf, testli): ağır başlatma **yalnızca ana süreç**; ikincil
+    süreçler çökme-yakalayıcı + tembel-bootstrap.
+  * `g_strict{false}` (fail-safe varsayım; `nativeInit` ile opt-in).
+  * onCreate **sıfır riskli iş**: anti-tamper/motor/servis arka planda.
+  * `LauncherActivity`/`MainActivity` runCatching + Güvenli-Mod düşüşü.
+  * `BatteryOptimizationHelper` + saf `BatteryPolicy` + manifest izni:
+    kullanıcıya "Kısıtlamasız batarya" diyaloğu (Sistem Durumu ekranı).
+* **Testler:** `BootScopeTest`, `BatteryPolicyTest`.
+
+
 ### ⚪ Temiz (kanıtlı)
 * `!!`, `runBlocking`, `Thread.sleep`, sızan `Handler`/`Timer` — **0 kullanım**
 * Riske açık `lateinit` yok (tek kullanım `MainActivity.binding`, `onCreate`'te atanır)

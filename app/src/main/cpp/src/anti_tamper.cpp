@@ -52,7 +52,10 @@ namespace {
 std::atomic<uint32_t> g_findings{0};
 std::atomic<int32_t> g_level{kTamperClean};
 std::atomic<bool> g_inited{false};
-std::atomic<bool> g_strict{true};
+// Varsayılan FAIL-SAFE: nativeInit(strict) AÇIKÇA çağrılmadan hiçbir yol
+// süreç-sonlandıramaz ( mandate: "_exit yerine hata-kodu" ). nativeInit
+// çağrılmadan önce bekçi/CheckNow tetiklenirse bulgular YALNIZCA mandallanır.
+std::atomic<bool> g_strict{false};
 std::atomic<bool> g_watchdog_run{false};
 pthread_t g_watchdog_thread;
 std::atomic<int> g_watchdog_sec{5};

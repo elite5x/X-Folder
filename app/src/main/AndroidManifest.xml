@@ -43,6 +43,9 @@
     <uses-permission android:name="android.permission.REORDER_TASKS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Samsung Device Care / Derin Uyku koruması: kullanıcıdan
+         "Kısıtlamasız batarya" izni isteme diyaloğu (BatteryOptimizationHelper). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:name=".XFolderApplication"
