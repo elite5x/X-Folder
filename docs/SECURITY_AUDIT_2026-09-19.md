@@ -205,6 +205,10 @@ UI/UX Tasarımcısı · SysAdmin.
   hepsi `HybridVirtualizationEngine` altında StateFlow/SharedFlow ile
   yayınlanır. Payload yoksa pVM **dürüstçe** Unavailable döner ve PRoot'a
   düşülür (sessiz başarısızlık yok). Ayrıntı: `docs/MODULE_VIRTUALIZATION.md`.
+* **Derleme kanıtı:** CI run **`35444772126` ✅ SUCCESS** — `BUILD SUCCESSFUL
+  in 5m 31s`; APK 2.467.656 B (sha256 `2568d268…`), `apksigner Verifies (v2)`,
+  `launchable-activity: …ui.LauncherActivity`, `sharedUserId=yok`.
+  Testler: `EngineSelectionPolicyTest` (karar matrisi), `BootLogTest`.
 
 
 ### ⚪ Temiz (kanıtlı)

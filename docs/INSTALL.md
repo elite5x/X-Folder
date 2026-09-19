@@ -32,7 +32,13 @@ Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>
 
 ---
 
-## 1.1 Doğrulama kanıtı (paketlenmiş APK'dan, CI run `35443419965`)
+## 1.1 Doğrulama kanıtı (paketlenmiş APK'dan)
+
+> **En güncel kanıt — CI run `35444772126`** (hibrit sanallaştırma + fail-safe
+> açılış dahil): `BUILD SUCCESSFUL in 5m 31s`; APK `app-release.apk`
+> 2.467.656 B, sha256 `2568d268…92b274c`; `apksigner_exit=0` → **Verifies
+> (v2)**; `launchable-activity: com.xfolder.secure.ui.LauncherActivity`
+> ('X Folder'); `sharedUserId=yok`. İlk kanıt run `35443419965`.
 
 Derleme sonrası `aapt2`/`apksigner` ile **APK'nın kendisi** denetlenir; günlükte:
 
