@@ -44,6 +44,8 @@ import com.xfolder.secure.ui.theme.XPalette
 import com.xfolder.secure.vault.terminal.PtySession
 import com.xfolder.secure.vault.terminal.TerminalViewModel
 import com.xfolder.secure.vault.terminal.VtTheme
+import com.xfolder.secure.vault.virt.EngineKind
+import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
 
 /**
  * X-Vault Terminal — uçbirim ekranı.
@@ -67,6 +69,7 @@ fun TerminalScreen(
     val status by vm.status.collectAsStateWithLifecycle()
     val installed by vm.installed.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
+    val virt by vm.virtState.collectAsStateWithLifecycle()
 
     var ctrl by remember { mutableStateOf(false) }
     var alt by remember { mutableStateOf(false) }
@@ -97,8 +100,8 @@ fun TerminalScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            // Canlı durum göstergesi (nokta + etiket): renk körlüğü için
-            // renk TEK başına anlam taşımaz, etiket her zaman görünür.
+            // Sanallaştırma motoru rozeti (pKVM pVM ↔ PRoot fallback).
+            EngineBadge(virt)
             StatusIndicator(status)
             if (onOpenIsolatedArea != null) {
                 TextButton(onClick = onOpenIsolatedArea) { Text("İzole Alan") }
@@ -183,6 +186,43 @@ fun TerminalScreen(
                 onOpenIsolatedArea = onOpenIsolatedArea,
             )
         }
+    }
+}
+
+/**
+ * Sanallaştırma motoru rozeti.
+ *
+ * Kullanıcı, uçbirimin hangi izolasyon seviyesinde çalıştığını görür:
+ *  - pKVM korumalı pVM → "pVM (pKVM)" yeşil
+ *  - AVF korumasız VM  → "AVF VM" sarı
+ *  - PRoot fallback    → "PRoot" nötr
+ *  - motor yok         → "motor yok" kırmızı (uçbirim açılmaz)
+ */
+@Composable
+private fun EngineBadge(virt: HybridVirtualizationEngine.State) {
+    val (text, color) = when {
+        virt.hardwareIsolated -> "pVM (pKVM)" to XPalette.Success
+        virt.activeKind == EngineKind.AVF_NON_PROTECTED_VM -> "AVF VM" to XPalette.Warning
+        virt.activeKind == EngineKind.PROOT_FALLBACK -> "PRoot" to XPalette.TextDim
+        virt.phase == HybridVirtualizationEngine.Phase.UNAVAILABLE -> "motor yok" to XPalette.Danger
+        else -> "hazırlanıyor…" to XPalette.TextDim
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            maxLines = 1,
+        )
     }
 }
 

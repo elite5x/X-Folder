@@ -1,0 +1,218 @@
+package com.xfolder.secure.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.xfolder.secure.ui.theme.XPalette
+import com.xfolder.secure.ui.theme.XSpace
+import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
+import kotlinx.coroutines.launch
+
+/**
+ * X-Vault — SİSTEM DURUMU ekranı.
+ *
+ * Amaç: "uygulama açılmıyor/çöküyor" sınıfındaki her sorunun **tek ekranda
+ * teşhis edilebilmesi**. İçerik:
+ *  1. Sanallaştırma motoru: seçilen motor (pVM/pKVM veya PRoot), gerekçe,
+ *     cihaz yetenekleri, "yeniden tara" eylemi.
+ *  2. Önyükleme adımları: hangi adım düştü (anti-tamper, servis, …).
+ *  3. Son çökme kaydı (varsa) — ham metin, kopyalanabilir.
+ *
+ * Erişilebilirlik: durum renkleri TEK başına anlam taşımaz; her satırda
+ * metin etiketi vardır.
+ */
+@Composable
+fun SystemStatusScreen(
+    vm: SystemStatusViewModel = hiltViewModel(),
+    onOpenTerminal: () -> Unit = {},
+) {
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) { vm.refresh() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(XPalette.Void)
+            .verticalScroll(rememberScrollState())
+            .padding(XSpace.l),
+        verticalArrangement = Arrangement.spacedBy(XSpace.m),
+    ) {
+        Text(
+            "Sistem Durumu",
+            style = MaterialTheme.typography.titleLarge,
+            color = XPalette.Text,
+        )
+
+        // ── 1) Sanallaştırma motoru ──────────────────────────────────
+        StatusCard(title = "Sanallaştırma Motoru") {
+            val virt = state.virt
+            StatusRow(
+                label = "Motor",
+                value = virt?.activeKind?.displayName ?: "seçilmedi",
+                tone = when {
+                    virt?.ready == true && virt.hardwareIsolated -> Tone.OK
+                    virt?.ready == true -> Tone.WARN
+                    virt?.phase == HybridVirtualizationEngine.Phase.UNAVAILABLE -> Tone.FAIL
+                    else -> Tone.INFO
+                },
+            )
+            StatusRow(
+                label = "Donanım izolasyonu (pKVM)",
+                value = if (virt?.hardwareIsolated == true) "etkin" else "yok",
+                tone = if (virt?.hardwareIsolated == true) Tone.OK else Tone.INFO,
+            )
+            StatusRow(label = "Gerekçe", value = virt?.detail.orEmpty().ifBlank { "—" })
+            virt?.capability?.let { c ->
+                StatusRow(
+                    label = "Cihaz",
+                    value = "API ${c.apiLevel} · AVF özelliği=" +
+                        (if (c.avfFeatureDeclared) "var" else "yok") +
+                        " · pVM=" + (if (c.protectedVmSupported) "var" else "yok") +
+                        " · payload=" + (if (state.payloadAvailable) "var" else "yok"),
+                )
+                if (c.note.isNotBlank()) {
+                    StatusRow(label = "Ölçüm", value = c.note, mono = true)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
+                OutlinedButton(onClick = { scope.launch { vm.rerescanVirt() } }) {
+                    Text("Yeniden tara")
+                }
+                Button(onClick = onOpenTerminal) { Text("Terminale git") }
+            }
+        }
+
+        // ── 2) Önyükleme adımları ────────────────────────────────────
+        StatusCard(title = "Önyükleme Adımları") {
+            if (state.boot.steps.isEmpty()) {
+                Text("kayıt yok", style = MaterialTheme.typography.bodyMedium, color = XPalette.TextDim)
+            } else {
+                state.boot.steps.forEach { step ->
+                    StatusRow(
+                        label = step.name,
+                        value = if (step.ok) "tamam" else "HATA · ${step.detail}",
+                        tone = if (step.ok) Tone.OK else Tone.FAIL,
+                    )
+                }
+            }
+            Text(
+                "Uygulama, bir adım düşse bile açılmaya devam eder; " +
+                    "sırlar kasa-kapısıyla korunur (fail-closed).",
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
+        }
+
+        // ── 3) Son çökme ─────────────────────────────────────────────
+        StatusCard(title = "Son Çökme Kaydı") {
+            val crash = state.lastCrash
+            if (crash.isNullOrBlank()) {
+                Text(
+                    "kayıtlı çökme yok",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = XPalette.TextDim,
+                )
+            } else {
+                Text(
+                    crash,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = XPalette.Text,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+                OutlinedButton(onClick = { vm.clearCrash() }) { Text("Kaydı temizle") }
+            }
+        }
+    }
+}
+
+/** Durum tonu (renk + erişilebilir metin). */
+private enum class Tone(val color: androidx.compose.ui.graphics.Color) {
+    OK(XPalette.Success),
+    WARN(XPalette.Warning),
+    FAIL(XPalette.Danger),
+    INFO(XPalette.TextDim),
+}
+
+@Composable
+private fun StatusCard(title: String, content: @Composable () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = XPalette.Surface),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(XSpace.m),
+            verticalArrangement = Arrangement.spacedBy(XSpace.s),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = XPalette.Neon)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun StatusRow(
+    label: String,
+    value: String,
+    tone: Tone = Tone.INFO,
+    mono: Boolean = false,
+) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(XSpace.s),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(tone.color),
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = XPalette.Text,
+        )
+        Text(
+            value,
+            style = if (mono) {
+                MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace)
+            } else {
+                MaterialTheme.typography.bodyMedium
+            },
+            color = XPalette.TextDim,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}

@@ -54,22 +54,39 @@ class AntiTamperManager @Inject constructor(
 
     /**
      * Çekirdeği başlatır + bekçiyi kurar. İlk çağrıda tam-tarama yapar.
-     * Strict-derlemede FATAL bulgu varsa DÖNMEZ (native _exit).
+     * FATAL bulguda native `_exit` YALNIZCA `processExitOnFatal`
+     * açıkken yapılır; varsayılan (fail-safe) modda bulgular mandallanır
+     * ve kasa-kapısı kilitlenir.
      *
      * @param apkPath imza-denetlenecek APK yolu (varsayılan:
      * `packageCodePath`); null → imza atlanır (testler için).
      */
-    fun ensureStarted(apkPath: String? = appContext.packageCodePath) {
+    fun ensureStarted(
+        apkPath: String? = appContext.packageCodePath,
+        // ── FAIL-SAFE (açılış çökmesi düzeltmesi) ────────────────────────
+        // `processExitOnFatal`: native tarafta FATAL bulguda süreci
+        // sonlandır (_exit). VARSAYILAN: KAPALI (BuildConfig.TAMPER_EXIT_ON_FATAL).
+        //
+        // Gerekçe: strict modda tek bir bulgu (örn. cihazda root/özel ROM
+        // göstergesi ya da yanlış-pozitif bir maps taraması) tüm süreci
+        // düşürüyor ve uygulama HİÇ AÇILMIYORDU. Artık bulgular MANDALLANIR
+        // ve `enforced` ile KASA-KAPISI kilitlenir (fail-closed: sırlar
+        // korunur) ama uygulama açılır ve durumu gösterir.
+        // Sertleştirilmiş dağıtım için: -PxvaultTamperExitOnFatal=true
+        processExitOnFatal: Boolean = BuildConfig.TAMPER_EXIT_ON_FATAL,
+    ) {
         if (started) return
         synchronized(startLock) {
             if (started) return
-            val strict = !BuildConfig.DEBUG
+            val strict = processExitOnFatal
+            // Kasa-kapısı zorlaması: release'te TEMİZ-dışı her seviye kilitler.
+            val enforced = !BuildConfig.DEBUG
             try {
                 NativeTamper.ensureLoaded()
                 val mask = NativeTamper.nativeInit(apkPath, strict)
                 publish(
                     mask = mask,
-                    enforced = strict,
+                    enforced = enforced,
                     signatureChecked = apkPath != null,
                 )
                 if (!NativeTamper.nativeStartWatchdog(WATCHDOG_INTERVAL_SEC)) {
@@ -77,7 +94,7 @@ class AntiTamperManager @Inject constructor(
                 }
                 Log.i(
                     TAG,
-                    "başlatıldı strict=$strict level=${_state.value.level} " +
+                    "başlatıldı süreç-sonlandırma=$strict level=${_state.value.level} " +
                         "mask=0x${mask.toString(16)}",
                 )
             } catch (e: VaultException) {

@@ -161,7 +161,7 @@ Frida/Xposed, imzalayan-pin uyuşmazlığı, `ro.debuggable=1`.
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | Farklı anahtarla imzalı eski sürüm | `adb uninstall com.xfolder.secure` |
 | `INSTALL_FAILED_OLDER_SDK` | Cihaz < Android 8.0 (minSdk 26) | Desteklenmiyor |
 | Kuruluyor ama simge yok | `system` varyantı (gölge mod) ya da `xVaultLauncherEnabled=false` | §3; normal varyantı (`assembleRelease`) kurun |
-| Uygulama açılıp hemen kapanıyor | Fatal anti-tamper bulgusu (debugger/Frida/root tespiti) | `logcat | grep XFolder` ile doğrulayın |
+| Uygulama açılıp hemen kapanıyor | Eski davranış: strict anti-tamper süreç-sonlandırması | **Düzeltildi** (B-2): uygulama artık açılır; **Sistem Durumu** sekmesinde kilit-nedeni ve son çökme kaydı görünür |
 
 ---
 

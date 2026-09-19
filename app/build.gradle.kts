@@ -93,6 +93,14 @@ android {
         // Örn: ./gradlew assembleRelease -PxvaultSignerPin=<64-hex>
         // Verilmezse derleme UNPINNED olur (degraded-bulgu; fail-open DEĞİL).
         val signerPin = ((project.findProperty("xvaultSignerPin") as? String)?.trim()).orEmpty()
+        // ── FAIL-SAFE: anti-tamper FATAL bulguda süreci sonlandırsın mı?
+        // Varsayılan KAPALI → uygulama her durumda açılır, kasa-kapısı
+        // kilitlenir (fail-closed sırlar, açılan uygulama).
+        // Sertleştirilmiş dağıtım: ./gradlew assembleRelease -PxvaultTamperExitOnFatal=true
+        val tamperExitOnFatal =
+            (project.findProperty("xvaultTamperExitOnFatal") as? String)
+                ?.toBooleanStrictOrNull() ?: false
+        buildConfigField("boolean", "TAMPER_EXIT_ON_FATAL", tamperExitOnFatal.toString())
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++20")

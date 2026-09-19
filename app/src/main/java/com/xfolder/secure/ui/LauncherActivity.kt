@@ -2,28 +2,31 @@ package com.xfolder.secure.ui
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.ComponentActivity
 import com.xfolder.secure.vault.desktop.GuiDesktopActivity
 
 /**
- * Menu (launcher) girisi — ince yonlendirici aktivite.
+ * Menü (launcher) girişi — ince yönlendirici aktivite.
  *
- * NEDEN AYRI BIR AKTIVITE?
- * Kasa arayuzu ([GuiDesktopActivity]) `exported=false` kalmalidir (dis
- * uygulamalar dogrudan baslatamaz). Ancak Android'de uygulamanin menu de
- * gorunmesi ve acilabilmesi icin `MAIN`/`LAUNCHER` niyet suzgecine sahip
- * **exported** bir bilesen gerekir. Bu sinif yalnizca o kapiyi acar:
- * olustugu anda kasa arayuzunu baslatir ve kendini kapatir (`noHistory`).
+ * NEDEN AYRI BİR AKTİVİTE?
+ * Kasa arayüzü ([GuiDesktopActivity]) `exported=false` kalmalıdır (dış
+ * uygulamalar doğrudan başlatamaz). Ancak uygulamanın menüde görünmesi ve
+ * açılabilmesi için `MAIN`/`LAUNCHER` niyet süzgecine sahip **exported** bir
+ * bileşen gerekir. Bu sınıf yalnızca o kapıyı açar: oluşur oluşmaz kasa
+ * arayüzünü başlatır ve kendini kapatır (`noHistory`).
  *
- * GOLGE MOD: `system` varyantinda `manifestPlaceholders["xVaultLauncherEnabled"]`
- * = "false" ile bu aktivite DEVRE DISI edilir → menu simgesi gorunmez,
- * yalnizca sistem/servis tarafindan baslatilir (bkz. src/system/AndroidManifest.xml).
+ * GÖLGE MOD: `system` varyantında `manifestPlaceholders["xVaultLauncherEnabled"]`
+ * = "false" ile bu aktivite DEVRE DIŞI edilir → menü simgesi görünmez,
+ * yalnızca sistem/servis tarafından başlatılır (bkz. src/system/AndroidManifest.xml).
  *
- * NOT: `activity-alias` denendi ancak `aapt2 dump badging` ciktisinda
- * `launchable-activity` olarak gorunmedi (bazi araclar alias'lari
- * listelemez); menu gorunurlugu icin gercek aktivite kesin cozumdur.
+ * NOT: `activity-alias` denendi ancak `aapt2 dump badging` çıktısında
+ * `launchable-activity` olarak görünmedi (bazı araçlar alias'ları
+ * listelemez); menü görünürlüğü için gerçek aktivite kesin çözümdür.
+ *
+ * TABAN SINIF: [ComponentActivity] — ek tema/köprü bağımlılığı yok,
+ * en düşük başlatma maliyeti (yönlendirici aktivitede ağır şablon yok).
  */
-class LauncherActivity : AppCompatActivity() {
+class LauncherActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

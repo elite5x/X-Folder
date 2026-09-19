@@ -183,6 +183,30 @@ UI/UX Tasarımcısı · SysAdmin.
   * Ayrıca `manifest| …name="android.intent.category.LAUNCHER"` satırı
     paketlenmiş manifestte doğrulandı.
 
+### 🔴 B-2 — AÇILIŞ ÇÖKMESİ (strict anti-tamper süreç-sonlandırması)
+* **Kök neden:** `AntiTamperManager.ensureStarted()` eskiden release'te
+  `strict=true` gönderiyordu; native taraf FATAL bulguda **`_exit(1)`** ile
+  tüm süreci sonlandırıyordu. Root/özel-ROM göstergesi ya da yanlış-pozitif
+  bir bulgu → uygulama **açılmadan** ölüyordu ("açılınca kapanıyor" sınıfı).
+* **Düzeltme (fail-safe):**
+  * `processExitOnFatal` parametresi eklendi; varsayılan
+    `BuildConfig.TAMPER_EXIT_ON_FATAL` = **false** → bulgular mandallanır,
+    **kasa-kapısı** (fail-closed) kilitlenir, uygulama açılır ve durumu
+    **Sistem Durumu** ekranında gösterir.
+  * Sertleştirilmiş dağıtım istenirse: `./gradlew assembleRelease
+    -PxvaultTamperExitOnFatal=true` (davranış eski haline döner).
+  * `BootDiagnostics`: her başlatma adımı tek tek yürütülür; hata olsa bile
+    akış kesilmez; yakalanmayan istisnalar `files/diag/last_crash.txt`'e
+    yazılır (önceki handler korunur).
+* **Yeni sanallaştırma katmanı:** `vault/virt/` — AVF/pKVM ölçümü
+  (`AndroidVirtProbe`, yansıma-temelli, çökmesiz), saf politika
+  (`EngineSelectionPolicy` — test kapsamında), pVM motoru
+  (`AvfEngine`/`AvfReflection`) ve PRoot fallback (`ProotEngine`);
+  hepsi `HybridVirtualizationEngine` altında StateFlow/SharedFlow ile
+  yayınlanır. Payload yoksa pVM **dürüstçe** Unavailable döner ve PRoot'a
+  düşülür (sessiz başarısızlık yok). Ayrıntı: `docs/MODULE_VIRTUALIZATION.md`.
+
+
 ### ⚪ Temiz (kanıtlı)
 * `!!`, `runBlocking`, `Thread.sleep`, sızan `Handler`/`Timer` — **0 kullanım**
 * Riske açık `lateinit` yok (tek kullanım `MainActivity.binding`, `onCreate`'te atanır)

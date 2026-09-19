@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xfolder.secure.vault.desktop.SandboxConfig
 import com.xfolder.secure.vault.desktop.X11DisplayService
+import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,7 +33,16 @@ import kotlinx.coroutines.launch
 class TerminalViewModel @Inject constructor(
     private val config: SandboxConfig,
     private val displayService: X11DisplayService,
+    private val virtEngine: HybridVirtualizationEngine,
 ) : ViewModel() {
+
+    /**
+     * Sanallaştırma motoru durumu (UI rozeti).
+     *
+     * Uçbirim hangi motorda çalıştığını KULLANICIYA SÖYLER:
+     * "pKVM korumalı pVM" ya da "PRoot fallback" — sessiz fark YOK.
+     */
+    val virtState: StateFlow<HybridVirtualizationEngine.State> = virtEngine.state
 
     private val session = MutableStateFlow<PtySession?>(null)
 
@@ -68,6 +78,10 @@ class TerminalViewModel @Inject constructor(
         _installed.value = config.isInstalled()
         _error.value = null
         viewModelScope.launch {
+            // Motor seçimi: pKVM varsa pVM, yoksa PRoot. Hata düşse de
+            // uçbirim akışı kesilmez (fallback zaten politika içinde).
+            runCatching { virtEngine.ensureStarted() }
+
             val spec = buildSpec()
             if (spec == null) {
                 _error.value = if (!config.isInstalled()) {
