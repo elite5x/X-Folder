@@ -174,9 +174,14 @@ UI/UX Tasarımcısı · SysAdmin.
     (hedef aktivite `exported=false` kalır); `system` varyantında
     `xVaultLauncherEnabled=false` ile gölge mod korunur.
   * Kurulum kılavuzu: `docs/INSTALL.md` (hata→neden tablosu dâhil).
-* **Kanıt:** `aliasLegacyReleaseApk` görevi her CI çalıştırmasında günlüğe
-  `XVAULT_APK_EVIDENCE` satırları basar: `apksigner verify` sonucu,
-  `launchable-activity` varlığı ve `sharedUserId` yokluğu.
+* **Kanıt (CI run `35443419965`, BUILD SUCCESSFUL):** paketlenmiş APK üzerinde
+  `aliasLegacyReleaseApk` görevinin bastığı `XVAULT_APK_EVIDENCE` satırları:
+  * `apksigner_exit=0` + `Verifies` + `v2 scheme: true` → **imzalı**,
+  * `launchable-activity: name='com.xfolder.secure.ui.LauncherActivity'` →
+    menü girişi **var**,
+  * `sharedUserId=yok` → normal cihazda **kurulabilir**.
+  * Ayrıca `manifest| …name="android.intent.category.LAUNCHER"` satırı
+    paketlenmiş manifestte doğrulandı.
 
 ### ⚪ Temiz (kanıtlı)
 * `!!`, `runBlocking`, `Thread.sleep`, sızan `Handler`/`Timer` — **0 kullanım**

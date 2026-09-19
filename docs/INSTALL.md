@@ -32,6 +32,33 @@ Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>
 
 ---
 
+## 1.1 Doğrulama kanıtı (paketlenmiş APK'dan, CI run `35443419965`)
+
+Derleme sonrası `aapt2`/`apksigner` ile **APK'nın kendisi** denetlenir; günlükte:
+
+```
+XVAULT_APK_EVIDENCE apk=app-release.apk boyut=2734865B sha256=a5e56b3e…
+XVAULT_APK_EVIDENCE apksigner_exit=0
+XVAULT_APK_EVIDENCE imza| Verifies
+XVAULT_APK_EVIDENCE imza| Verified using v2 scheme (APK Signature Scheme v2): true
+XVAULT_APK_EVIDENCE launcher| launchable-activity: name='com.xfolder.secure.ui.LauncherActivity' label='X Folder'
+XVAULT_APK_EVIDENCE sharedUserId=yok
+XVAULT_APK_EVIDENCE manifest| A: …:name="android.intent.category.LAUNCHER"
+```
+
+| Kontrol | Sonuç | Anlamı |
+|---|---|---|
+| `apksigner verify` | **Verifies** (v2) | APK **imzalı** → kurulabilir |
+| `launchable-activity` | **LauncherActivity** | Menüde **"X Folder"** simgesi var, açılabilir |
+| `sharedUserId` | **yok** | Normal cihazda kurulum engeli yok |
+| CI durumu | **BUILD SUCCESSFUL** | Sıfır hata |
+
+> Önceki (hatalı) artifact ile karşılaştırma: run `35443037149` çıktısında
+> `launchable-activity YOK` görünüyordu — bu yüzden `activity-alias` yerine
+> gerçek `LauncherActivity` kullanıldı.
+
+---
+
 ## 2. Normal kurulum (herhangi bir cihaz, root gerekmez)
 
 ```bash
