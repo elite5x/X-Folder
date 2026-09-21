@@ -204,13 +204,15 @@ fun SystemStatusScreen(
                         .heightIn(max = 320.dp)
                         .verticalScroll(rememberScrollState()),
                 )
+                // Compose kuralı: LocalContext yalnızca @Composable bağlamında
+                // okunur; onClick lambda'sı composable DEĞİLDİR → buraya çıkar.
+                val shareCtx = androidx.compose.ui.platform.LocalContext.current
                 Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
                     OutlinedButton(onClick = { vm.clearCrash() }) { Text("Kaydı temizle") }
                     // Kullanıcı çökme kanıtını geliştiriciye iletebilsin
                     // ("hâlâ çöküyor" teşhisi için kritik kanıt yolu).
                     OutlinedButton(
                         onClick = {
-                            val ctx = androidx.compose.ui.platform.LocalContext.current
                             runCatching {
                                 val send = android.content.Intent(
                                     android.content.Intent.ACTION_SEND,
@@ -225,7 +227,7 @@ fun SystemStatusScreen(
                                         crash,
                                     )
                                 }
-                                ctx.startActivity(
+                                shareCtx.startActivity(
                                     android.content.Intent.createChooser(
                                         send,
                                         "Çökme kaydını paylaş",
