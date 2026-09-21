@@ -239,6 +239,30 @@ UI/UX Tasarımcısı · SysAdmin.
   launcher ✓, `sharedUserId=yok`.
 
 
+### 🔴 B-4 — ÇÖKME KANITSIZLIĞI (native sinyaller kayıpsız + Launcher yolu ölümlü)
+* **Kullanıcı bildirimi:** Batarya kısıtı kaldırıldı; uygulama "hâlâ çöküyor".
+* **Kök nedenler:**
+  1. Native ölümler (SIGABRT/SIGBUS/SIGILL/SIGFPE) Java
+     UncaughtExceptionHandler'a ULAŞMAZ → `last_crash.txt` boş kalır,
+     teşhis imkânsız.
+  2. `GuiDesktopActivity` (Launcher'ın açtığı ilk ekran) korumasızdı:
+     burada çöken her istisna süreci öldürüyordu → kullanıcı güvenli moda
+     hiç ulaşamıyordu.
+* **Düzeltmeler:**
+  * `crash_capture.cpp` (+CMake): async-signal-safe handler →
+    `files/diag/last_native_crash.txt` (sinyal/addr/pid); SIGSEGV/SIGQUIT
+    bilinçli hariç (ART sahipliği); önceki handler'a devir + re-raise.
+  * `NativeCrashCapture` (Kotlin köprüsü; kütüphane yoksa sessiz false).
+  * `AntiTamperManager` yükleme sonrası handler'ları kurar.
+  * `GuiDesktopActivity`: `setContent` runCatching + düz-View güvenli mod
+    ("Sistem Durumunu aç" / "Yeniden dene") + kayıt.
+  * `BootDiagnostics.composeCrashReport` (saf, testli) + Sistem Durumu
+    **Paylaş** düğmesi (ACTION_SEND).
+* **Testler:** `CrashReportTest`.
+* **Derleme kanıtı:** CI run **`35637783432` ✅ SUCCESS** — `BUILD
+  SUCCESSFUL in 6m 21s`; APK 2.472.420 B (sha256 `017a7efd…`), Verifies (v2).
+
+
 ### ⚪ Temiz (kanıtlı)
 * `!!`, `runBlocking`, `Thread.sleep`, sızan `Handler`/`Timer` — **0 kullanım**
 * Riske açık `lateinit` yok (tek kullanım `MainActivity.binding`, `onCreate`'te atanır)

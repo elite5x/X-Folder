@@ -78,6 +78,21 @@ almayı önerir. Bu kayıtlar ESKI yapıtlardan geliyordu; kökler KAPANDI:
 | Ana iş parçacığında native tarama (ANR) | onCreate SIFIR riskli iş; anti-tamper/motor/servis arka planda |
 | UI kurulum hatası → süreç çökmesi | `LauncherActivity`/`MainActivity` runCatching + **Güvenli Mod** (düz-View) düşüşü; hata `files/diag/last_crash.txt` |
 
+**Hâlâ çöküyorsa — kanıt toplayın (yeni, run `35637783432`):**
+
+1. **Native çökme kaydı** artık da tutulur: `crash_capture.cpp` —
+   SIGABRT/SIGBUS/SIGILL/SIGFPE sinyalleri `files/diag/last_native_crash.txt`'e
+   yazılır (SIGSEGV/SIGQUIT bilinçli olarak yakalanmaz: ART sahipliğinde;
+   kayıt sonrası önceki handler'a devredilir → tombstone bozulmaz).
+2. **Launcher→Kasa yolu fail-safe:** `GuiDesktopActivity` çökerse süreç
+   ÖLMEZ; düz-View güvenli moda düşer + kayıt yazar + "Sistem Durumunu aç".
+3. **Paylaş düğmesi:** Sistem Durumu → Son Çökme Kaydı → **Paylaş**
+   (Java + native kayıtları birleşik metin olarak iletir).
+4. Önce **en son APK'yı kurduğunuzdan** emin olun: run `35637783432`
+   (`BUILD SUCCESSFUL in 6m 21s`; APK 2.472.420 B; sha256 `017a7efd…`;
+   `apksigner Verifies (v2)`; launcher ✓; `sharedUserId=yok`). Eski
+   yapıt kuruluysa tüm düzeltmeler devre dışıdır.
+
 **Doğrulama:** CI run `35451761064` ✅ SUCCESS — `BUILD SUCCESSFUL in 5m 3s`;
 APK 2.472.476 B (artifact 1.891.242 B; sha256 `c0f9b067…`), `apksigner
 Verifies (v2)`, launcher ✓, `sharedUserId=yok`.
