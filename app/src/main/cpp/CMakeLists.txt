@@ -54,6 +54,7 @@ set(XVAULT_SOURCES
   # X-Vault Modül 4 — anti-tamper (saf tarayıcılar + JNI/bekçi)
   src/anti_tamper_scan.cpp
   src/anti_tamper.cpp
+  src/crash_capture.cpp
 )
 
 # X-Vault Masaüstü/GUI: X11 köprü stub'u (fail-closed; gömülü sunucu

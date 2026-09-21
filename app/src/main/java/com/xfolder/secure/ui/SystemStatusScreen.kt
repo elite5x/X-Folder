@@ -204,7 +204,37 @@ fun SystemStatusScreen(
                         .heightIn(max = 320.dp)
                         .verticalScroll(rememberScrollState()),
                 )
-                OutlinedButton(onClick = { vm.clearCrash() }) { Text("Kaydı temizle") }
+                Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
+                    OutlinedButton(onClick = { vm.clearCrash() }) { Text("Kaydı temizle") }
+                    // Kullanıcı çökme kanıtını geliştiriciye iletebilsin
+                    // ("hâlâ çöküyor" teşhisi için kritik kanıt yolu).
+                    OutlinedButton(
+                        onClick = {
+                            val ctx = androidx.compose.ui.platform.LocalContext.current
+                            runCatching {
+                                val send = android.content.Intent(
+                                    android.content.Intent.ACTION_SEND,
+                                ).apply {
+                                    type = "text/plain"
+                                    putExtra(
+                                        android.content.Intent.EXTRA_SUBJECT,
+                                        "X-Vault çökme kaydı",
+                                    )
+                                    putExtra(
+                                        android.content.Intent.EXTRA_TEXT,
+                                        crash,
+                                    )
+                                }
+                                ctx.startActivity(
+                                    android.content.Intent.createChooser(
+                                        send,
+                                        "Çökme kaydını paylaş",
+                                    ),
+                                )
+                            }
+                        },
+                    ) { Text("Paylaş") }
+                }
             }
         }
     }

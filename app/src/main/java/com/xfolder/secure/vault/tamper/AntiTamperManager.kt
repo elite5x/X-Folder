@@ -83,6 +83,10 @@ class AntiTamperManager @Inject constructor(
             val enforced = !BuildConfig.DEBUG
             try {
                 NativeTamper.ensureLoaded()
+                // Native çökme yakalayıcı: kütüphane yüklendiği anda kur (en
+                // erken bu noktada mümkün). Başarısızlık akışı etkilemez.
+                com.xfolder.secure.boot.NativeCrashCapture
+                    .install(appContext.filesDir)
                 val mask = NativeTamper.nativeInit(apkPath, strict)
                 publish(
                     mask = mask,

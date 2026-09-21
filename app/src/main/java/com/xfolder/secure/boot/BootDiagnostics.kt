@@ -122,12 +122,19 @@ class BootDiagnostics @Inject constructor(
         Log.e(TAG, "çökme kaydedildi: ${error.javaClass.simpleName}")
     }
 
-    /** Son çökme metni (yoksa null). */
-    fun lastCrash(): String? = _state.value.lastCrash
-        ?: runCatching {
+    /** Son çökme metni (Java + native birleşik; yoksa null). */
+    fun lastCrash(): String? {
+        val cached = _state.value.lastCrash
+        val java = cached ?: runCatching {
             File(File(context.filesDir, "diag"), "last_crash.txt")
                 .takeIf { it.isFile }?.readText()?.take(MAX_CRASH_BYTES)
         }.getOrNull()
+        val native = runCatching {
+            File(File(context.filesDir, "diag"), "last_native_crash.txt")
+                .takeIf { it.isFile }?.readText()?.take(8 * 1024)
+        }.getOrNull()
+        return composeCrashReport(java, native)
+    }
 
     /** Kaydı temizler (UI "temizle" eylemi). */
     fun clearCrash() {
@@ -135,9 +142,21 @@ class BootDiagnostics @Inject constructor(
         _state.value = _state.value.copy(lastCrash = null)
     }
 
-    private companion object {
-        const val TAG = "XFolder:Boot"
-        const val MAX_CRASH_BYTES = 64 * 1024
+    companion object {
+
+        /**
+         * Java + native çökme kayıtlarını tek metinde birleştirir (SAF —
+         * birim testleriyle doğrulanır). İkisi de boşsa null.
+         */
+        fun composeCrashReport(java: String?, native: String?): String? = when {
+            java.isNullOrBlank() && native.isNullOrBlank() -> null
+            java.isNullOrBlank() -> "# native sinyal kaydı\n$native"
+            native.isNullOrBlank() -> java
+            else -> "$java\n\n# native sinyal kaydı\n$native"
+        }
+
+        private const val TAG = "XFolder:Boot"
+        private const val MAX_CRASH_BYTES = 64 * 1024
     }
 }
 
