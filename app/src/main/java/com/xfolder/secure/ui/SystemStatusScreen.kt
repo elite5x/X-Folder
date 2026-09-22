@@ -18,11 +18,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -197,6 +200,10 @@ fun SystemStatusScreen(
 
         // ── 3) Son çökme ─────────────────────────────────────────────
         DevShellCard(vm)
+
+        OtaCard(vm)
+
+        DistroCenterCard(vm)
 
         RecoveryCard(vm)
 
@@ -503,6 +510,144 @@ private fun DevShellCard(vm: SystemStatusViewModel) {
                 modifier = Modifier.weight(1f),
             )
             Switch(checked = enabled, onCheckedChange = { vm.setDevNetShell(it) })
+        }
+    }
+}
+
+
+/** OTA güncelleme denetimi kartı (profesyonel OTM1 hattının arayüzü). */
+@Composable
+private fun OtaCard(vm: SystemStatusViewModel) {
+    val ota by vm.ota.collectAsStateWithLifecycle()
+    var manifestUrl by remember { mutableStateOf("") }
+    var payloadUrl by remember { mutableStateOf("") }
+
+    StatusCard(title = "OTA Güncellemeleri (OTM1)") {
+        Text(
+            "Zarf imzalı OTM1: indir → imza doğrula → sürüm kararı. " +
+                "Denetleme yükü İNDİRMEZ; yükleme ayrı onayla yapılır.",
+            style = MaterialTheme.typography.bodySmall,
+            color = XPalette.TextDim,
+        )
+        Spacer(Modifier.height(XSpace.s))
+        OutlinedTextField(
+            value = manifestUrl,
+            onValueChange = { manifestUrl = it },
+            label = { Text("Zarf (manifest) URL'si") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = payloadUrl,
+            onValueChange = { payloadUrl = it },
+            label = { Text("Yük (payload) URL'si") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
+            TextButton(
+                onClick = { vm.checkOta(manifestUrl, payloadUrl) },
+                enabled = !ota.busy,
+            ) { Text("Güncellemeleri Denetle") }
+        }
+        if (ota.busy) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        ota.message?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (ota.isError) XPalette.Danger else XPalette.Success,
+            )
+        }
+    }
+}
+
+/** Dağıtım Merkezi — OTA'dan bağımsız PRoot rootfs kurulumu. */
+@Composable
+private fun DistroCenterCard(vm: SystemStatusViewModel) {
+    val distro by vm.distro.collectAsStateWithLifecycle()
+    val install by vm.sandboxInstall.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var label by remember { mutableStateOf("ubuntu") }
+    var url by remember { mutableStateOf("") }
+    var sha by remember { mutableStateOf("") }
+
+    val tarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        kotlin.runCatching {
+            val out = java.io.File(context.cacheDir, "picked-rootfs.tar.gz")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                out.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("okunamadı")
+            vm.installDistroFromLocal(label, out)
+        }.onFailure {
+            vm.distroError("tar kopyalanamadı: ${it.message ?: it.javaClass.simpleName}")
+        }
+    }
+
+    StatusCard(title = "Dağıtım Merkezi (Güvenli PRoot)") {
+        Text(
+            "Aktif rootfs'i değiştirir (atomik; Alpine otomatik-kurulumunu " +
+                "geçersiz kılar). URL pini (sha256) boş bırakılırsa doğrulama " +
+                "atlanır — resmî SHA256SUMS'tan pinleyin. Kali/Mint/Pardus/" +
+                "CachyOS gibi dağıtımlar için Andronix/Resmî rootfs URL'si " +
+                "girin ya da cihazdan tar seçin.",
+            style = MaterialTheme.typography.bodySmall,
+            color = XPalette.TextDim,
+        )
+        Spacer(Modifier.height(XSpace.s))
+        OutlinedTextField(
+            value = label,
+            onValueChange = { label = it },
+            label = { Text("Dağıtım adı") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text("rootfs tar.gz URL'si") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = sha,
+            onValueChange = { sha = it },
+            label = { Text("sha256 (önerilen; boş = atla)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
+            TextButton(onClick = { url = vm.ubuntuBasePreset() }) {
+                Text("Ubuntu 24.04 doldur")
+            }
+            TextButton(
+                onClick = { vm.installDistro(label, url, sha) },
+                enabled = !distro.busy,
+            ) { Text("İndir ve Kur") }
+            TextButton(
+                onClick = {
+                    kotlin.runCatching {
+                        tarPicker.launch(arrayOf("*/*"))
+                    }
+                },
+                enabled = !distro.busy,
+            ) { Text("Cihazdan tar seç") }
+        }
+        if (distro.busy || install is com.xfolder.secure.vault.virt.SandboxManager.InstallState.Installing) {
+            val st = install as? com.xfolder.secure.vault.virt.SandboxManager.InstallState.Installing
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(
+                "kurulum: ${st?.phase ?: "…"}${st?.pct?.let { " (%$it)" } ?: ""}",
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
+        }
+        distro.message?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = XPalette.Text)
         }
     }
 }

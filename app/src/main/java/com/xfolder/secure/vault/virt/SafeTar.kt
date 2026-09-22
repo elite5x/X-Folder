@@ -52,10 +52,12 @@ object SafeTar {
     fun sanitizePath(root: Path, rawName: String): Path? {
         var name = rawName.replace('\\', '/')
         while (name.startsWith("./")) name = name.substring(2)
-        if (name.isEmpty() || name.startsWith("/")) return null
+        if (name.startsWith("/")) return null
         if (name.contains('\u0000')) return null
         val parts = name.split('/').filter { it.isNotEmpty() }
-        if (parts.isEmpty()) return null
+        // Boş kalıntı ("./" girdisi — Alpine minirootfs tar'ının İLK
+        // girdisi böyledir) = kökün kendisi → kök dizinini döndür.
+        if (parts.isEmpty()) return root
         if (parts.any { it == ".." || it == "." }) return null
         val resolved = root.resolve(parts.joinToString("/")).normalize()
         val rootNorm = root.toAbsolutePath().normalize()

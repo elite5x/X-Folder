@@ -49,11 +49,14 @@ data class TamperState(
     /**
      * Kasa işlemleri engellensin mi?
      *  - native-yok → HER ZAMAN kilitli (fail-closed).
-     *  - strict-derlemede TEMİZ-dışı her-seviye kilitler (degraded dâhil:
-     *    kilit-kapama; fatal'da native zaten SİL+ÇIK yapmıştır).
+     *  - strict-derlemede yalnız FATAL kilitler. DEGRADED artık UYARI'dır
+     *    (Sistem Durumu'nda görünür): CI derlemelerinde SIGNER_UNPINNED
+     *    kaçınılmaz (A-1 pini öncesi) ve API 36+ OEM ortamlarında
+     *    TRACEME/Root-belirtisi yanlış-pozitifleri "kasa hiç açılmaz"
+     *    üretirdi (2026-09-22 cihaz-gerçeği; bkz. INSTALL.md §1.5).
      *  - debug-derlemede bulgular kilitlemez (log-only).
      */
-    val isLockedDown: Boolean get() = linkFailed || (enforced && level != SecurityLevel.CLEAN)
+    val isLockedDown: Boolean get() = linkFailed || (enforced && level == SecurityLevel.FATAL)
 
     /** Kullanıcı-mesajı için birincil açıklama (yoksa null). */
     fun primaryDescription(): String? =

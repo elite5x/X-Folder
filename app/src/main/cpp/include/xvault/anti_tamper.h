@@ -35,14 +35,19 @@ constexpr uint32_t kTfApkUnreadable = 1u << 13;
 constexpr uint32_t kTfSignerUnpinned = 1u << 14;
 constexpr uint32_t kTfSignerNoCrypto = 1u << 15;
 
+// NOT (2026-09-22 cihaz-gerçeği): kTfDebuggerTraceme DEGRADED'e indirildi —
+// API 36+ OEM-kısıtlı ortamlarda PTRACE_TRACEME EPERM döner (izleyici YOK,
+// TracerPid=0 iken doğrulandı) → yanlış-pozitif FATAL kasa-kilidi üretiyordu.
+// GERÇEK izleyici kapsamı kTfDebuggerTracerpid'de (FATAL) korunur.
 constexpr uint32_t kTfFatalMask =
-    kTfDebuggerTracerpid | kTfDebuggerTraceme | kTfFridaPort | kTfFridaProc |
+    kTfDebuggerTracerpid | kTfFridaPort | kTfFridaProc |
     kTfFridaMaps | kTfFridaFiles | kTfXposedMaps | kTfXposedFiles |
     kTfSignerMismatch;
 
 constexpr uint32_t kTfDegradedMask =
-    kTfRootSu | kTfRootMagisk | kTfRootKsu | kTfDebuggableBuild |
-    kTfApkUnreadable | kTfSignerUnpinned | kTfSignerNoCrypto;
+    kTfDebuggerTraceme | kTfRootSu | kTfRootMagisk | kTfRootKsu |
+    kTfDebuggableBuild | kTfApkUnreadable | kTfSignerUnpinned |
+    kTfSignerNoCrypto;
 
 // ── Güvenlik seviyesi (Kotlin SecurityLevel ile eşleşir) ──
 constexpr int32_t kTamperClean = 0;

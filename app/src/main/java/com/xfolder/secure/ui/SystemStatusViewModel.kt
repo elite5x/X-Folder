@@ -34,6 +34,8 @@ class SystemStatusViewModel @Inject constructor(
     private val battery: com.xfolder.secure.power.BatteryOptimizationHelper,
     private val vaultRepo: VaultFileRepository,
     private val terminalPrefs: TerminalPrefs,
+    private val otaManager: com.xfolder.secure.vault.ota.OtaManager,
+    private val sandboxManager: com.xfolder.secure.vault.virt.SandboxManager,
 ) : ViewModel() {
 
     data class UiState(
@@ -75,6 +77,111 @@ class SystemStatusViewModel @Inject constructor(
     /** Ağlı geliştirici kabuğu — yalnız YENİ oturumlara düşer. */
     fun setDevNetShell(enabled: Boolean) {
         terminalPrefs.setDevNetShell(enabled)
+    }
+
+    // ── OTA GÜNCELLEMELERİ (profesyonel hattın UI bağlantısı) ───────
+
+    data class OtaUi(
+        val busy: Boolean = false,
+        val message: String? = null,
+        val isError: Boolean = false,
+    )
+
+    private val _ota = MutableStateFlow(OtaUi())
+    val ota: StateFlow<OtaUi> = _ota.asStateFlow()
+
+    /** "Güncellemeleri Denetle": yalnız zarf indirilir + sürüm raporlanır. */
+    fun checkOta(manifestUrl: String, payloadUrl: String) {
+        if (_ota.value.busy) return
+        if (manifestUrl.isBlank() || payloadUrl.isBlank()) {
+            _ota.value = OtaUi(message = "zarf ve yük URL'si gerekli", isError = true)
+            return
+        }
+        _ota.value = OtaUi(busy = true)
+        viewModelScope.launch {
+            _ota.value = try {
+                when (val r = otaManager.check(
+                    com.xfolder.secure.vault.ota.OtaManager.UpdateSpec(
+                        manifestUrl = manifestUrl.trim(),
+                        payloadUrl = payloadUrl.trim(),
+                    ),
+                )) {
+                    is com.xfolder.secure.vault.ota.OtaManager.CheckResult.UpToDate ->
+                        OtaUi(message = "Güncelsiniz (kurulu=${r.currentVersion}, " +
+                            "zarf=${r.info.packageVersion})")
+                    is com.xfolder.secure.vault.ota.OtaManager.CheckResult.Available ->
+                        OtaUi(message = "GÜNCELLEME VAR: v${r.info.packageVersion} " +
+                            "(hedef=${r.info.target}, boyut=${r.info.payloadSize} B) — " +
+                            "yüklemek için 'Uygula' (update) akışı kullanılır")
+                }
+            } catch (t: Throwable) {
+                OtaUi(message = "denetim başarısız: ${t.message ?: t.javaClass.simpleName}", isError = true)
+            }
+        }
+    }
+
+    // ── DAĞITIM MERKEZİ (OTA'dan bağımsız; PRoot rootfs) ────────────
+
+    val sandboxInstall: StateFlow<com.xfolder.secure.vault.virt.SandboxManager.InstallState> =
+        sandboxManager.state
+
+    data class DistroUi(val busy: Boolean = false, val message: String? = null)
+
+    private val _distro = MutableStateFlow(DistroUi())
+    val distro: StateFlow<DistroUi> = _distro.asStateFlow()
+
+    /** ABI'ye göre resmî Ubuntu Base URL önerisi (pinsiz — kullanıcı doğrular). */
+    fun ubuntuBasePreset(): String {
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+        val suffix = if (abi == "armeabi-v7a") "armhf" else "arm64"
+        return "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/" +
+            "ubuntu-base-24.04.3-base-$suffix.tar.gz"
+    }
+
+    fun installDistro(label: String, url: String, sha256Hex: String) {
+        if (_distro.value.busy) return
+        if (label.isBlank() || url.isBlank()) {
+            _distro.value = DistroUi(message = "ad ve URL gerekli")
+            return
+        }
+        _distro.value = DistroUi(busy = true, message = "kurulum başlıyor…")
+        viewModelScope.launch {
+            val r = sandboxManager.installCustomDistro(
+                label = label.trim(),
+                url = url.trim(),
+                sha256Hex = sha256Hex.trim().takeIf { it.isNotEmpty() },
+                localTar = null,
+            )
+            _distro.value = DistroUi(
+                busy = false,
+                message = if (r.isSuccess) "dağıtım kuruldu: ${label.trim()} — Terminal'i açın"
+                else "kurulum başarısız: ${r.exceptionOrNull()?.message}",
+            )
+        }
+    }
+
+    /** Picker/kopyalama hataları için kullanıcı-görünür mesaj. */
+    fun distroError(msg: String) {
+        _distro.value = DistroUi(busy = false, message = msg)
+    }
+
+    /** Andronix tarzı: cihazdan seçilen rootfs tar.gz'i kurar. */
+    fun installDistroFromLocal(label: String, tar: java.io.File) {
+        if (_distro.value.busy) return
+        _distro.value = DistroUi(busy = true, message = "yerel tar kuruluyor…")
+        viewModelScope.launch {
+            val r = sandboxManager.installCustomDistro(
+                label = label.trim().ifBlank { "yerel-dagitim" },
+                url = null,
+                sha256Hex = null,
+                localTar = tar,
+            )
+            _distro.value = DistroUi(
+                busy = false,
+                message = if (r.isSuccess) "dağıtım kuruldu: $label — Terminal'i açın"
+                else "kurulum başarısız: ${r.exceptionOrNull()?.message}",
+            )
+        }
     }
 
     /** Motoru (gerekirse) başlatır ve durumu tazeler. */

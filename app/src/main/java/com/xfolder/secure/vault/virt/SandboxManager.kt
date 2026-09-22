@@ -159,7 +159,7 @@ class SandboxManager @Inject constructor(
 
     private fun downloadVerified(
         url: String,
-        expectedSha256: String,
+        expectedSha256: String?,
         dest: File,
         onProgress: (Int?) -> Unit,
     ) {
@@ -190,7 +190,11 @@ class SandboxManager @Inject constructor(
                 }
             }
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
-            if (!actual.equals(expectedSha256, ignoreCase = true)) {
+            if (expectedSha256 == null) {
+                // Pin verilmemiş (kullanıcı URL'i): TLS + kullanıcı sorumluluğu;
+                // uyarı günlüğü — sessiz güven YOK.
+                Log.w(TAG, "sha256 pini yok — doğrulama atlandı (url=$url)")
+            } else if (!actual.equals(expectedSha256, ignoreCase = true)) {
                 dest.delete()
                 throw IOException(
                     "Alpine rootfs sha256 uyuşmazlığı (kurulum REDDEDİLDİ): $actual",
@@ -199,6 +203,68 @@ class SandboxManager @Inject constructor(
             onProgress(100)
         } finally {
             conn.disconnect()
+        }
+    }
+
+    /**
+     * DAĞITIM MERKEZİ: kullanıcı-seçimi PRoot dağıtımı kurar (OTA'dan
+     * BAĞIMSIZ). [url] verilirse indirilir ([sha256Hex] null olabilir —
+     * önerilen: resmî SHA256SUMS'tan pinle); [localTar] verilirse cihazdan
+     * seçilen tar.gz doğrudan kullanılır (Andronix tarzı akış). Hedef
+     * AKTİF rootfs'tür: kurulum atomiktir (staging → marker → rename) ve
+     * uçbirim bir sonraki açılışta bu dağıtımı boot eder.
+     */
+    suspend fun installCustomDistro(
+        label: String,
+        url: String?,
+        sha256Hex: String?,
+        localTar: File?,
+    ): kotlin.Result<Unit> = mutex.withLock {
+        try {
+            require(label.isNotBlank() && label.length <= 64) { "geçersiz dağıtım adı" }
+            require(!url.isNullOrBlank() || localTar != null) { "URL ya da yerel tar gerekli" }
+            require(localTar == null || url.isNullOrBlank()) { "URL ve yerel tar AYNI ANDA verilemez" }
+            _state.value = InstallState.Installing("hazırlanıyor ($label)", null)
+
+            val staging = File(config.rootfsDir.parentFile, "${config.rootfsDir.name}.staging")
+            if (staging.exists()) staging.deleteRecursively()
+
+            val tarball: File = if (localTar != null) {
+                require(localTar.isFile && localTar.length() > 0) { "yerel tar okunamıyor" }
+                if (localTar.length() > MAX_DOWNLOAD_BYTES) throw IOException("tar çok büyük")
+                localTar
+            } else {
+                File(context.cacheDir, "custom-rootfs.tar.gz").apply { delete() }.also {
+                    downloadVerified(
+                        url = url!!,
+                        expectedSha256 = sha256Hex?.takeIf { it.isNotBlank() },
+                        dest = it,
+                    ) { pct ->
+                        _state.value = InstallState.Installing("indiriliyor ($label)", pct)
+                    }
+                }
+            }
+
+            _state.value = InstallState.Installing("açılıyor ($label)", null)
+            staging.mkdirs()
+            val skipped = SafeTar.extract(tarball.inputStream().buffered(), staging.toPath())
+            Log.i(TAG, "özel rootfs açıldı (atlanan=$skipped)")
+
+            File(staging, SandboxConfig.INSTALL_MARKER).writeText(
+                "custom=$label\n", Charsets.UTF_8,
+            )
+            if (config.rootfsDir.exists()) config.rootfsDir.deleteRecursively()
+            if (!staging.renameTo(config.rootfsDir)) {
+                throw IOException("rootfs yerleşimi başarısız: ${staging.path}")
+            }
+            if (localTar == null) tarball.delete()
+            _state.value = InstallState.Installed
+            Log.i(TAG, "dağıtım kuruldu: $label")
+            kotlin.Result.success(Unit)
+        } catch (t: Throwable) {
+            Log.e(TAG, "dağıtım kurulumu başarısız", t)
+            _state.value = InstallState.Failed(t.message ?: t.javaClass.simpleName)
+            kotlin.Result.failure(t)
         }
     }
 

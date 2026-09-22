@@ -79,6 +79,44 @@ class OtaManager @Inject constructor(
     //  Üst düzey API
     // ─────────────────────────────────────────────
 
+    /** Yalnız-zarf denetimi sonucu (yük indirilmez). */
+    sealed interface CheckResult {
+        data class UpToDate(val currentVersion: Int, val info: OtaManifestInfo) : CheckResult
+        data class Available(val info: OtaManifestInfo) : CheckResult
+    }
+
+    /**
+     * "Güncellemeleri Denetle": OTM1 zarfını indirip imzayı doğrular ve
+     * sürüm kararını RAPORLAR — yük İNDİRİLMEZ/uygulanmaz (kullanıcı onarı
+     * update() ile verir).
+     */
+    @Throws(OtaException::class)
+    suspend fun check(
+        spec: UpdateSpec,
+        appVersionCode: Int = BuildConfig.VERSION_CODE,
+    ): CheckResult = withContext(Dispatchers.IO) {
+        require(appVersionCode >= 0) { "negatif sürüm" }
+        validateSpec(spec)
+        val manifest = downloadBytes(
+            spec.manifestUrl, MAX_MANIFEST_BYTES, spec, null, Stage.DOWNLOAD_MANIFEST,
+        )
+        val info = NativeOta.nativeVerifyManifest(manifest)
+            ?: throw OtaException(OtaStatus.GENERIC, "zarf doğrulama null döndü")
+        applier.resolveTarget(info.target)
+        if (spec.expectedTarget != null && spec.expectedTarget != info.target) {
+            throw OtaException(
+                OtaStatus.BAD_ARG,
+                "hedef uyuşmazlığı: beklenen=${spec.expectedTarget}, zarf=${info.target}",
+            )
+        }
+        val current = stateStore.getVersion(info.target)
+        if (info.packageVersion <= current) {
+            CheckResult.UpToDate(current, info)
+        } else {
+            CheckResult.Available(info)
+        }
+    }
+
     /**
      * Tek çağrıda güvenli güncelleme: indir → doğrula → uygula → kaydet.
      * @param appVersionCode çalışan uygulama sürümü (min-app kontrolü).

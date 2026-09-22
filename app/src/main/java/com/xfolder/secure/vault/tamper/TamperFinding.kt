@@ -20,7 +20,10 @@ enum class TamperFinding(
     val description: String,
 ) {
     DEBUGGER_TRACERPID(0, true, "Hata-ayıklayıcı eklentisi saptandı (TracerPid)"),
-    DEBUGGER_TRACEME(1, true, "Hata-ayıklayıcı izliyor (ptrace reddi)"),
+    // 2026-09-22: fatal=false — API 36+ OEM kısıtlı ortamda TRACEME EPERM
+    // yanlış-pozitifi kasayı kilitliyordu (TracerPid=0 → gerçek izleyici yok);
+    // gerçeği TRACERPID (fatal) yakalar.
+    DEBUGGER_TRACEME(1, false, "ptrace kısıtlı ortam (izleyici saptanmadı)"),
     FRIDA_PORT(2, true, "Frida sunucu-portu açık (:27042)"),
     FRIDA_PROC(3, true, "Frida/Gadget süreci ya da iş-parçacığı saptandı"),
     FRIDA_MAPS(4, true, "Bellek-eşlemde Frida/Gadget izi"),
