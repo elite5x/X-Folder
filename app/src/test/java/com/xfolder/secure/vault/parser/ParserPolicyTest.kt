@@ -29,6 +29,13 @@ class ParserPolicyTest {
     }
 
     @Test
+    fun `ad-sınırı bağımsız denetlenir`() {
+        assertNotNull(ParserPolicy.checkName("x".repeat(ParserPolicy.MAX_NAME_CHARS + 1)))
+        assertNull(ParserPolicy.checkName("ok.png"))
+        assertNull(ParserPolicy.checkName(null))
+    }
+
+    @Test
     fun `allowlist mime bazlıdır`() {
         assertTrue(ParserPolicy.isAllowed("image/png"))
         assertTrue(ParserPolicy.isAllowed("text/plain; charset=utf-8"))

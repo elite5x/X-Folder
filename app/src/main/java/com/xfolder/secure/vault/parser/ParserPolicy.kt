@@ -25,13 +25,20 @@ object ParserPolicy {
     )
 
     /** null → kabul; değilse kullanıcıya gidebilir Türkçe neden. */
-    fun check(bytes: ByteArray, name: String?): String? = when {
-        bytes.isEmpty() -> "boş veri"
-        bytes.size > MAX_SNAPSHOT_BYTES ->
-            "çok büyük (${bytes.size} B > $MAX_SNAPSHOT_BYTES) — akış yolu gerekli"
-        name != null && name.length > MAX_NAME_CHARS -> "ad çok uzun"
-        else -> null
+    fun check(bytes: ByteArray, name: String?): String? {
+        checkName(name)?.let { return it }
+        return when {
+            bytes.isEmpty() -> "boş veri"
+            bytes.size > MAX_SNAPSHOT_BYTES ->
+                "çok büyük (${bytes.size} B > $MAX_SNAPSHOT_BYTES) — akış yolu gerekli"
+            else -> null
+        }
     }
+
+    /** Yalnızca ad-sınırı (L3.2 akış yolu boyut-sınırı YOKTUR — servis
+     *  yalnızca ilk MAX_SNAPSHOT_BYTES'ı okur; boyuttan bağımsız). */
+    fun checkName(name: String?): String? =
+        if (name != null && name.length > MAX_NAME_CHARS) "ad çok uzun" else null
 
     /** MIME allowlist'i (UNKNOWN/octet-stream/pdf/zip v1'de ayrıştırılmaz). */
     fun isAllowed(mime: String): Boolean = mime in ALLOWED_MIMES

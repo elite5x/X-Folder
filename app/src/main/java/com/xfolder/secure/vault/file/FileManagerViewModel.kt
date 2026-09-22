@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xfolder.secure.vault.desktop.DesktopApp
 import com.xfolder.secure.vault.desktop.SandboxConfig
+import com.xfolder.secure.vault.parser.IsolatedParserClient
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -30,6 +31,7 @@ import kotlinx.coroutines.launch
 class FileManagerViewModel @Inject constructor(
     private val repository: VaultFileRepository,
     private val config: SandboxConfig,
+    private val parserClient: IsolatedParserClient,
 ) : ViewModel() {
 
     data class UiState(
@@ -40,6 +42,7 @@ class FileManagerViewModel @Inject constructor(
         val viewerRunCommand: String? = null,
         val sandboxInstalled: Boolean = true,
         val confirmDelete: VaultEntry? = null,
+        val preview: PreviewState? = null,
     )
 
     sealed interface Event {
@@ -165,6 +168,52 @@ class FileManagerViewModel @Inject constructor(
                 emit(Event.Error("silinemedi: ${entry.name}"))
             }
         }
+    }
+
+    /** Tek önizleme diyaloğu durumu (L3.2). */
+    data class PreviewState(
+        val entryName: String,
+        val loading: Boolean,
+        val meta: IsolatedParserClient.PreviewMeta? = null,
+        val error: String? = null,
+    )
+
+    /**
+     * İZOLE-ÖNİZLEME: açık bayt (kasa → çözülmüş RAM; sandbox → düz dosya)
+     * anonim borudan isolatedProcess servisine akıtılır; sonuç (mime/boyut/
+     * metin-örneği) diyaloğda gösterilir. Ayrıştırma kötücül girdiye karşı
+     * 0-izinli süreçte yapılır (ADR §L3).
+     */
+    fun askPreview(entry: VaultEntry) {
+        if (entry.isDir) return
+        _uiState.update { it.copy(preview = PreviewState(entry.name, loading = true)) }
+        viewModelScope.launch {
+            val state = try {
+                val bytes: ByteArray = when (val loc = entry.location) {
+                    is BrowserLocation.Vault -> repository.openVaultFile(entry).bytes
+                    is BrowserLocation.Sandbox ->
+                        repository.readSandboxFile(loc.guestPath, entry.name)?.bytes
+                            ?: error("okunamadı: ${entry.name}")
+                }
+                parserClient.preview(entry.name, bytes).fold(
+                    onSuccess = { PreviewState(entry.name, loading = false, meta = it) },
+                    onFailure = {
+                        PreviewState(
+                            entry.name,
+                            loading = false,
+                            error = it.message ?: it.javaClass.simpleName,
+                        )
+                    },
+                )
+            } catch (t: Throwable) {
+                PreviewState(entry.name, loading = false, error = t.message ?: "hata")
+            }
+            _uiState.update { it.copy(preview = state) }
+        }
+    }
+
+    fun dismissPreview() {
+        _uiState.update { it.copy(preview = null) }
     }
 
     fun closeViewer() {

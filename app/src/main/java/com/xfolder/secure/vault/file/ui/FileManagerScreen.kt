@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -149,6 +153,7 @@ fun FileManagerScreen(vm: FileManagerViewModel = hiltViewModel()) {
                         FileRow(
                             entry = entry,
                             onOpen = { vm.openEntry(entry) },
+                            onPreview = { vm.askPreview(entry) },
                             onDelete = { vm.askDelete(entry) },
                         )
                     }
@@ -183,6 +188,70 @@ fun FileManagerScreen(vm: FileManagerViewModel = hiltViewModel()) {
             },
         )
     }
+
+    // İzole-önizleme diyaloğu (L3.2).
+    ui.preview?.let { st ->
+        PreviewPane(st, onClose = { vm.dismissPreview() })
+    }
+}
+
+/** L3.2 — izole-ayrıştırıcı sonucu diyaloğu. */
+@Composable
+private fun PreviewPane(
+    state: FileManagerViewModel.PreviewState,
+    onClose: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("İzole Önizleme") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    state.entryName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (state.loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(
+                        "0-izinli süreçte ayrıştırılıyor…",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                state.meta?.let { m ->
+                    Text("tür: ${m.mime}", style = MaterialTheme.typography.bodySmall)
+                    if (m.width != null && m.height != null) {
+                        Text(
+                            "boyut: ${m.width} × ${m.height}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    m.textSample?.let { sample ->
+                        Text(
+                            sample,
+                            style = MaterialTheme.typography.labelSmall
+                                .copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 240.dp)
+                                .verticalScroll(rememberScrollState()),
+                        )
+                    }
+                }
+                state.error?.let { err ->
+                    Text(
+                        "hata: $err",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClose) { Text("Kapat") }
+        },
+    )
 }
 
 /** Konuk-yolu ekmek-kırıntısı (kök + tıklanabilir ata-parçalar). */
@@ -207,7 +276,12 @@ private fun Breadcrumb(path: String, onNavigate: (String) -> Unit) {
 }
 
 @Composable
-private fun FileRow(entry: VaultEntry, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun FileRow(
+    entry: VaultEntry,
+    onOpen: () -> Unit,
+    onPreview: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -244,6 +318,7 @@ private fun FileRow(entry: VaultEntry, onOpen: () -> Unit, onDelete: () -> Unit)
             )
         }
         if (!entry.isDir) {
+            TextButton(onClick = onPreview) { Text("Önizle") }
             TextButton(onClick = onDelete) { Text("Sil") }
         }
     }
