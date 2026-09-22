@@ -175,7 +175,7 @@ object SafeTar {
     }
 
     private fun setFileMode(file: Path, mode: Int) {
-        val exec = mode and 0o111 != 0
+        val exec = mode and 0b001001001 != 0  // 0o111 (owner/group/others exec)
         val perms = buildSet {
             add(PosixFilePermission.OWNER_READ)
             add(PosixFilePermission.OWNER_WRITE)
@@ -211,10 +211,11 @@ object SafeTar {
         return null
     }
 
-    private fun InputStream.readFully(buf: ByteArray) {
-        var off = 0
-        while (off < buf.size) {
-            val r = read(buf, off, buf.size - off)
+    private fun InputStream.readFully(buf: ByteArray, offIn: Int = 0, len: Int = buf.size - offIn) {
+        var off = offIn
+        val end = offIn + len
+        while (off < end) {
+            val r = read(buf, off, end - off)
             if (r < 0) throw EOFException("tar beklenmedik sona erdi")
             off += r
         }
@@ -265,7 +266,7 @@ object SafeTar {
         }
         if (fullName.isEmpty()) return null
         val size = readOctal(block, 124, 12) ?: 0L
-        val mode = (readOctal(block, 100, 8) ?: 0).and(0o7777)
+        val mode = (readOctal(block, 100, 8) ?: 0).and(0b111111111111)  // 0o7777
         val linkName = if (type == '1' || type == '2') readString(block, 157, 100) else null
         return Entry(type = type, name = fullName, linkName = linkName, size = size, mode = mode)
     }
