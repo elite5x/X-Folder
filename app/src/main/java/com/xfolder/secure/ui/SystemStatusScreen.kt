@@ -521,8 +521,9 @@ private fun DevShellCard(vm: SystemStatusViewModel) {
 @Composable
 private fun OtaCard(vm: SystemStatusViewModel) {
     val ota by vm.ota.collectAsStateWithLifecycle()
-    var manifestUrl by remember { mutableStateOf("") }
-    var payloadUrl by remember { mutableStateOf("") }
+    val savedOta = remember { vm.loadOtaUrls() }
+    var manifestUrl by remember { mutableStateOf(savedOta.first) }
+    var payloadUrl by remember { mutableStateOf(savedOta.second) }
 
     StatusCard(title = "OTA Güncellemeleri (OTM1)") {
         Text(
@@ -548,7 +549,10 @@ private fun OtaCard(vm: SystemStatusViewModel) {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
             TextButton(
-                onClick = { vm.checkOta(manifestUrl, payloadUrl) },
+                onClick = {
+                    vm.saveOtaUrls(manifestUrl, payloadUrl)
+                    vm.checkOta(manifestUrl, payloadUrl)
+                },
                 enabled = !ota.busy,
             ) { Text("Güncellemeleri Denetle") }
         }
@@ -572,9 +576,10 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
     val install by vm.sandboxInstall.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
     val presets = remember { vm.distroPresets() }
-    var label by remember { mutableStateOf("ubuntu") }
-    var url by remember { mutableStateOf("") }
-    var sha by remember { mutableStateOf("") }
+    val savedDistro = remember { vm.loadDistro() }
+    var label by remember { mutableStateOf(savedDistro.first.ifBlank { "ubuntu" }) }
+    var url by remember { mutableStateOf(savedDistro.second) }
+    var sha by remember { mutableStateOf(savedDistro.third) }
     var presetNote by remember { mutableStateOf<String?>(null) }
 
     val tarPicker = rememberLauncherForActivityResult(
@@ -639,7 +644,10 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
                 }
             }
             TextButton(
-                onClick = { vm.installDistro(label, url, sha) },
+                onClick = {
+                    vm.saveDistro(label, url, sha)
+                    vm.installDistro(label, url, sha)
+                },
                 enabled = !distro.busy,
             ) { Text("İndir ve Kur") }
             TextButton(

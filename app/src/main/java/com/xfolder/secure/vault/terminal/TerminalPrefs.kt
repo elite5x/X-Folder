@@ -33,6 +33,28 @@ class TerminalPrefs @Inject constructor(
         _devNetShell.value = enabled
     }
 
+    // ── URL kalıcılığı (OTA + Dağıtım Merkezi) — StateFlow'suz;
+    // yalnız açılışta okunur, eylem-anında yazılır. ─────────────────
+    fun otaManifestUrl(): String = prefs.getString("ota_manifest_url", "") ?: ""
+    fun otaPayloadUrl(): String = prefs.getString("ota_payload_url", "") ?: ""
+    fun saveOtaUrls(manifest: String, payload: String) {
+        prefs.edit()
+            .putString("ota_manifest_url", manifest)
+            .putString("ota_payload_url", payload)
+            .apply()
+    }
+
+    fun distroLabel(): String = prefs.getString("distro_label", "") ?: ""
+    fun distroUrl(): String = prefs.getString("distro_url", "") ?: ""
+    fun distroSha(): String = prefs.getString("distro_sha", "") ?: ""
+    fun saveDistro(label: String, url: String, sha: String) {
+        prefs.edit()
+            .putString("distro_label", label)
+            .putString("distro_url", url)
+            .putString("distro_sha", sha)
+            .apply()
+    }
+
     private companion object {
         const val KEY_DEV_NET_SHELL = "dev_net_shell"
     }

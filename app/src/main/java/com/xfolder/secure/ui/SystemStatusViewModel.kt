@@ -120,6 +120,13 @@ class SystemStatusViewModel @Inject constructor(
         }
     }
 
+    /** Kalıcı son-kullanılan OTA URL'leri (UI ilk-değerleri). */
+    fun loadOtaUrls(): Pair<String, String> =
+        terminalPrefs.otaManifestUrl() to terminalPrefs.otaPayloadUrl()
+
+    fun saveOtaUrls(manifest: String, payload: String) =
+        terminalPrefs.saveOtaUrls(manifest.trim(), payload.trim())
+
     // ── DAĞITIM MERKEZİ (OTA'dan bağımsız; PRoot rootfs) ────────────
 
     val sandboxInstall: StateFlow<com.xfolder.secure.vault.virt.SandboxManager.InstallState> =
@@ -129,6 +136,13 @@ class SystemStatusViewModel @Inject constructor(
 
     private val _distro = MutableStateFlow(DistroUi())
     val distro: StateFlow<DistroUi> = _distro.asStateFlow()
+
+    /** Kalıcı son dağıtım girişleri (UI ilk-değerleri). */
+    fun loadDistro(): Triple<String, String, String> =
+        Triple(terminalPrefs.distroLabel(), terminalPrefs.distroUrl(), terminalPrefs.distroSha())
+
+    fun saveDistro(label: String, url: String, sha: String) =
+        terminalPrefs.saveDistro(label.trim(), url.trim(), sha.trim())
 
     /** Dağıtım kısayolu (etiket + URL + opsiyonel pin + not). */
     data class DistroPreset(
