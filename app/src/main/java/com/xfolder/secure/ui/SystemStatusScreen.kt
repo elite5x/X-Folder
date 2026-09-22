@@ -433,7 +433,7 @@ private fun RecoveryPassphraseDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(spec.title) },
+        title = { Text(spec.kind.title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(XSpace.s)) {
                 Text(
