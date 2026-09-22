@@ -86,7 +86,7 @@ jobject OtaVerifyManifest(JNIEnv* env, jobject /*thiz*/, jbyteArray j_env) {
     return nullptr;
   };
   if (j_env == nullptr) return fail(OtaStatus::kBadArg, "null envelope");
-  jsize len = env->GetByteArrayLength(j_env);
+  jsize len = env->GetArrayLength(j_env);
   if (len <= 0 || static_cast<size_t>(len) > kOtaMaxEnvelopeBytes) {
     return fail(OtaStatus::kMalformed, "envelope length");
   }
@@ -161,7 +161,7 @@ jint OtaVerifyAndStage(JNIEnv* env, jobject /*thiz*/, jbyteArray j_env,
   if (current_version < 0 || app_version < 0 || now_epoch_sec < 0) {
     return fail(OtaStatus::kBadArg, "negative version/time");
   }
-  jsize len = env->GetByteArrayLength(j_env);
+  jsize len = env->GetArrayLength(j_env);
   if (len <= 0 || static_cast<size_t>(len) > kOtaMaxEnvelopeBytes) {
     return fail(OtaStatus::kMalformed, "envelope length");
   }

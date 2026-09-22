@@ -284,7 +284,7 @@ OtaStatus OtaSha256Final(OtaSha256Ctx* ctx, uint8_t out32[32]) noexcept {
     auto* digest = static_cast<jbyteArray>(
         env->CallObjectMethod(g, g_refs.md_digest));
     if (digest != nullptr && !env->ExceptionCheck() &&
-        env->GetByteArrayLength(digest) == 32) {
+        env->GetArrayLength(digest) == 32) {
       env->GetByteArrayRegion(digest, 0, 32,
                               reinterpret_cast<jbyte*>(out32));
       st = env->ExceptionCheck() ? OtaStatus::kJni : OtaStatus::kOk;

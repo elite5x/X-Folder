@@ -120,7 +120,7 @@ XvStatus KeystoreWrapDek(JNIEnv* env, const JvmKeystoreRefs& refs,
   jstring j_alias = env->NewStringUTF(alias);
   // DEK kopyasız taşınır: direct buffer native belleği sarar.
   jobject dek_buf = env->NewDirectByteBuffer(
-      dek.data(), static_cast<jlong>(dek.size()));
+      const_cast<uint8_t*>(dek.data()), static_cast<jlong>(dek.size()));
   if (j_alias == nullptr || dek_buf == nullptr) {
     if (env->ExceptionCheck()) env->ExceptionClear();
     return XvStatus::kNoMemory;
@@ -132,7 +132,7 @@ XvStatus KeystoreWrapDek(JNIEnv* env, const JvmKeystoreRefs& refs,
     env->ExceptionClear();
     return XvStatus::kKeystore;
   }
-  jsize wlen = env->GetByteArrayLength(wrapped_arr);
+  jsize wlen = env->GetArrayLength(wrapped_arr);
   if (wlen <= 0 || wlen > 4096) {
     return XvStatus::kKeystore;
   }
@@ -184,7 +184,7 @@ XvStatus KeystoreUnwrapDek(JNIEnv* env, const JvmKeystoreRefs& refs,
     env->ExceptionClear();
     return XvStatus::kKeystore;
   }
-  jsize dlen = env->GetByteArrayLength(dek_arr);
+  jsize dlen = env->GetArrayLength(dek_arr);
   if (dlen != static_cast<jsize>(kAes256KeyLen)) {
     // Boyut uyuşmazlığı: Java dizisini yine de sıfırla (hijyen).
     // Tahsis başarısızsa sıfırlama atlanır (null SetByteArrayRegion = crash).

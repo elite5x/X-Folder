@@ -239,7 +239,7 @@ jint NativeDecryptToMemfd(JNIEnv* env, jobject /*thiz*/, jbyteArray j_blob,
   jni::UtfChars alias(env, j_alias);
   if (!alias.ok()) return fail(XvStatus::kJni, "alias utf");
 
-  jsize blob_len = env->GetByteArrayLength(j_blob);
+  jsize blob_len = env->GetArrayLength(j_blob);
   if (blob_len <= 0) return fail(XvStatus::kMalformed, "empty blob");
 
   SecureBuffer blob;
