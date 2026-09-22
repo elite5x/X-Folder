@@ -34,11 +34,13 @@ Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>
 
 ## 1.1 Doğrulama kanıtı (paketlenmiş APK'dan)
 
-> **En güncel kanıt — CI run `35444772126`** (hibrit sanallaştırma + fail-safe
-> açılış dahil): `BUILD SUCCESSFUL in 5m 31s`; APK `app-release.apk`
-> 2.467.656 B, sha256 `2568d268…92b274c`; `apksigner_exit=0` → **Verifies
-> (v2)**; `launchable-activity: com.xfolder.secure.ui.LauncherActivity`
-> ('X Folder'); `sharedUserId=yok`. İlk kanıt run `35443419965`.
+> **En güncel kanıt — CI run `35686423805`** (ölü WorkManager söküldü;
+> bkz. §1.3): `BUILD SUCCESSFUL in 5m 31s`; APK `app-release.apk`
+> **2.331.320 B** (−144 KB), sha256 `9a67f0c3…d817d`; `apksigner_exit=0` →
+> **Verifies (v2)**; `launchable-activity:
+> com.xfolder.secure.ui.LauncherActivity` ('X Folder'); `sharedUserId=yok`.
+> Önceki kanıtlar: `35683942214` (kurtarma zarfı), `35683039551`,
+> `35681302218`, `35444772126`. İlk kanıt run `35443419965`.
 
 Derleme sonrası `aapt2`/`apksigner` ile **APK'nın kendisi** denetlenir; günlükte:
 
@@ -122,6 +124,40 @@ Verifies (v2)`, launcher ✓, `sharedUserId=yok`.
 4. X Folder Device Care listesindeyse: uygulama kartına dokunup
    "Derin uyku" önerisini REDDEDİN (kısıt kaldırıldıkça sistem servisi
    serbest çalışır).
+
+---
+
+## 1.3 Açılış çökmesi kökten çözüldü: ölü WorkManager bağımlılığı söküldü
+
+**Belirti (cihaz logcat'i):** `Failed to create an instance of class
+androidx.work.impl.WorkDatabase` — uygulama hiçbir ekran göstermeden
+kapanıyordu.
+
+**Kök neden zinciri:**
+
+1. `work-runtime-ktx 2.9.0` bağımlılığı bildirilmişti ama kodda
+   **sıfır kullanım** vardı.
+2. Kütüphane AAR manifest'iyle birleşen `androidx.startup`
+   InitializationProvider, WorkManager'ı **her açılışta** (herhangi bir
+   Activity'den önce) otomatik başlatıyordu → kendi Room/SQLite
+   veritabanını (`WorkDatabase`) kuruyordu.
+3. Release derlemesinde R8 (`minifyEnabled=true` +
+   `proguard-android-optimize.txt`) yansımayla kurulan `WorkDatabase_Impl`
+   gövdelerini siliyordu → açılışta `IllegalStateException`.
+
+**Neden keep kuralı DEĞİL, sökme?** `-keep class androidx.work.**` çöken
+sınıfı korurdu ama (a) hiç kullanılmayan ölü kodu APK'da tutmaya devam
+ederdi, (b) her açılışta kasa dizinine ikinci bir **şifresiz** veritabanı
+yazılmasını sürdürürdü, (c) startup provider'ının otomatik başlatma
+yüzeyini bırakırdı. Ölü bağımlılık söküldü: sınıf artık APK'da YOK →
+çökme sınıfı imkânsız. (`androidx.room` / `androidx.sqlite.db` /
+`net.sqlcipher` keep kuralları da kaldırıldı — o kütüphaneler zaten yok;
+X-Vault XVF1 özel ikili format + Android Keystore kullanır.)
+
+**Kanıt — CI run `35686423805`** (`2d01fba`) ✅ SUCCESS 5m40s: APK
+**2.331.320 B** (sha256 `9a67f0c3…d817d`; bir önceki derlemeye göre
+**−144 KB** = sökülen ölü yığın), `minifyReleaseWithR8` ✓,
+`apksigner Verifies (v2)` ✓, launcher ✓, `sharedUserId=yok`.
 
 ---
 
