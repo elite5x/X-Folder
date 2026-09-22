@@ -129,8 +129,8 @@ class BootDiagnostics @Inject constructor(
         }.take(MAX_CRASH_BYTES)
 
         runCatching {
-            val dir = File(context.filesDir, "diag").apply { mkdirs() }
-            File(dir, "last_crash.txt").writeText(text)
+            val dir = File(File(context.filesDir.absolutePath), "diag").apply { mkdirs() }
+            File(File(dir.absolutePath), "last_crash.txt").writeText(text)
         }
         _state.value = _state.value.copy(lastCrash = text)
         Log.e(TAG, "çökme kaydedildi: ${error.javaClass.simpleName}")
@@ -140,11 +140,11 @@ class BootDiagnostics @Inject constructor(
     fun lastCrash(): String? {
         val cached = _state.value.lastCrash
         val java = cached ?: runCatching {
-            File(File(context.filesDir, "diag"), "last_crash.txt")
+            File(File(File(context.filesDir.absolutePath), "diag"), "last_crash.txt")
                 .takeIf { it.isFile }?.readText()?.take(MAX_CRASH_BYTES)
         }.getOrNull()
         val native = runCatching {
-            File(File(context.filesDir, "diag"), "last_native_crash.txt")
+            File(File(File(context.filesDir.absolutePath), "diag"), "last_native_crash.txt")
                 .takeIf { it.isFile }?.readText()?.take(8 * 1024)
         }.getOrNull()
         return composeCrashReport(java, native)
@@ -152,7 +152,7 @@ class BootDiagnostics @Inject constructor(
 
     /** Kaydı temizler (UI "temizle" eylemi). */
     fun clearCrash() {
-        runCatching { File(File(context.filesDir, "diag"), "last_crash.txt").delete() }
+        runCatching { File(File(File(context.filesDir.absolutePath), "diag"), "last_crash.txt").delete() }
         _state.value = _state.value.copy(lastCrash = null)
     }
 

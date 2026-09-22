@@ -555,23 +555,36 @@ private fun OtaCard(vm: SystemStatusViewModel) {
             modifier = Modifier.fillMaxWidth(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
-            TextButton(
+            OutlinedButton(
                 onClick = {
                     vm.saveOtaUrls(manifestUrl, payloadUrl)
                     vm.checkOta(manifestUrl, payloadUrl)
                 },
                 enabled = !ota.busy,
-            ) { Text("Güncellemeleri Denetle") }
+            ) { Text("Denetle") }
+            Button(
+                onClick = {
+                    vm.saveOtaUrls(manifestUrl, payloadUrl)
+                    vm.applyOta(manifestUrl, payloadUrl)
+                },
+                enabled = !ota.busy,
+            ) { Text("İndir ve Uygula") }
         }
         if (ota.busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-        ota.message?.let {
             Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (ota.isError) XPalette.Danger else XPalette.Success,
+                ota.message ?: "işleniyor…",
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
             )
+        } else {
+            ota.message?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (ota.isError) XPalette.Danger else XPalette.Success,
+                )
+            }
         }
     }
 }
@@ -594,7 +607,7 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         kotlin.runCatching {
-            val out = java.io.File(context.cacheDir, "picked-rootfs.tar.gz")
+            val out = java.io.File(java.io.File(context.cacheDir.absolutePath), "picked-rootfs.tar.gz")
             context.contentResolver.openInputStream(uri)?.use { input ->
                 out.outputStream().use { output -> input.copyTo(output) }
             } ?: error("okunamadı")

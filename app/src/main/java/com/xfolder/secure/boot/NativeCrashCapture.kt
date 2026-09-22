@@ -26,7 +26,8 @@ object NativeCrashCapture {
     private var loaded = false
 
     /** Çökme-kayıt dosyasının yolu (UI gösterimi için). */
-    fun crashFile(filesDir: File): File = File(File(filesDir, DIAG_DIR), FILE_NAME)
+    fun crashFile(filesDir: File): File =
+        File(File(File(filesDir.absolutePath), DIAG_DIR), FILE_NAME)
 
     /**
      * Sinyal handler'larını kurar.
@@ -39,7 +40,7 @@ object NativeCrashCapture {
         }
         if (!loaded) return false
         return runCatching {
-            val dir = File(filesDir, DIAG_DIR)
+            val dir = File(File(filesDir.absolutePath), DIAG_DIR)
             if (!dir.exists()) dir.mkdirs()
             nativeInstall(crashFile(filesDir).absolutePath)
             true

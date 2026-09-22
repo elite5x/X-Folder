@@ -112,10 +112,43 @@ class SystemStatusViewModel @Inject constructor(
                     is com.xfolder.secure.vault.ota.OtaManager.CheckResult.Available ->
                         OtaUi(message = "GÜNCELLEME VAR: v${r.info.packageVersion} " +
                             "(hedef=${r.info.target}, boyut=${r.info.payloadSize} B) — " +
-                            "yüklemek için 'Uygula' (update) akışı kullanılır")
+                            "yüklemek için 'Uygula' düğmesine basın")
                 }
             } catch (t: Throwable) {
                 OtaUi(message = "denetim başarısız: ${t.message ?: t.javaClass.simpleName}", isError = true)
+            }
+        }
+    }
+
+    /** Tam OTA akışı: indir → doğrula → seal'li RAM → atomik uygula → sürüm commit. */
+    fun applyOta(manifestUrl: String, payloadUrl: String) {
+        if (_ota.value.busy) return
+        if (manifestUrl.isBlank() || payloadUrl.isBlank()) {
+            _ota.value = OtaUi(message = "zarf ve yük URL'si gerekli", isError = true)
+            return
+        }
+        _ota.value = OtaUi(busy = true, message = "indiriliyor ve doğrulanıyor…")
+        viewModelScope.launch {
+            _ota.value = try {
+                when (val r = otaManager.update(
+                    com.xfolder.secure.vault.ota.OtaManager.UpdateSpec(
+                        manifestUrl = manifestUrl.trim(),
+                        payloadUrl = payloadUrl.trim(),
+                    ),
+                )) {
+                    is com.xfolder.secure.vault.ota.OtaManager.Result.Applied ->
+                        OtaUi(
+                            message = "Uygulandı: ${r.info.target} v${r.info.packageVersion} " +
+                                "(${r.info.payloadSize} B) → ${r.activeFile.absolutePath}",
+                        )
+                    is com.xfolder.secure.vault.ota.OtaManager.Result.AlreadyCurrent ->
+                        OtaUi(message = "Zaten güncel: v${r.currentVersion} (zarf=${r.info.packageVersion})")
+                }
+            } catch (t: Throwable) {
+                OtaUi(
+                    message = "uygulama başarısız: ${t.message ?: t.javaClass.simpleName}",
+                    isError = true,
+                )
             }
         }
     }

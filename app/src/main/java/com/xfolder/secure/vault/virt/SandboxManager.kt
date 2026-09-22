@@ -119,17 +119,23 @@ class SandboxManager @Inject constructor(
         val arch = mapAbi(Build.SUPPORTED_ABIS.firstOrNull())
             ?: throw IOException("Bu ABI için Alpine rootfs yok: ${Build.SUPPORTED_ABIS.firstOrNull()}")
 
-        // Yarı-kalmış eski denemeleri temizle.
-        val staging = File(config.rootfsDir.parentFile, "${config.rootfsDir.name}.staging")
+        // Yarı-kalmış eski denemeleri temizle — tüm path'ler mutlak
+        // (context.filesDir.absolutePath) → "./" gibi göreli-yol
+        // kaynaklı "güvensiz dizin adı: ./" hatası engellenir.
+        val rootAbs = File(config.rootfsDir.absolutePath)
+        val staging = File(
+            rootAbs.parentFile ?: File(context.filesDir.absolutePath, "sandbox"),
+            "${rootAbs.name}.staging",
+        )
         if (staging.exists()) staging.deleteRecursively()
-        if (config.rootfsDir.exists() && !File(config.rootfsDir, SandboxConfig.INSTALL_MARKER).isFile) {
+        if (rootAbs.exists() && !File(rootAbs.absolutePath, SandboxConfig.INSTALL_MARKER).isFile) {
             // Markersız klasör = bozuk önceki kurulum → self-heal.
-            config.rootfsDir.deleteRecursively()
+            rootAbs.deleteRecursively()
         }
 
         // 1) İndir + sha256 doğrula.
         _state.value = InstallState.Installing("indiriliyor (Alpine $ALPINE_VERSION)", null)
-        val tarball = File(context.cacheDir, "alpine-minirootfs-$ALPINE_VERSION-$arch.tar.gz")
+        val tarball = File(context.cacheDir.absolutePath, "alpine-minirootfs-$ALPINE_VERSION-$arch.tar.gz")
         downloadVerified(
             url = "https://dl-cdn.alpinelinux.org/alpine/v$ALPINE_CDN_PATH/releases/$arch/" +
                 tarball.name,
@@ -138,23 +144,26 @@ class SandboxManager @Inject constructor(
             dest = tarball,
         ) { pct -> _state.value = InstallState.Installing("indiriliyor (Alpine $ALPINE_VERSION)", pct) }
 
-        // 2) Güvenli çıkarım (staging).
+        // 2) Güvenli çıkarım (staging) — mutlak path.
         _state.value = InstallState.Installing("açılıyor", null)
-        staging.mkdirs()
-        val skipped = SafeTar.extract(tarball.inputStream().buffered(), staging.toPath())
-        Log.i(TAG, "rootfs açıldı: ${staging.path} (atlanan girdi=$skipped)")
+        File(staging.absolutePath).mkdirs()
+        val skipped = SafeTar.extract(
+            File(tarball.absolutePath).inputStream().buffered(),
+            File(staging.absolutePath).toPath(),
+        )
+        Log.i(TAG, "rootfs açıldı: ${staging.absolutePath} (atlanan girdi=$skipped)")
 
-        // 3) Marker + atomik yerleşim.
-        File(staging, SandboxConfig.INSTALL_MARKER).writeText(
+        // 3) Marker + atomik yerleşim — tüm yazımlar mutlak path ile.
+        File(staging.absolutePath, SandboxConfig.INSTALL_MARKER).writeText(
             "alpine=$ALPINE_VERSION arch=$arch\n", Charsets.UTF_8,
         )
-        if (config.rootfsDir.exists()) config.rootfsDir.deleteRecursively()
-        if (!staging.renameTo(config.rootfsDir)) {
-            throw IOException("rootfs yerleşimi başarısız: ${staging.path}")
+        if (rootAbs.exists()) rootAbs.deleteRecursively()
+        if (!staging.renameTo(rootAbs)) {
+            throw IOException("rootfs yerleşimi başarısız: ${staging.absolutePath}")
         }
         tarball.delete()
         _state.value = InstallState.Installed
-        Log.i(TAG, "sandbox kuruldu: ${config.rootfsDir.path}")
+        Log.i(TAG, "sandbox kuruldu: ${rootAbs.absolutePath}")
     }
 
     private fun downloadVerified(
@@ -229,17 +238,23 @@ class SandboxManager @Inject constructor(
             require(localTar == null || url.isNullOrBlank()) { "URL ve yerel tar AYNI ANDA verilemez" }
             _state.value = InstallState.Installing("hazırlanıyor ($label)", null)
 
-            val staging = File(config.rootfsDir.parentFile, "${config.rootfsDir.name}.staging")
+            val rootAbs = File(config.rootfsDir.absolutePath)
+            val staging = File(
+                rootAbs.parentFile ?: File(context.filesDir.absolutePath, "sandbox"),
+                "${rootAbs.name}.staging",
+            )
             if (staging.exists()) staging.deleteRecursively()
 
             val tarball: File = if (localTar != null) {
-                require(localTar.isFile && localTar.length() > 0) { "yerel tar okunamıyor" }
-                if (localTar.length() > MAX_CUSTOM_DOWNLOAD_BYTES) {
+                require(File(localTar.absolutePath).isFile && File(localTar.absolutePath).length() > 0) {
+                    "yerel tar okunamıyor"
+                }
+                if (File(localTar.absolutePath).length() > MAX_CUSTOM_DOWNLOAD_BYTES) {
                     throw IOException("tar çok büyük (tavan $MAX_CUSTOM_DOWNLOAD_BYTES B)")
                 }
-                localTar
+                File(localTar.absolutePath)
             } else {
-                File(context.cacheDir, "custom-rootfs.tar.gz").apply { delete() }.also {
+                File(context.cacheDir.absolutePath, "custom-rootfs.tar.gz").apply { delete() }.also {
                     downloadVerified(
                         url = url!!,
                         expectedSha256 = sha256Hex?.takeIf { it.isNotBlank() },
@@ -253,19 +268,22 @@ class SandboxManager @Inject constructor(
 
             _state.value = InstallState.Installing("açılıyor ($label)", null)
             staging.mkdirs()
-            val skipped = SafeTar.extract(tarball.inputStream().buffered(), staging.toPath())
+            val skipped = SafeTar.extract(
+                File(tarball.absolutePath).inputStream().buffered(),
+                File(staging.absolutePath).toPath(),
+            )
             Log.i(TAG, "özel rootfs açıldı (atlanan=$skipped)")
 
-            File(staging, SandboxConfig.INSTALL_MARKER).writeText(
+            File(staging.absolutePath, SandboxConfig.INSTALL_MARKER).writeText(
                 "custom=$label\n", Charsets.UTF_8,
             )
-            if (config.rootfsDir.exists()) config.rootfsDir.deleteRecursively()
-            if (!staging.renameTo(config.rootfsDir)) {
-                throw IOException("rootfs yerleşimi başarısız: ${staging.path}")
+            if (rootAbs.exists()) rootAbs.deleteRecursively()
+            if (!staging.renameTo(rootAbs)) {
+                throw IOException("rootfs yerleşimi başarısız: ${staging.absolutePath}")
             }
-            if (localTar == null) tarball.delete()
+            if (localTar == null) File(tarball.absolutePath).delete()
             _state.value = InstallState.Installed
-            Log.i(TAG, "dağıtım kuruldu: $label")
+            Log.i(TAG, "dağıtım kuruldu: $label → ${rootAbs.absolutePath}")
             kotlin.Result.success(Unit)
         } catch (t: Throwable) {
             Log.e(TAG, "dağıtım kurulumu başarısız", t)

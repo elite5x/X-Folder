@@ -123,7 +123,7 @@ class SafeModeActivity : Activity() {
         )
         root.addView(
             button("Kayıtları temizle") {
-                File(filesDir, "diag").listFiles()?.forEach { it.delete() }
+                File(File(filesDir.absolutePath), "diag").listFiles()?.forEach { it.delete() }
                 logView.text = "(kayıtlar temizlendi)"
             },
         )
@@ -132,7 +132,7 @@ class SafeModeActivity : Activity() {
     }
 
     private fun readDiag(name: String): String? = runCatching {
-        val f = File(File(filesDir, "diag"), name)
+        val f = File(File(File(filesDir.absolutePath), "diag"), name)
         if (f.isFile) f.readText().take(64 * 1024) else null
     }.getOrNull()
 }

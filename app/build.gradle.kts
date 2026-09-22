@@ -260,6 +260,18 @@ android {
     }
 
     // ─────────────────────────────────────────────
+    //  jniLibs: libxvault.so (CMake) + libproot.so (prebuilt) paketleme
+    //  libxvault.so CMake ile üretilir (externalNativeBuild) → 
+    //  intermediates/merged_native_libs → APK jniLibs/arm64-v8a/.
+    //  Bu kaynak-dizin tanımı proot ön-yapılı ikililerin yolunu garanti eder.
+    // ─────────────────────────────────────────────
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDirs("src/main/jniLibs")
+        }
+    }
+
+    // ─────────────────────────────────────────────
     //  PACKAGING: native .so paketleme ayarları
     // ─────────────────────────────────────────────
     packaging {

@@ -51,7 +51,7 @@ class PayloadProviderImpl @Inject constructor(
     }
 
     private fun filePayload(): PayloadInfo? = runCatching {
-        val f = File(File(context.filesDir, PAYLOAD_DIR), PAYLOAD_FILE)
+        val f = File(File(File(context.filesDir.absolutePath), PAYLOAD_DIR), PAYLOAD_FILE)
         if (!f.isFile || f.length() <= 0L) return@runCatching null
         PayloadInfo(
             name = VM_NAME,

@@ -42,7 +42,7 @@ class OtaApplier @Inject constructor(
 
     /** Aktif hedefler dizini: `files/ota/active/<target>`. */
     fun activeDir(): File =
-        File(appContext.filesDir, "ota/active").apply { mkdirs() }
+        File(File(appContext.filesDir.absolutePath), "ota/active").apply { mkdirs() }
 
     /**
      * Hedef adını doğrular ve aktif dosya yolunu döndürür.
@@ -71,7 +71,7 @@ class OtaApplier @Inject constructor(
         NativeOta.ensureInitialized()
         val dest = resolveTarget(target)
         require(expectedLen >= 0) { "negatif uzunluk" }
-        val tmp = File(dest.parentFile, ".${dest.name}.tmp")
+        val tmp = File(File(dest.parentFile!!.absolutePath), ".${dest.name}.tmp")
 
         // Ödünç FD'yi dup'la (sahiplik karışıklığı yok).
         // NOT: API 37'de `ParcelFileDescriptor(FileDescriptor)` yapıcısı
@@ -136,7 +136,7 @@ class OtaApplier @Inject constructor(
             // 5) Dizin fsync (best-effort).
             runCatching {
                 ParcelFileDescriptor.open(
-                    dest.parentFile,
+                    File(dest.parentFile!!.absolutePath),
                     ParcelFileDescriptor.MODE_READ_ONLY,
                 ).use { it.fileDescriptor.sync() }
             }.onFailure {

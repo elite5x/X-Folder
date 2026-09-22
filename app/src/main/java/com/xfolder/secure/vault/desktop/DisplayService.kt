@@ -167,7 +167,7 @@ class X11DisplayService @Inject constructor(
 
     /** Host-tarafı soket dosyası (`files/x11/X0`, uygulama-özel). */
     val socketFile: File
-        get() = File(File(context.filesDir, "x11"), "X0")
+        get() = File(File(File(context.filesDir.absolutePath), "x11"), "X0")
 
     /** Geçerli uç (soket henüz oluşmamış olabilir). */
     val endpoint: DisplayEndpoint

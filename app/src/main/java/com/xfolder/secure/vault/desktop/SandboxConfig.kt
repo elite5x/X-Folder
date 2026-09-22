@@ -98,13 +98,14 @@ data class SandboxConfig(
 
     /** İzlenen uygulama dizinleri: sistem + kullanıcı (sıralama önemli). */
     fun applicationsDirs(): List<File> = listOf(
-        File(rootfsDir, "usr/share/applications"),
-        File(guestHomeDir, ".local/share/applications"),
+        File(File(rootfsDir.absolutePath), "usr/share/applications"),
+        File(File(guestHomeDir.absolutePath), ".local/share/applications"),
     )
 
     /** En azından kök dizin + kurulum markerı mevcutsa sandbox "kurulu" sayılır. */
     fun isInstalled(): Boolean = try {
-        rootfsDir.isDirectory && File(rootfsDir, INSTALL_MARKER).isFile
+        val rootAbs = File(rootfsDir.absolutePath)
+        rootAbs.isDirectory && File(rootAbs.absolutePath, INSTALL_MARKER).isFile
     } catch (_: Exception) {
         false
     }
@@ -118,7 +119,7 @@ data class SandboxConfig(
         val parts = guestAbsPath.split('/')
             .filter { it.isNotEmpty() && it != "." }
         if (parts.isEmpty() || ".." in parts) return null
-        var f = rootfsDir
+        var f = File(rootfsDir.absolutePath)
         for (p in parts) f = File(f, p)
         return f
     }
@@ -149,12 +150,15 @@ data class SandboxConfig(
          * özel dizini bağlanabilir (katı allowlist).
          */
         fun default(filesDir: File, distroName: String = "debian"): SandboxConfig {
-            val root = File(filesDir, "sandbox/$distroName")
+            // KRİTİK: tüm path'ler mutlak — "./" kaynaklı SafeTar
+            // "güvensiz dizin adı: ./" hatası engellenir.
+            val filesAbs = File(filesDir.absolutePath)
+            val root = File(filesAbs.absolutePath, "sandbox/$distroName")
             return SandboxConfig(
                 distroName = distroName,
-                rootfsDir = root,
-                guestHomeDir = File(root, "root"),
-                bindAllowRoots = listOf(filesDir),
+                rootfsDir = File(root.absolutePath),
+                guestHomeDir = File(File(root.absolutePath), "root"),
+                bindAllowRoots = listOf(filesAbs),
             )
         }
     }

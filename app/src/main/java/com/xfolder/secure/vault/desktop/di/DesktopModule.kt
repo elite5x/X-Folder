@@ -36,8 +36,8 @@ object DesktopModule {
         // çağıramaz (SELinux W^X); nativeLibraryDir yürütülebilir tek
         // kullanıcı-alanı dizinidir. Rootfs ilk açılışta SandboxManager
         // tarafından indirilir (Alpine 3.22, sha256-pinned).
-        val proot = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
-        return SandboxConfig.default(context.filesDir, "alpine").copy(
+        val proot = File(File(context.applicationInfo.nativeLibraryDir).absolutePath, "libproot.so")
+        return SandboxConfig.default(File(context.filesDir.absolutePath), "alpine").copy(
             useDirectProot = true,
             directProotBinary = proot,
         )

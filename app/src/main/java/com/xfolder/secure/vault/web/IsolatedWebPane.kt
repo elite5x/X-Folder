@@ -47,11 +47,12 @@ import java.io.ByteArrayInputStream
  *       (kasa!) erişim imkânsız.
  *   - Yalnızca `https://` (ve `about:blank`) gezinmesi; `http://` ve
  *     `javascript:`/`data:` gibi şemalar BLOKLANIR (açık-metin sızıntısı yok).
- *   - JavaScript varsayılan KAPALI; kullanıcı bilinçli olarak açar ve
- *     kapattığında DOM depolaması da kapatılır.
+ *   - JavaScript varsayılan AÇIK (`javaScriptEnabled = true`); kullanıcı
+ *     kapatabilir ve kapattığında DOM depolaması da kapatılır.
  *
  *  İzleme yok
- *   - `LOAD_NO_CACHE` (yerel önbellek yazılmaz) + çerezler varsayılan RED.
+ *   - `LOAD_DEFAULT` (normal önbellek — `ERR_CACHE_MISS` düzeltmesi) +
+ *     çerezler varsayılan RED.
  *   - Bilinen izleyici/telemetri alan adları (analytics, reklam, crash
  *     reporter) ağ katmanında KESİLİR — sayaç kullanıcıya gösterilir.
  *   - Sayfa kapanınca çerezler ve oturum verisi TEMİZLENİR.
@@ -124,7 +125,7 @@ fun IsolatedWebPane(
 
     var address by remember { mutableStateOf(safeStart) }
     var currentUrl by remember { mutableStateOf(safeStart) }
-    var jsEnabled by remember { mutableStateOf(false) }
+    var jsEnabled by remember { mutableStateOf(true) }
     var blockedTrackers by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
     var crashed by remember { mutableStateOf(false) }
@@ -194,8 +195,8 @@ fun IsolatedWebPane(
                 onCheckedChange = { on ->
                     jsEnabled = on
                     webRef?.settings?.javaScriptEnabled = on
-                    // JS kapanınca DOM depolaması da kapanır (artık veri yok).
-                    if (!on) webRef?.settings?.domStorageEnabled = false
+                    // JS ile birlikte DOM depolaması açılır/kapanır.
+                    webRef?.settings?.domStorageEnabled = on
                 },
             )
             Text(
@@ -238,10 +239,10 @@ fun IsolatedWebPane(
                         // ── İzolasyon ──
                         allowFileAccess = false
                         allowContentAccess = false
-                        javaScriptEnabled = jsEnabled
-                        domStorageEnabled = false
-                        // ── Gizlilik: önbellek/oturum yazma ──
-                        cacheMode = WebSettings.LOAD_NO_CACHE
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        // ── Önbellek: ERR_CACHE_MISS düzeltmesi ──
+                        cacheMode = WebSettings.LOAD_DEFAULT
                         // ── Karışık içerik ve şema kısıtı ──
                         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         setSupportZoom(true)

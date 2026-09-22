@@ -223,7 +223,7 @@ class VaultFileRepository @Inject constructor(
     }
 
     val vaultDir: File
-        get() = File(context.filesDir, "vault")
+        get() = File(File(context.filesDir.absolutePath), "vault")
 
     suspend fun list(location: BrowserLocation): List<VaultEntry> =
         withContext(Dispatchers.IO) {

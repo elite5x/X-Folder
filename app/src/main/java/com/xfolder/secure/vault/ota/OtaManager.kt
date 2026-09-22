@@ -139,7 +139,7 @@ class OtaManager @Inject constructor(
             throw OtaException(OtaStatus.BAD_ARG, "negatif sürüm/zaman")
         }
 
-        val stagingRoot = File(appContext.filesDir, "ota/staging").apply { mkdirs() }
+        val stagingRoot = File(File(appContext.filesDir.absolutePath), "ota/staging").apply { mkdirs() }
         // Her koşulda evre-dışı artık bırakma (finally'de kök temizliği).
         try {
             // 1) Zarf indir + imza doğrula (yükten ÖNCE).
@@ -179,8 +179,8 @@ class OtaManager @Inject constructor(
             if (info.payloadSize < 0 || info.payloadSize > MAX_PAYLOAD_BYTES) {
                 throw OtaException(OtaStatus.TOO_LARGE, "yük boyutu: ${info.payloadSize}")
             }
-            val targetDir = File(stagingRoot, sanitizeDirName(info.target)).apply { mkdirs() }
-            val payloadFile = File(targetDir, "payload.bin")
+            val targetDir = File(File(stagingRoot.absolutePath), sanitizeDirName(info.target)).apply { mkdirs() }
+            val payloadFile = File(File(targetDir.absolutePath), "payload.bin")
             listener?.onStage(Stage.DOWNLOAD_PAYLOAD)
             downloadToFile(
                 spec.payloadUrl, payloadFile, info.payloadSize, spec, listener,
