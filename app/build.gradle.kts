@@ -87,12 +87,6 @@ android {
         }
     }
 
-    // PRoot ikilisi: fetchProot görevi derleme-sırasında indirir (aşağıda).
-    sourceSets {
-        getByName("main") {
-            jniLibs.srcDir(layout.buildDirectory.dir("prootJniLibs"))
-        }
-    }
 
     defaultConfig {
         applicationId   = "com.xfolder.secure"
@@ -519,12 +513,12 @@ val prootAssetArch = mapOf(
 val prootSha256 = mapOf<String, String>(
     // Sabitleme sonrası doldurulur.
 )
-val prootOutDir = layout.buildDirectory.dir("prootJniLibs")
+val prootOutDir = File(projectDir, "src/main/jniLibs")
 
 val fetchProot by tasks.registering {
-    outputs.dir(prootOutDir)
+    outputs.files(prootAssetArch.keys.map { File(prootOutDir, "$it/libproot.so") })
     doLast {
-        val outRoot = prootOutDir.get().asFile
+        val outRoot: File = prootOutDir
         prootAssetArch.forEach { (abi, assetArch) ->
             val outDir = File(outRoot, abi)
             val outFile = File(outDir, "libproot.so")
