@@ -112,7 +112,10 @@ SAVUNMA-DERİNLİĞİ (mevcut, değişmedi)
    bugünkü tehdit modelinde boşluk yok (L3.1/L3.2 shipped). Aday:
    **Chicory** (saf-JVM, JNI'siz); WAMR yedek. Tetikleyici: eklenti
    ekosistemi / manifest-karmaşıklığı patlaması.
-4. `XV_SECCOMP_NET=1` açık-anahtarlı profil: "ağlı geliştirici kabuğu".
+4. **`XV_SECCOMP_NET=1` ✅ (2026-09-22):** Sistem Durumu → "Geliştirici
+   Kabuğu (Ağ — opt-in)" anahtarı; kalıcı (TerminalPrefs), varsayılan
+   KAPALI, yalnız YENİ oturumlara düşer; mount/bpf/process_vm engelleri
+   sürer. Sözleşme testi: TerminalInputTest.
 5. AVF payload hattı (Microdroid payload APK) — yalnızca fırsatçı tier.
 
 ## 6. Yanıtın özeti (kullanıcı sorusuna)
@@ -138,6 +141,7 @@ SAVUNMA-DERİNLİĞİ (mevcut, değişmedi)
 | L3.1 izole-ayrıştırıcı | ✅ **bu turda**: `FileTypeSniffer` (PNG/JPEG/GIF/BMP/WEBP/PDF/ZIP/TEXT, boyut okuma) + `ParserPolicy` (256 KB snapshot sınırı, MIME allowlist) + `IsolatedParserService` (isolatedProcess, Messenger, fail-closed) + manifest |
 | L3.2 akış + önizleme | ✅ **2026-09-22**: `MSG_PARSE_STREAM` (PFD boru, ilk 256 KB), `IsolatedParserClient` (ana-süreç; 8s/10s zaman-aşımı), Dosyalar ekranında **Önizle** + sonuç diyaloğu — run `35709281612` |
 | WASM | **Erteleme kararı** (§8): boşluk yok; aday Chicory |
+| Ağlı geliştirici kabuğu | ✅ **2026-09-22**: opt-in anahtar (Sistem Durumu), kalıcı, yalnız yeni oturum — run `35712501903` |
 | L4 AVF/pKVM | ✅ otomatik-fırsatçı (mevcut) |
 
 ---
