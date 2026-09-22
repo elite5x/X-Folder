@@ -77,6 +77,13 @@ fun defaultShellSpec(
         "LANG" to "C.UTF-8",
         "HOME" to "/root",
         "DISPLAY" to display,
+        // Çekirdek saldırı-yüzeyi daraltma: çocuk kabuk seccomp-BPF
+        // allowlist'i ile çalışır (ptrace/mount/bpf/process_vm… çekirdeğe
+        // ulaşamaz; bkz. cpp/src/seccomp_policy.cpp).
+        "XV_SECCOMP" to "1",
+        // İZOLE ALAN varsayılanı AĞSIZDIR: socket/connect çekirdek düzeyinde
+        // reddedilir (EPERM). Ağ gerektiğinde açıkça '1' yapılır.
+        "XV_SECCOMP_NET" to "0",
     )
     return ShellSpec(argv, env, config.rootfsDir.absolutePath)
 }

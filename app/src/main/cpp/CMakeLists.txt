@@ -55,6 +55,7 @@ set(XVAULT_SOURCES
   src/anti_tamper_scan.cpp
   src/anti_tamper.cpp
   src/crash_capture.cpp
+  src/seccomp_policy.cpp
 )
 
 # X-Vault Masaüstü/GUI: X11 köprü stub'u (fail-closed; gömülü sunucu

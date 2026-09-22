@@ -14,6 +14,8 @@
 
 #include <android/log.h>
 #include <errno.h>
+
+#include "xvault/seccomp_policy.h"
 #include <fcntl.h>
 #include <jni.h>
 #include <signal.h>
@@ -184,6 +186,20 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSpawn(
     // JVM SIGPIPE'i yoksayar — boru hatları için varsayılana döndür.
     signal(SIGPIPE, SIG_DFL);
     signal(SIGWINCH, SIG_DFL);
+
+    // ── ÇEKİRDEK SALDIRI-YÜZEYİ DARALTMA (seccomp-BPF allowlist) ──
+    // XV_SECCOMP=1 → izole-alan kabuğu YALNIZCA allowlist'teki syscall'lara
+    // erişir (ptrace/mount/bpf/process_vm… ENGELLİ). XV_SECCOMP_NET=0 →
+    // soket çağrıları da engelli (ağsız izole alan; varsayılan).
+    // Kurulamarsa devam (savunma-derinliği; tek-başına sınır DEĞİL).
+    {
+      const char* sc = getenv("XV_SECCOMP");
+      if (sc != nullptr && sc[0] == '1') {
+        const char* net = getenv("XV_SECCOMP_NET");
+        (void)xvault::SeccompApply(net != nullptr && net[0] == '1');
+      }
+    }
+
     if (chdir(cwd.c_str()) != 0) _exit(126);
     execve(argvp[0], argvp.data(), envpp.data());
     _exit(127);  // execve başarısız.
