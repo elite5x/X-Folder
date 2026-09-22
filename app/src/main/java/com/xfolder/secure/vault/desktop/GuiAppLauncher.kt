@@ -109,8 +109,13 @@ fun buildDistroHostArgv(
 }
 
 /**
- * Host argv'si (doğrudan proot kipi):
- * `proot -r <rootfs> -w / -b X … env DISPLAY=:0 <exec…>`.
+ * Host argv'si (doğrudan proot kipi) — uçbirim yoluyla AYNI sözleşme:
+ * `proot -r <rootfs> -0 --kill-on-exit -w / -b /dev -b /proc -b X …
+ * env DISPLAY=:0 <exec…>`.
+ *
+ * `-0` (sahte-root) GUI uygulamaları için gerekli (/etc, /usr/lib yazmaları);
+ * `--kill-on-exit` iz/takılı süreç bırakmaz; `/dev`+`/proc` GUI'nin
+ * temel cihaz/bilgi düğümleri içindir (X11 soketi ayrı bind edilir).
  */
 fun buildDirectProotArgv(
     config: SandboxConfig,
@@ -124,8 +129,14 @@ fun buildDirectProotArgv(
     out.add(proot.absolutePath)
     out.add("-r")
     out.add(config.rootfsDir.absolutePath)
+    out.add("-0")
+    out.add("--kill-on-exit")
     out.add("-w")
     out.add("/")
+    out.add("-b")
+    out.add("/dev")
+    out.add("-b")
+    out.add("/proc")
     out.addAll(endpoint.bindArgs("-b", config.bindAllowRoots))
     for ((h, g) in config.effectiveExtraBinds) {
         out.add("-b")

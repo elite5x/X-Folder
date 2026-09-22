@@ -73,7 +73,9 @@ class GuiCommandBuilderTest {
         val host = buildDirectProotArgv(cfg, endpoint(), listOf("env", "DISPLAY=:0", "x"))
         assertEquals(
             listOf(
-                "/h/proot", "-r", "/r", "-w", "/",
+                "/h/proot", "-r", "/r",
+                "-0", "--kill-on-exit", "-w", "/",
+                "-b", "/dev", "-b", "/proc",
                 "-b", "/h/x11/X0:/tmp/.X11-unix/X0",
                 "env", "DISPLAY=:0", "x",
             ),

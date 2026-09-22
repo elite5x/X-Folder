@@ -108,7 +108,10 @@ SAVUNMA-DERİNLİĞİ (mevcut, değişmedi)
    (isolatedProcess; Messenger; tür-sniff + politika + testler).
    **L3.2 (sıradaki):** ParcelFileDescriptor akışı (>256 KB),
    FileManager önizleme bağlantısı, AIDL'ye geçiş (gerekirse).
-3. **WASM parser** (vault/OTA manifest ayrıştırma) — L3'e alternatif/ek.
+3. **WASM parser** — **değerlendirildi, ERTELENDİ (2026-09-22; §8):**
+   bugünkü tehdit modelinde boşluk yok (L3.1/L3.2 shipped). Aday:
+   **Chicory** (saf-JVM, JNI'siz); WAMR yedek. Tetikleyici: eklenti
+   ekosistemi / manifest-karmaşıklığı patlaması.
 4. `XV_SECCOMP_NET=1` açık-anahtarlı profil: "ağlı geliştirici kabuğu".
 5. AVF payload hattı (Microdroid payload APK) — yalnızca fırsatçı tier.
 
@@ -134,5 +137,47 @@ SAVUNMA-DERİNLİĞİ (mevcut, değişmedi)
 | L2 seccomp | ✅ + kapılı ptrace istisnası (PRoot izleyici; env `XV_SECCOMP_PTRACE=1`) |
 | L3.1 izole-ayrıştırıcı | ✅ **bu turda**: `FileTypeSniffer` (PNG/JPEG/GIF/BMP/WEBP/PDF/ZIP/TEXT, boyut okuma) + `ParserPolicy` (256 KB snapshot sınırı, MIME allowlist) + `IsolatedParserService` (isolatedProcess, Messenger, fail-closed) + manifest |
 | L3.2 akış + önizleme | ✅ **2026-09-22**: `MSG_PARSE_STREAM` (PFD boru, ilk 256 KB), `IsolatedParserClient` (ana-süreç; 8s/10s zaman-aşımı), Dosyalar ekranında **Önizle** + sonuç diyaloğu — run `35709281612` |
-| WASM | Yol haritası (L3 alternatifi/eki) |
+| WASM | **Erteleme kararı** (§8): boşluk yok; aday Chicory |
 | L4 AVF/pKVM | ✅ otomatik-fırsatçı (mevcut) |
+
+---
+
+## 8. WASM değerlendirmesi — KARAR: ERTELE (2026-09-22)
+
+**Soru:** vault/OTA manifest ayrıştırması WASM yorumlayıcısı içine alınmalı mı
+(L3'e alternatif/ek)?
+
+**Tehdit-modeli boşluğu analizi:**
+
+| Yüzey | Bugünkü koruma | WASM'in eklediği |
+|---|---|---|
+| Kasa/OTA manifest parse | Ana süreç, kendi formatımız (XVR1); girdi=şifreli-blob ÇÖZÜMÜ sonrası yapısal alanlar; L1 GCM bütünlüğü | Yorumlayıcı-sınırlı bellek (kernel-vuln yüzeyini azaltır) |
+| Rastgele kullanıcı dosyası snif | **L3.1/L3.2 isolatedProcess (SHIPPED)** — OS: 0 izin, 0 ağ, dizin yok | Aynı garantinin süreç-içi ikonu; **yeni boşluk YOK** |
+
+**Sonuç:** Şipşen L3.1/L3.2, parse-yüzeyi tehdidini OS-seviyesinde zaten
+kapattı. WASM bugün bir boşluğu kapatmıyor; maliyeti ise gerçek:
+yeni bağımlılık + (yerli-çözümde) yeni JNI/FFI saldırı-yüzeyi + APK boyutu +
+bakım.
+
+**Aday karşılaştırması (2026-09 araştırması):**
+
+| Runtime | Boyut/maliyet | Android uyumu | Not |
+|---|---|---|---|
+| **Chicory** (saf Java, Apache-2.0) | JAR bağımlılığı, **JNI yok**; yorumlayıcı ~yerli %5-10, AOT modülü %30-50; soğuk-başlama ~20-100 ms | API 28+ bildirilen (bizim minSdk 26 — **benimseme-öncesi doğrulanmalı**) | Yetenek-modeli `HostFunction` → X-Vault'un kapı-gate felsefesiyle birebir; WASI-dosya-sistemi KAPALI tutulabilir |
+| **WAMR** (C, Apache-2.0) | Çekirdek yorumlayıcı ~56-59 KB (MCU ölçümü; ARM64'te birkaç yüz KB .so) + NDK/JNI yüzeyi | NDK ile yerleşik; W3C MVP tam | Yerli yüzey = yeni saldırı alanı; yalnız boyut/verim kritikse |
+| wasmtime (Rust) | Çok MB'lar; JIT/W^X | Android'de ağır | ELendi |
+| GraalWasm | GraalVM ister | Android'e uygun değil | Elendi |
+
+**KARAR:** WASM **şimdi benimsenmez**; **Chicory** benimseme-öncesi aday
+olarak kaydedilir (yerli yüzey sıfır + yetenek-modeli). Yeniden
+değerlendirme TETİKLEYİCİLERİ:
+1. Kullanıcı-sağlanan ayrıştırıcı/eklenti ekosistemi (güvenilmeyen KOD
+   çalıştırma ihtiyacı — isolatedProcess yetmez, kod-yalıtımı gerekir);
+2. XVR1/OTA manifest formatının yorumlayıcı-sınırı gerektiren karmaşıklığa
+   ulşaması;
+3. Chicory'nin minSdk 26 desteğinin doğrulanması (API 28+ ise 26-27 için
+   feature-flag'li düşüş).
+
+Benimsenirse KABUL ölçütleri: WASI dosya-sistemi/saat KAPALI; yalnız
+beyaz-liste `HostFunction` köprüleri; modül-sha256 pinli; bellek-tavanı;
+ana-süreç zaman-aşımı + runCatching (L3.1'deki fail-closed modeli).
