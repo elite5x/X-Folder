@@ -72,8 +72,15 @@ class SandboxManager @Inject constructor(
     )
     val state: StateFlow<InstallState> = _state.asStateFlow()
 
-    /** Rootfs hazır mı? ([state] anlık-kesit yardımcısı.) */
-    fun isInstalled(): Boolean = config.isInstalled()
+    /** Rootfs hazır mı? ([state] anlık-kesit yardımcısı — herhangi bir sandbox/<ad> kuruluysa true). */
+    fun isInstalled(): Boolean = try {
+        if (config.isInstalled()) true else {
+            val sandboxRoot = File(File(context.filesDir.absolutePath), "sandbox")
+            sandboxRoot.listFiles()?.any { dir ->
+                dir.isDirectory && File(File(dir.absolutePath), SandboxConfig.INSTALL_MARKER).isFile
+            } == true
+        }
+    } catch (_: Exception) { false }
 
     /**
      * Kurulumu (gerekliyse) arka planda BAŞLATIR — bloklamaz, idempotent.
@@ -238,10 +245,19 @@ class SandboxManager @Inject constructor(
             require(localTar == null || url.isNullOrBlank()) { "URL ve yerel tar AYNI ANDA verilemez" }
             _state.value = InstallState.Installing("hazırlanıyor ($label)", null)
 
-            val rootAbs = File(config.rootfsDir.absolutePath)
+            // Kullanıcının girdiği dağıtım adı → sandbox/<ad> (mutlak path, güvenli)
+            // Örn: "Kali Linux ARM64" → "kali-linux-arm64"
+            val sanitizedLabel = label.trim().lowercase()
+                .replace(Regex("[^a-z0-9._-]"), "-")
+                .replace(Regex("-+"), "-")
+                .trim('-')
+                .takeIf { it.isNotEmpty() } ?: "custom"
+            // Hedef: context.filesDir/sandbox/<sanitizedLabel>  (istenen davranış)
+            val targetRoot = File(File(context.filesDir.absolutePath, "sandbox"), sanitizedLabel)
+            // Staging: sandbox/<ad>.staging  (atomik rename)
             val staging = File(
-                rootAbs.parentFile ?: File(context.filesDir.absolutePath, "sandbox"),
-                "${rootAbs.name}.staging",
+                File(context.filesDir.absolutePath, "sandbox"),
+                "${targetRoot.name}.staging",
             )
             if (staging.exists()) staging.deleteRecursively()
 
@@ -277,13 +293,21 @@ class SandboxManager @Inject constructor(
             File(staging.absolutePath, SandboxConfig.INSTALL_MARKER).writeText(
                 "custom=$label\n", Charsets.UTF_8,
             )
-            if (rootAbs.exists()) rootAbs.deleteRecursively()
-            if (!staging.renameTo(rootAbs)) {
+            if (targetRoot.exists()) targetRoot.deleteRecursively()
+            if (!staging.renameTo(targetRoot)) {
                 throw IOException("rootfs yerleşimi başarısız: ${staging.absolutePath}")
             }
             if (localTar == null) File(tarball.absolutePath).delete()
+            // Aktif dağıtımı kalıcılaştır (bir sonraki açılışta DesktopModule bu ad ile config üretir)
+            try {
+                context.getSharedPreferences("xv_terminal", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("active_sandbox", sanitizedLabel)
+                    .putString("distro_label", label.trim())
+                    .apply()
+            } catch (_: Exception) { }
             _state.value = InstallState.Installed
-            Log.i(TAG, "dağıtım kuruldu: $label → ${rootAbs.absolutePath}")
+            Log.i(TAG, "dağıtım kuruldu: $label → ${targetRoot.absolutePath} (sandbox/$sanitizedLabel)")
             kotlin.Result.success(Unit)
         } catch (t: Throwable) {
             Log.e(TAG, "dağıtım kurulumu başarısız", t)

@@ -589,7 +589,13 @@ private fun OtaCard(vm: SystemStatusViewModel) {
     }
 }
 
-/** Dağıtım Merkezi — OTA'dan bağımsız PRoot rootfs kurulumu. */
+/** Dağıtım Merkezi — OTA'dan bağımsız PRoot rootfs kurulumu.
+ *  İstenen davranış (kullanıcı isteği):
+ *   - Dağıtım adı + URL + sha256 alanları altında BÜYÜK "İndir ve Sisteme Kur" butonu
+ *   - Buton: URL'den tar.gz indir → sha256 doğrula (doluysa) → context.filesDir/sandbox/<ad> altına çıkart
+ *   - ProgressBar gösterilir, bitince "Kurulum tamamlandı" gösterilir
+ *   - 6 dağıtım seçeneği (Ubuntu/Debian/Arch + Kali/Alpine/Fedora) tıklanınca URL otomatik dolar
+ */
 @Composable
 private fun DistroCenterCard(vm: SystemStatusViewModel) {
     val distro by vm.distro.collectAsStateWithLifecycle()
@@ -630,54 +636,23 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
             color = XPalette.TextDim,
         )
         Spacer(Modifier.height(XSpace.s))
-        OutlinedTextField(
-            value = label,
-            onValueChange = { label = it },
-            label = { Text("Dağıtım adı") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+        // ── 6 dağıtım hızlı seçim (Ubuntu/Debian/Arch + Kali/Alpine/Fedora) ──
+        Text(
+            "Hızlı seçim:",
+            style = MaterialTheme.typography.labelMedium,
+            color = XPalette.TextDim,
         )
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it },
-            label = { Text("rootfs tar.gz URL'si") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = sha,
-            onValueChange = { sha = it },
-            label = { Text("sha256 (önerilen; boş = atla)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
-            // Hazır dağıtım kısayolları: dokun → alanları doldur.
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
-                items(presets) { pr ->
-                    TextButton(onClick = {
-                        label = pr.label.lowercase().replace(" ", "-")
-                        url = pr.url
-                        sha = pr.sha256 ?: ""
-                        presetNote = pr.note
-                    }) { Text(pr.label) }
-                }
-            }
-            TextButton(
-                onClick = {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
+            items(presets) { pr ->
+                OutlinedButton(onClick = {
+                    // Her seçenek tıklanınca URL alanını otomatik doldur
+                    label = pr.label
+                    url = pr.url
+                    sha = pr.sha256 ?: ""
+                    presetNote = pr.note
                     vm.saveDistro(label, url, sha)
-                    vm.installDistro(label, url, sha)
-                },
-                enabled = !distro.busy,
-            ) { Text("İndir ve Kur") }
-            TextButton(
-                onClick = {
-                    kotlin.runCatching {
-                        tarPicker.launch(arrayOf("*/*"))
-                    }
-                },
-                enabled = !distro.busy,
-            ) { Text("Cihazdan tar seç") }
+                }) { Text(pr.label) }
+            }
         }
         presetNote?.let {
             Text(
@@ -686,17 +661,78 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
                 color = XPalette.TextDim,
             )
         }
-        if (distro.busy || install is com.xfolder.secure.vault.virt.SandboxManager.InstallState.Installing) {
+        Spacer(Modifier.height(XSpace.s))
+        OutlinedTextField(
+            value = label,
+            onValueChange = { label = it },
+            label = { Text("Dağıtım adı") },
+            placeholder = { Text("örn: kali, fedora, alpine-edge") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text("rootfs tar.gz URL'si") },
+            placeholder = { Text("https://…/rootfs.tar.gz") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = sha,
+            onValueChange = { sha = it },
+            label = { Text("sha256 (önerilen; boş = atla)") },
+            placeholder = { Text("64 hex karakter") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(XSpace.s))
+        // ── BÜYÜK "İndir ve Sisteme Kur" butonu (alanların altında) ──
+        val isInstalling = distro.busy || install is com.xfolder.secure.vault.virt.SandboxManager.InstallState.Installing
+        Button(
+            onClick = {
+                vm.saveDistro(label, url, sha)
+                vm.installDistro(label, url, sha)
+            },
+            enabled = !isInstalling && label.isNotBlank() && url.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+        ) {
+            Text("İndir ve Sisteme Kur", style = MaterialTheme.typography.titleMedium)
+        }
+        // İkincil: cihazdan tar seç (ayrı satır, tam genişlik)
+        OutlinedButton(
+            onClick = {
+                kotlin.runCatching {
+                    tarPicker.launch(arrayOf("*/*"))
+                }
+            },
+            enabled = !isInstalling,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Cihazdan tar seç") }
+
+        if (isInstalling) {
             val st = install as? com.xfolder.secure.vault.virt.SandboxManager.InstallState.Installing
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Spacer(Modifier.height(XSpace.s))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             Text(
-                "kurulum: ${st?.phase ?: "…"}${st?.pct?.let { " (%$it)" } ?: ""}",
+                "kurulum: ${st?.phase ?: distro.message ?: "indiriliyor…"}${st?.pct?.let { " (%$it)" } ?: ""}",
                 style = MaterialTheme.typography.labelSmall,
                 color = XPalette.TextDim,
             )
         }
-        distro.message?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = XPalette.Text)
+        // Kurulum tamamlandı bildirimi (istenen metin)
+        distro.message?.let { msg ->
+            Spacer(Modifier.height(XSpace.s))
+            if (msg.contains("Kurulum tamamlandı")) {
+                Text(
+                    "Kurulum tamamlandı",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = XPalette.Success,
+                )
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = XPalette.Text)
+            } else {
+                Text(msg, style = MaterialTheme.typography.bodySmall, color = if (msg.contains("başarısız") || msg.contains("hata")) XPalette.Danger else XPalette.Text)
+            }
         }
     }
 }

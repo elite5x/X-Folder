@@ -191,6 +191,8 @@ class SystemStatusViewModel @Inject constructor(
         val ub = if (armhf) "armhf" else "arm64"
         val kali = if (armhf) "armhf" else "arm64"
         val archArm = if (armhf) "armv7" else "aarch64"
+        // Alpine edge için aarch64/armv7 seçimi
+        val alpineArch = if (armhf) "armv7" else "aarch64"
         return listOf(
             DistroPreset(
                 label = "Ubuntu 24.04",
@@ -210,10 +212,22 @@ class SystemStatusViewModel @Inject constructor(
                 note = "resmî Arch Linux ARM 'latest' (pin değişken)",
             ),
             DistroPreset(
-                label = "Kali minimal",
+                label = "Kali Linux ARM64",
                 url = "https://kali.download/nethunter-images/current/rootfs/" +
-                    "kali-nethunter-rootfs-minimal-$kali.tar.xz",
-                note = "resmî kali.download (.tar.xz destekli); SHA256SUMS aynı dizinde",
+                    "kali-nethunter-rootfs-full-$kali.tar.xz",
+                note = "resmî kali.download full rootfs (.tar.xz destekli); SHA256SUMS aynı dizinde",
+            ),
+            DistroPreset(
+                label = "Alpine Linux (edge)",
+                url = "https://dl-cdn.alpinelinux.org/alpine/edge/releases/$alpineArch/" +
+                    "alpine-minirootfs-edge-$alpineArch.tar.gz",
+                note = "resmî Alpine edge minirootfs (aarch64/armv7); dl-cdn.alpinelinux.org",
+            ),
+            DistroPreset(
+                label = "Fedora ARM64",
+                url = "https://download.fedoraproject.org/pub/fedora/linux/releases/40/Container/" +
+                    "aarch64/images/Fedora-Container-Base-40-1.14.aarch64.tar.xz",
+                note = "resmî Fedora Container Base 40 (aarch64); fedoraproject.org",
             ),
         )
     }
@@ -224,7 +238,8 @@ class SystemStatusViewModel @Inject constructor(
             _distro.value = DistroUi(message = "ad ve URL gerekli")
             return
         }
-        _distro.value = DistroUi(busy = true, message = "kurulum başlıyor…")
+        // Buton tıklanınca: URL'den tar.gz indir (ProgressBar göster) → sha256 doğrula → sandbox/<ad> altına çıkart
+        _distro.value = DistroUi(busy = true, message = "indiriliyor…")
         viewModelScope.launch {
             val r = sandboxManager.installCustomDistro(
                 label = label.trim(),
@@ -234,7 +249,7 @@ class SystemStatusViewModel @Inject constructor(
             )
             _distro.value = DistroUi(
                 busy = false,
-                message = if (r.isSuccess) "dağıtım kuruldu: ${label.trim()} — Terminal'i açın"
+                message = if (r.isSuccess) "Kurulum tamamlandı: ${label.trim()} (sandbox/${label.trim()}) — Terminal'i açın"
                 else "kurulum başarısız: ${r.exceptionOrNull()?.message}",
             )
         }
@@ -258,7 +273,7 @@ class SystemStatusViewModel @Inject constructor(
             )
             _distro.value = DistroUi(
                 busy = false,
-                message = if (r.isSuccess) "dağıtım kuruldu: $label — Terminal'i açın"
+                message = if (r.isSuccess) "Kurulum tamamlandı: ${label.trim().ifBlank { \"yerel-dagitim\" }} — Terminal'i açın"
                 else "kurulum başarısız: ${r.exceptionOrNull()?.message}",
             )
         }
