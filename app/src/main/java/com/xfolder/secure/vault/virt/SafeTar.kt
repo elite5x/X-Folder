@@ -32,7 +32,7 @@ object SafeTar {
     class TarPolicyException(message: String) : IOException(message)
 
     const val MAX_ENTRIES: Int = 65_536
-    const val MAX_TOTAL_BYTES: Long = 512L * 1024 * 1024
+    const val MAX_TOTAL_BYTES: Long = 1024L * 1024 * 1024
     const val MAX_FILE_BYTES: Long = 64L * 1024 * 1024
     const val BLOCK: Int = 512
 
@@ -74,7 +74,24 @@ object SafeTar {
      */
     fun extract(tarGz: InputStream, root: Path): Int {
         Files.createDirectories(root)
-        val input = BufferedInputStream(GZIPInputStream(tarGz, 64 * 1024), 64 * 1024)
+        val buffered = BufferedInputStream(tarGz, 64 * 1024)
+        // Sıkıştırma sniff: XZ (0xFD '7zXZ\u0000') → XZInputStream; değilse gzip.
+        buffered.mark(6)
+        val magic = ByteArray(6)
+        var got = 0
+        while (got < 6) {
+            val r = buffered.read(magic, got, 6 - got)
+            if (r < 0) break
+            got += r
+        }
+        buffered.reset()
+        val isXz = got == 6 && magic[0].toInt() == 0xFD && magic[1] == '7'.code.toByte() &&
+            magic[2] == 'z'.code.toByte() && magic[3] == 'X'.code.toByte() &&
+            magic[4] == 'Z'.code.toByte() && magic[5].toInt() == 0x00
+        val input = BufferedInputStream(
+            if (isXz) org.tukaani.xz.XZInputStream(buffered) else GZIPInputStream(buffered, 64 * 1024),
+            64 * 1024,
+        )
         var totalBytes = 0L
         var entries = 0
         var skipped = 0

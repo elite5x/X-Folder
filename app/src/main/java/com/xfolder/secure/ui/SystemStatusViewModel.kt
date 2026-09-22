@@ -130,12 +130,45 @@ class SystemStatusViewModel @Inject constructor(
     private val _distro = MutableStateFlow(DistroUi())
     val distro: StateFlow<DistroUi> = _distro.asStateFlow()
 
-    /** ABI'ye göre resmî Ubuntu Base URL önerisi (pinsiz — kullanıcı doğrular). */
-    fun ubuntuBasePreset(): String {
-        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
-        val suffix = if (abi == "armeabi-v7a") "armhf" else "arm64"
-        return "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/" +
-            "ubuntu-base-24.04.3-base-$suffix.tar.gz"
+    /** Dağıtım kısayolu (etiket + URL + opsiyonel pin + not). */
+    data class DistroPreset(
+        val label: String,
+        val url: String,
+        val sha256: String? = null,
+        val note: String = "",
+    )
+
+    /** Resmî rootfs kısayolları (arm64/armhf ABI-duyarlı; pin önerilir). */
+    fun distroPresets(): List<DistroPreset> {
+        val armhf = android.os.Build.SUPPORTED_ABIS.firstOrNull() == "armeabi-v7a"
+        val ub = if (armhf) "armhf" else "arm64"
+        val kali = if (armhf) "armhf" else "arm64"
+        val archArm = if (armhf) "armv7" else "aarch64"
+        return listOf(
+            DistroPreset(
+                label = "Ubuntu 24.04",
+                url = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/" +
+                    "ubuntu-base-24.04.3-base-$ub.tar.gz",
+                note = "resmî ubuntu-base; SHA256SUMS aynı dizinde",
+            ),
+            DistroPreset(
+                label = "Debian stable",
+                url = "https://github.com/debuerreotype/docker-debian-artifacts/raw/" +
+                    "dist-arm64v8/stable/oci/blobs/rootfs.tar.gz",
+                note = "resmî Debian docker-kökü (debuerreotype, sha256 docker.debian.net)",
+            ),
+            DistroPreset(
+                label = "Arch ARM",
+                url = "https://os.archlinuxarm.org/os/ArchLinuxARM-$archArm-latest.tar.gz",
+                note = "resmî Arch Linux ARM 'latest' (pin değişken)",
+            ),
+            DistroPreset(
+                label = "Kali minimal",
+                url = "https://kali.download/nethunter-images/current/rootfs/" +
+                    "kali-nethunter-rootfs-minimal-$kali.tar.xz",
+                note = "resmî kali.download (.tar.xz destekli); SHA256SUMS aynı dizinde",
+            ),
+        )
     }
 
     fun installDistro(label: String, url: String, sha256Hex: String) {

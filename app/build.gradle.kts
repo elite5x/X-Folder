@@ -294,6 +294,10 @@ kotlin {
 //  DEPENDENCIES
 // ══════════════════════════════════════════════════════════════════
 dependencies {
+    // Kali gibi dağıtımlar rootfs'i .tar.XZ dağıtır (Java'da xz YOK) —
+    // saf-Java XZ kod çözücü (SafeTar magic-sniff ile kullanır).
+    implementation("org.tukaani:xz:1.10")
+
     // ─── AndroidX Core ────────────────────────────────────────────
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

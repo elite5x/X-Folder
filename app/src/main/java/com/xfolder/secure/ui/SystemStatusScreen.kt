@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -569,9 +571,11 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
     val distro by vm.distro.collectAsStateWithLifecycle()
     val install by vm.sandboxInstall.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val presets = remember { vm.distroPresets() }
     var label by remember { mutableStateOf("ubuntu") }
     var url by remember { mutableStateOf("") }
     var sha by remember { mutableStateOf("") }
+    var presetNote by remember { mutableStateOf<String?>(null) }
 
     val tarPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -591,10 +595,12 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
     StatusCard(title = "Dağıtım Merkezi (Güvenli PRoot)") {
         Text(
             "Aktif rootfs'i değiştirir (atomik; Alpine otomatik-kurulumunu " +
-                "geçersiz kılar). URL pini (sha256) boş bırakılırsa doğrulama " +
-                "atlanır — resmî SHA256SUMS'tan pinleyin. Kali/Mint/Pardus/" +
-                "CachyOS gibi dağıtımlar için Andronix/Resmî rootfs URL'si " +
-                "girin ya da cihazdan tar seçin.",
+                "geçersiz kılar). gzip ve XZ (.tar.xz — Kali) desteklenir; " +
+                "toplam açma sınırı 1 GiB. Resmî arm64 rootfs'i OLMAYAN " +
+                "dağıtımlar (Linux Mint, Pardus, CachyOS) bu cihazda " +
+                "kullanılamaz — Debian/Ubuntu tabanı önerilir. Andronix vb. " +
+                "indirdiğin rootfs'i 'Cihazdan tar seç' ile kur; URL'yi " +
+                "Terminal'de wget ile indirip de seçebilirsin.",
             style = MaterialTheme.typography.bodySmall,
             color = XPalette.TextDim,
         )
@@ -621,8 +627,16 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
             modifier = Modifier.fillMaxWidth(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
-            TextButton(onClick = { url = vm.ubuntuBasePreset() }) {
-                Text("Ubuntu 24.04 doldur")
+            // Hazır dağıtım kısayolları: dokun → alanları doldur.
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
+                items(presets) { pr ->
+                    TextButton(onClick = {
+                        label = pr.label.lowercase().replace(" ", "-")
+                        url = pr.url
+                        sha = pr.sha256 ?: ""
+                        presetNote = pr.note
+                    }) { Text(pr.label) }
+                }
             }
             TextButton(
                 onClick = { vm.installDistro(label, url, sha) },
@@ -636,6 +650,13 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
                 },
                 enabled = !distro.busy,
             ) { Text("Cihazdan tar seç") }
+        }
+        presetNote?.let {
+            Text(
+                "kaynak: $it",
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
         }
         if (distro.busy || install is com.xfolder.secure.vault.virt.SandboxManager.InstallState.Installing) {
             val st = install as? com.xfolder.secure.vault.virt.SandboxManager.InstallState.Installing
