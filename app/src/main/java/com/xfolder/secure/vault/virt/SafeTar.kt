@@ -266,7 +266,7 @@ object SafeTar {
         }
         if (fullName.isEmpty()) return null
         val size = readOctal(block, 124, 12) ?: 0L
-        val mode = (readOctal(block, 100, 8) ?: 0).and(0b111111111111)  // 0o7777
+        val mode = ((readOctal(block, 100, 8) ?: 0L).and(0b111111111111L)).toInt()  // 0o7777
         val linkName = if (type == '1' || type == '2') readString(block, 157, 100) else null
         return Entry(type = type, name = fullName, linkName = linkName, size = size, mode = mode)
     }
