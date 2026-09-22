@@ -42,10 +42,11 @@ Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>
 > `sharedUserId=yok`. Önceki kanıtlar: `35710850998` (GUI argv + WASM
 > kararı §8), `35709281612` (L3.2 izole-önizleme), `35706732559` (L3.1),
 > `35704750003` (kurtarma UI), `35691439075` (libxvault.so + sandbox,
-> **En güncel kanıt — CI run `35717324477`** (dağıtım kısayolları + XZ):
-> APK **6.580.306 B**, sha256 `87cf4b08…165b`; **Verifies (v2)**; launcher ✓;
-> `sharedUserId=yok`. Önceki: `35715473771` (cihaz düzeltmeleri + OTA/Distro,
-> §1.5), `35712501903` (ağlı dev-kabuğu),
+> **En güncel kanıt — CI run `35718981050`** (URL kalıcılığı): APK
+> **6.580.702 B**, sha256 `104db012…48c20`; **Verifies (v2)**; launcher ✓;
+> `sharedUserId=yok`. Önceki: `35717324477` (dağıtım kısayolları + XZ),
+> `35715473771` (cihaz düzeltmeleri + OTA/Distro, §1.5),
+> `35712501903` (ağlı dev-kabuğu),
 > `35710850998` (GUI argv + WASM §8), `35709281612` (L3.2), `35706732559`
 > (L3.1), `35704750003` (kurtarma UI), `35691439075` (§1.4).
 > İlk kanıt run `35443419965`.
