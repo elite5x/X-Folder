@@ -608,7 +608,7 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
         Text(
             "Aktif rootfs'i değiştirir (atomik; Alpine otomatik-kurulumunu " +
                 "geçersiz kılar). gzip ve XZ (.tar.xz — Kali) desteklenir; " +
-                "toplam açma sınırı 1 GiB. Resmî arm64 rootfs'i OLMAYAN " +
+                "toplam açma sınırı 2 GiB. Resmî arm64 rootfs'i OLMAYAN " +
                 "dağıtımlar (Linux Mint, Pardus, CachyOS) bu cihazda " +
                 "kullanılamaz — Debian/Ubuntu tabanı önerilir. Andronix vb. " +
                 "indirdiğin rootfs'i 'Cihazdan tar seç' ile kur; URL'yi " +

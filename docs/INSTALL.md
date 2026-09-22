@@ -235,7 +235,7 @@ Verifies (v2)` ✓, launcher ✓, `sharedUserId=yok`.
 
 **Dağıtım kısayolları + XZ (run `35717324477`):** SafeTar artık
 magic-sniff ile **XZ** (.tar.xz — org.tukaani:xz:1.10, saf-Java) ve gzip
-destekler; toplam açma sınırı 1 GiB. Hazır resmî kısayollar (ABI-duyarlı):
+destekler; açma sınırı 2 GiB, özel indirme tavanı 2 GiB. Hazır resmî kısayollar (ABI-duyarlı):
 **Ubuntu 24.04** (cdimage ubuntu-base), **Debian stable** (debuerreotype
 resmî docker-kökü), **Arch ARM** (os.archlinuxarm latest), **Kali minimal**
 (kali.download nethunter rootfs). Linux Mint / Pardus / CachyOS'un resmî
