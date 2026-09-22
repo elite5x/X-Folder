@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -18,14 +20,21 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -186,6 +195,8 @@ fun SystemStatusScreen(
         }
 
         // ── 3) Son çökme ─────────────────────────────────────────────
+        RecoveryCard(vm)
+
         StatusCard(title = "Son Çökme Kaydı") {
             val crash = state.boot.lastCrash
             if (crash.isNullOrBlank()) {
@@ -300,4 +311,166 @@ private fun StatusRow(
             modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
+
+/** Kurtarma diyaloğu türü. */
+private enum class RecoveryDialogKind(val title: String) {
+    ENABLE("Kurtarma parolası ayarla"),
+    VERIFY("Kurtarma parolasını doğrula"),
+    RESTORE("Keystore kaybında geri yükle"),
+}
+
+private data class RecoveryDialogSpec(val kind: RecoveryDialogKind, val entryName: String)
+
+/**
+ * KURTARMA PAROLASI kartı (Crypt14 modeli — dosya-seviyesi taşınabilirlik).
+ *
+ * Kasa girdilerine parola-türetilmiş kurtarma zarfı (`.xvf1.rec`) bağlar:
+ * cihaz/Keystore kaybında parola ile kasa yeniden açılabilir. Parola
+ * HİÇBİR yere yazılmaz; CharArray'ler kullanım sonrası sıfırlanır.
+ */
+@Composable
+private fun RecoveryCard(vm: SystemStatusViewModel) {
+    LaunchedEffect(Unit) { vm.refreshRecovery() }
+    val rec by vm.recovery.collectAsStateWithLifecycle()
+
+    var dialog by remember { mutableStateOf<RecoveryDialogSpec?>(null) }
+
+    StatusCard(title = "Kurtarma Parolası (Crypt14)") {
+        Text(
+            "Cihaz/Keystore kaybına karşı kasa anahtarı paroladan türetilen " +
+                "zarfa ikinci kez sarılır. Parola hiçbir yere yazılmaz.",
+            style = MaterialTheme.typography.bodySmall,
+            color = XPalette.TextDim,
+        )
+        Spacer(Modifier.height(XSpace.s))
+
+        if (rec.entries.isEmpty()) {
+            Text(
+                "Kasa boş — önce Dosyalar → İçe Aktar ile dosya şifreleyin.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = XPalette.TextDim,
+            )
+        } else {
+            rec.entries.forEach { e ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        e.name,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = XPalette.Text,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (e.hasEnvelope) "zarf: AÇIK" else "zarf: KAPALI",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (e.hasEnvelope) XPalette.Success else XPalette.TextDim,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
+                    // ENABLE her iki durumda da aynıdır; create() zarfı
+                    // üzerine yazar → "Değiştir" semantiği.
+                    TextButton(onClick = {
+                        dialog = RecoveryDialogSpec(RecoveryDialogKind.ENABLE, e.name)
+                    }) { Text(if (e.hasEnvelope) "Değiştir" else "Ayarla") }
+                    if (e.hasEnvelope) {
+                        TextButton(onClick = {
+                            dialog = RecoveryDialogSpec(RecoveryDialogKind.VERIFY, e.name)
+                        }) { Text("Doğrula") }
+                        TextButton(onClick = {
+                            dialog = RecoveryDialogSpec(RecoveryDialogKind.RESTORE, e.name)
+                        }) { Text("Geri yükle") }
+                        TextButton(onClick = { vm.disableRecovery(e.name) }) { Text("Kaldır") }
+                    }
+                }
+            }
+        }
+
+        if (rec.busy) {
+            Text(
+                "çalışıyor…",
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
+        }
+        rec.message?.let { m ->
+            Text(
+                m,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (rec.isError) XPalette.Danger else XPalette.Success,
+            )
+        }
+    }
+
+    dialog?.let { spec ->
+        RecoveryPassphraseDialog(
+            spec = spec,
+            onDismiss = { dialog = null },
+            onConfirm = { pass, confirm ->
+                when (spec.kind) {
+                    RecoveryDialogKind.ENABLE -> vm.enableRecovery(spec.entryName, pass, confirm)
+                    RecoveryDialogKind.VERIFY -> vm.verifyRecovery(spec.entryName, pass)
+                    RecoveryDialogKind.RESTORE -> vm.restoreRecovery(spec.entryName, pass)
+                }
+                dialog = null
+            },
+        )
+    }
+}
+
+/** Parola giriş diyaloğu (ENABLE: parola + onay; diğerleri: tek alan). */
+@Composable
+private fun RecoveryPassphraseDialog(
+    spec: RecoveryDialogSpec,
+    onDismiss: () -> Unit,
+    onConfirm: (CharArray, CharArray) -> Unit,
+) {
+    var pass by remember(spec) { mutableStateOf("") }
+    var confirm by remember(spec) { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(spec.title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(XSpace.s)) {
+                Text(
+                    if (spec.kind == RecoveryDialogKind.ENABLE) {
+                        "Bu parola cihaz kaybında kasanızı kurtarır. GÜÇLÜ seçin " +
+                            "(≥8 karakter). Parola saklanmaz — kendiniz hatırlamalısınız."
+                    } else {
+                        "${spec.entryName} için kurtarma parolasını girin."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = XPalette.TextDim,
+                )
+                OutlinedTextField(
+                    value = pass,
+                    onValueChange = { pass = it },
+                    label = { Text("Kurtarma parolası") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                if (spec.kind == RecoveryDialogKind.ENABLE) {
+                    OutlinedTextField(
+                        value = confirm,
+                        onValueChange = { confirm = it },
+                        label = { Text("Onay (aynı parola)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(pass.toCharArray(), confirm.toCharArray()) }) {
+                Text("Tamam")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("İptal") }
+        },
+    )
 }
