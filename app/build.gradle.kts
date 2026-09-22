@@ -92,8 +92,8 @@ android {
         applicationId   = "com.xfolder.secure"
         minSdk          = 26  // Android 8.0+ (StrongBox API min gereksinimi)
         targetSdk       = 34
-        versionCode     = 1
-        versionName     = "1.0.0"
+        versionCode     = 2
+        versionName     = "1.1.0"
 
         // Başlatıcı (activity-alias) varsayılan olarak ETKİN → uygulama
         // menüde görünür ve açılabilir. `system` varyantında kapatılır

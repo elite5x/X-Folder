@@ -86,6 +86,13 @@ fun SystemStatusScreen(
             style = MaterialTheme.typography.titleLarge,
             color = XPalette.Text,
         )
+        // Kurulu APK'yı doğrulama etiketi (eski/yeni karışmasını önler).
+        Text(
+            "sürüm ${com.xfolder.secure.BuildConfig.VERSION_NAME} " +
+                "(${com.xfolder.secure.BuildConfig.VERSION_CODE})",
+            style = MaterialTheme.typography.labelSmall,
+            color = XPalette.TextDim,
+        )
 
         // ── GÜVENLİ MOD bandı: son çökme ya da başlatma arızası varsa ──
         if (state.boot.lastCrash != null || state.boot.failed > 0) {
