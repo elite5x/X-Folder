@@ -34,13 +34,16 @@ Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>
 
 ## 1.1 Doğrulama kanıtı (paketlenmiş APK'dan)
 
-> **En güncel kanıt — CI run `35686423805`** (ölü WorkManager söküldü;
-> bkz. §1.3): `BUILD SUCCESSFUL in 5m 31s`; APK `app-release.apk`
-> **2.331.320 B** (−144 KB), sha256 `9a67f0c3…d817d`; `apksigner_exit=0` →
+> **En güncel kanıt — CI run `35691439075`** (libxvault.so paketlendi +
+> sandbox otomatik kurulum; bkz. §1.4): `BUILD SUCCESSFUL in 6m 59s`
+> (60 görev; NDK 26.1 CMake ×3 ABI + R8); APK `app-release.apk`
+> **6.537.314 B**, sha256 `341ad7cb…dceb2`; `apksigner_exit=0` →
 > **Verifies (v2)**; `launchable-activity:
 > com.xfolder.secure.ui.LauncherActivity` ('X Folder'); `sharedUserId=yok`.
-> Önceki kanıtlar: `35683942214` (kurtarma zarfı), `35683039551`,
-> `35681302218`, `35444772126`. İlk kanıt run `35443419965`.
+> PRoot ikilileri: resmî proot-me v5.3.0, sha256-pinli (XVAULT_PROOT_EVIDENCE).
+> Önceki kanıtlar: `35686423805` (WorkManager sökümü, §1.3), `35683942214`
+> (kurtarma zarfı), `35683039551`, `35681302218`, `35444772126`. İlk kanıt
+> run `35443419965`.
 
 Derleme sonrası `aapt2`/`apksigner` ile **APK'nın kendisi** denetlenir; günlükte:
 
@@ -158,6 +161,48 @@ X-Vault XVF1 özel ikili format + Android Keystore kullanır.)
 **2.331.320 B** (sha256 `9a67f0c3…d817d`; bir önceki derlemeye göre
 **−144 KB** = sökülen ölü yığın), `minifyReleaseWithR8` ✓,
 `apksigner Verifies (v2)` ✓, launcher ✓, `sharedUserId=yok`.
+
+---
+
+## 1.4 İzole Alan: "libxvault.so not found" + "sandbox kurulu değil" kökten çözüldü
+
+**HATA 1 — Kasa İçe Aktar çökmesi** (`dlopen failed: library "libxvault.so"
+not found`):
+
+| | |
+|---|---|
+| Kök neden | `app/build.gradle.kts`'te **modül-seviyesi `externalNativeBuild { cmake { path } }` bloğu yoktu** → AGP CMake'i hiç çalıştırmıyordu → `libxvault.so` APK'ya hiç girmiyordu. (`defaultConfig`'deki blok yalnızca bayrak geçirir.) |
+| Ek bulunan | Native kaynaklar ilk kez derlendiğinde hiç-derlenmemiş eski hatalar çıktı: `GetByteArrayLength` (JNI'de yok → `GetArrayLength`), `NewDirectByteBuffer` const-cast, `syscall()` için `<unistd.h>` |
+| Çözüm | cmake path bloğu eklendi; JNI düzeltmeleri yapıldı; BoringSSL varsayılanı `false` (FetchContent dev-klonu yerine Conscrypt yedeği — CI OOM güvenliği; `-PxvaultBoringSsl=true` ile açılır) |
+
+**HATA 2 — Terminal "sandbox kurulu değil":** kurulumu yapan KOD hiç
+yoktu. Artık **`SandboxManager.setupSandbox()`** var:
+
+1. **İlk açılışta otomatik** başlar (`sandbox-setup` önyükleme adımı).
+2. Resmî **Alpine minirootfs 3.22.2** indirilir (`dl-cdn.alpinelinux.org`,
+   sürüm + **sha256 PINLİ** — uyuşmazlıkta kurulum REDDEDİLİR).
+3. **`SafeTar`** ile güvenli çıkarım (yol-kaçışı/zip-bombası korumalı;
+   `SafeTarTest`), staging → marker (`.xv-rootfs-ok`) → **atomik rename**.
+4. **`proot` ikilisi ağdan indirilmez**: resmî proot-me **v5.3.0**
+   derleme-sırasında URL+sha256 pinli iner ve APK'ya
+   `jniLibs/<abi>/libproot.so` olarak girer → `nativeLibraryDir`'den
+   çalışır. Neden: targetSdk 30+ apps filesDir'den execve çağıramaz
+   (SELinux W^X); nativeLibraryDir yürütülebilir tek kullanıcı dizinidir.
+5. **Uçbirim kapısı (fail-closed):** rootfs yokken oturum AÇILMAZ;
+   Terminal ekranı kurulum ilerlemesini (indir → doğrula → aç) gösterir;
+   kurulum bitince oturum kendiliğinden başlar.
+6. **seccomp uyumu:** PRoot izleyicisi ptrace olmadan çalışamaz →
+   `XV_SECCOMP_PTRACE=1` kapılı TEK istisna; `mount`/`bpf`/`process_vm_*`
+   ve **ağ** hâlâ engelli (izole alan varsayılanı ağsız kalır).
+
+**Ayrıca:** manifest'e `INTERNET` izni eklendi — izin YOKKEN WebView
+`net::ERR_CACHE_MISS` verir (Web sekmesi hatasının kök nedeni buydu);
+rootfs indirmesi için de zorunludur.
+
+**Kanıt — CI run `35691439075`** (`033794e`) ✅ SUCCESS 6m59s: APK
+**6.537.314 B** (sha256 `341ad7cb…dceb2`; artış = `libxvault.so` + `libproot.so`
+×3 ABI), NDK 26.1 CMake 3 ABI ✓, `minifyReleaseWithR8` ✓, `apksigner
+Verifies (v2)` ✓, launcher ✓, `sharedUserId=yok`.
 
 ---
 

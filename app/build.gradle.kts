@@ -515,7 +515,11 @@ val prootAssetArch = mapOf(
 )
 // abi → sha256 (hex). Boş = henüz sabitlenmedi (log'dan alınır).
 val prootSha256 = mapOf<String, String>(
-    // Sabitleme sonrası doldurulur.
+    // Resmî proot-me/proot v5.3.0 release varlıkları — CI log kanıtından
+    // sabitlendi (run 35691439075; XVAULT_PROOT_EVIDENCE satırları).
+    "arm64-v8a" to "fa10b1a7818c2f5b1dcb5834450570c368c9ecf66d31521509621b95c4538a45",
+    "armeabi-v7a" to "bf186a37c7a19621e5bf3cfdf6bce54bfa2e220f91eb7196318e699ac174cc69",
+    "x86_64" to "d1eb20cb201e6df08d707023efb000623ff7c10d6574839d7bb42d0adba6b4da",
 )
 val prootOutDir = File(projectDir, "src/main/jniLibs")
 
