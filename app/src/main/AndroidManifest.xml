@@ -1,13 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- ═══════════════════════════════════════════════════════════════
+     KURULUM NOTU (neden burada sharedUserId YOK):
+     `android:sharedUserId="android.uid.system"` AOSP **platform
+     anahtariyla** imza zorunlulugu getirir; normal (debug/test) anahtarla
+     imzalanan APK kurulamaz:
+       install → INSTALL_FAILED_SHARED_USER_INCOMPATIBLE
+     Ayrica hic imzalanmamis APK da kurulamaz:
+       install → INSTALL_PARSE_FAILED_NO_CERTIFICATES ("Uygulama yüklenmedi")
+     Bu nedenle sharedUserId + persistent yalnizca **system** varyantinda,
+     `src/system/AndroidManifest.xml` kaplamasinda tanimlidir:
+       ./gradlew assembleSystem   (platform anahtari ortam degiskenleriyle)
+     Varsayilan release/debug varyantlari normal bir uygulama gibi kurulur.
+     ═══════════════════════════════════════════════════════════════ -->
 <manifest
-    xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.xfolder.secure"
-    android:sharedUserId="android.uid.system"
-    android:sharedUserLabel="@string/shared_user_label">
+    xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-sdk
-        android:minSdkVersion="26"
-        android:targetSdkVersion="34" />
+    <!-- NOT: `<uses-sdk>` ve `package` nitelikleri AGP 9'da manifestten
+         KALDIRILDI; namespace/minSdk/targetSdk artık app/build.gradle.kts'te. -->
 
     <!-- ═══════════════════════════════════════════
          SİSTEM İZİNLERİ (Privileged + Signature)
@@ -34,14 +43,20 @@
     <uses-permission android:name="android.permission.REORDER_TASKS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Samsung Device Care / Derin Uyku koruması: kullanıcıdan
+         "Kısıtlamasız batarya" izni isteme diyaloğu (BatteryOptimizationHelper). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Ağ: (1) Web sekmesi WebView trafiği; (2) ilk-açılışta İzole Alan
+         rootfs indirmesi (SandboxManager — sha256-pinned resmi Alpine
+         minirootfs, dl-cdn.alpinelinux.org). INTERNET izni YOKKEN
+         WebView tarayıcısı "net::ERR_CACHE_MISS" ile açılır. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".XFolderApplication"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
-        android:persistent="true"
         android:allowBackup="false"
-        android:extractNativeLibs="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.XFolder">
 
@@ -61,6 +76,53 @@
             android:configChanges="orientation|keyboardHidden|screenSize" />
 
         <!-- ═══════════════════════════════════════════
+             X-VAULT MASAÜSTÜ (Terminal + GUI kabuğu)
+             exported=false → yalnızca uygulama-içi başlatma
+             (GuiDesktopActivity.intent ile).
+             ═══════════════════════════════════════════ -->
+        <activity
+            android:name=".vault.desktop.GuiDesktopActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.xfolder.secure.task"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize" />
+
+        <!-- ═══════════════════════════════════════════
+             BAŞLATICI (LAUNCHER) GİRİŞİ
+             Kasa arayüzü `exported=false` kalır; menüden açılabilmesi için
+             yalnızca bu ince yönlendirici aktivite dışa açılır:
+               • normal kurulumda menüde "X Folder" simgesi görünür,
+               • system varyantında xVaultLauncherEnabled=false ile DEVRE DIŞI
+                 (gölge mod: menüde simge yok).
+             ═══════════════════════════════════════════ -->
+        <!-- GÜVENLİ KURTARMA: çökme anında UncaughtExceptionHandler
+             tarafından otomatik açılır; Hilt/Compose'suz düz Activity →
+             her koşulda çizilebilir. -->
+        <activity
+            android:name=".ui.SafeModeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.XFolder" />
+
+        <activity
+            android:name=".ui.LauncherActivity"
+            android:exported="true"
+            android:enabled="${xVaultLauncherEnabled}"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.XFolder"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- ═══════════════════════════════════════════
              PERSISTENT FOREGROUND SERVICE
              android:persistent="true" ile birlikte çalışır.
              OOM kill listesinden çıkarılmış, sistem tarafından
@@ -69,7 +131,6 @@
         <service
             android:name=".service.XFolderCoreService"
             android:exported="false"
-            android:persistent="true"
             android:foregroundServiceType="specialUse"
             android:process=":xfolder_core">
             <property
@@ -89,7 +150,7 @@
              ═══════════════════════════════════════════ -->
         <receiver
             android:name=".receiver.BootReceiver"
-            android:exported="true"
+            android:exported="false"
             android:enabled="true"
             android:directBootAware="true">
             <intent-filter android:priority="1000">
@@ -117,6 +178,15 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_provider_paths" />
         </provider>
+
+        <!-- L3.1 — İZOLE-AYRIŞTIRICI: isolatedProcess → OS-uygulamalı yalıtım
+             (0 izin, 0 ağ, uygulama dizinlerine erişim yok; çökme ana süreçten
+             YALITIMLI). Ayrıntı: docs/MODULE_ISOLATION_STRATEGY.md §L3. -->
+        <service
+            android:name=".vault.parser.IsolatedParserService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:useAppZygote="false" />
 
     </application>
 </manifest>

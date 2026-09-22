@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Yoğunluk-bağımsız varsayılan simge (uyarlanabilir simgeyi kullanamayan
+     başlatıcılar/yüzeyler için düz vektör yedeği). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#08080A"
+        android:pathData="M18,10h72a8,8 0 0 1 8,8v72a8,8 0 0 1 -8,8H18a8,8 0 0 1 -8,-8V18a8,8 0 0 1 8,-8z" />
+    <path
+        android:fillAlpha="0.18"
+        android:fillColor="#00F0FF"
+        android:pathData="M30,36h14l6,6h28a5,5 0 0 1 5,5v26a5,5 0 0 1 -5,5H30a5,5 0 0 1 -5,-5V41a5,5 0 0 1 5,-5z" />
+    <path
+        android:strokeColor="#00F0FF"
+        android:strokeWidth="3"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M30,36h14l6,6h28a5,5 0 0 1 5,5v26a5,5 0 0 1 -5,5H30a5,5 0 0 1 -5,-5V41a5,5 0 0 1 5,-5z" />
+    <path
+        android:strokeColor="#00F0FF"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M45,54L63,72M63,54L45,72" />
+</vector>

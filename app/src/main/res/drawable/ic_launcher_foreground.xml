@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- X-Folder · uyarlanabilir ikon ön planı (klasör + X).
+     108x108 tuval; glif 72x72 güvenli alanın (18..90) içindedir. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Klasör gövdesi (yarı saydam siyan dolgu). -->
+    <path
+        android:fillAlpha="0.18"
+        android:fillColor="#00F0FF"
+        android:pathData="M30,36h14l6,6h28a5,5 0 0 1 5,5v26a5,5 0 0 1 -5,5H30a5,5 0 0 1 -5,-5V41a5,5 0 0 1 5,-5z" />
+    <!-- Klasör çerçevesi. -->
+    <path
+        android:strokeColor="#00F0FF"
+        android:strokeWidth="3"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M30,36h14l6,6h28a5,5 0 0 1 5,5v26a5,5 0 0 1 -5,5H30a5,5 0 0 1 -5,-5V41a5,5 0 0 1 5,-5z" />
+    <!-- X glifi. -->
+    <path
+        android:strokeColor="#00F0FF"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M45,54L63,72M63,54L45,72" />
+</vector>
