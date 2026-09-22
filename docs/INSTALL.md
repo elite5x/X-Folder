@@ -42,7 +42,13 @@ Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>
 > `sharedUserId=yok`. Önceki kanıtlar: `35710850998` (GUI argv + WASM
 > kararı §8), `35709281612` (L3.2 izole-önizleme), `35706732559` (L3.1),
 > `35704750003` (kurtarma UI), `35691439075` (libxvault.so + sandbox,
-> §1.4). İlk kanıt run `35443419965`.
+> **En güncel kanıt — CI run `35715473771`** (cihaz-gerçeği düzeltmeleri +
+> OTA Denetle + Dağıtım Merkezi; bkz. §1.5): `BUILD SUCCESSFUL in 7m 17s`;
+> APK **6.563.990 B**, sha256 `484de3f0…9c30`; **Verifies (v2)**; launcher ✓;
+> `sharedUserId=yok`. Önceki: `35712501903` (ağlı dev-kabuğu),
+> `35710850998` (GUI argv + WASM §8), `35709281612` (L3.2), `35706732559`
+> (L3.1), `35704750003` (kurtarma UI), `35691439075` (§1.4).
+> İlk kanıt run `35443419965`.
 >
 > **Üretim imzası (A-1):** debug-anahtarlı şipşen APK'ları üretim anahtarına
 > geçirmek için adım-adım rehber: `docs/RELEASE_SIGNING.md` (yalnız
@@ -215,6 +221,21 @@ rootfs indirmesi için de zorunludur.
 Verifies (v2)` ✓, launcher ✓, `sharedUserId=yok`.
 
 ---
+
+## 1.5 Cihaz-gerçeği düzeltmeleri (2026-09-22 — kullanıcı ekran görüntüleri)
+
+| Hata (cihaz) | Kök neden | Çözüm |
+|---|---|---|
+| Kasa İçe Aktar → "kasa kilitli (güvenlik: FATAL, maske=0x4402): Hata-ayıklayıcı izliyor (ptrace reddi)" | `0x2`=TRACEME-EPERM **yanlış-pozitifi**: API 36+ OEM-kısıtlı ortamda `PTRACE_TRACEME` EPERM döner (kanıt: aynı maskede TracerPid-bitı YOK → gerçek izleyici yok). Ayrıca `0x4000`=SIGNER_UNPINNED CI derlemelerinde **kaçınılmaz** (A-1 pini öncesi) → eski "degraded da kilitler" politikası kasa-hiç-açılmaz üretiyordu | `DEBUGGER_TRACEME` fatal→**degraded** (native `kTfFatalMask` aynası + Kotlin); **yalnız FATAL kilitler** — DEGRADED uyarı olarak Sistem Durumu'nda görünür; gerçek izleyici (`TRACERPID`) FATAL kalmıştır |
+| Terminal → "sandbox kurulumu başarısız: güvensiz dizin adı: ./" | Alpine minirootfs tar'ının İLK girdisi `"./"`; `sanitizePath` boş-kalan adı redsediyordu | `"./"` = kökün kendisi kabul; `SafeTarSanitizeTest` ile kilitlendi |
+
+Yeni kartlar (Sistem Durumu): **OTA Güncellemeleri (OTM1)** — zarf-only
+"Güncellemeleri Denetle" (`OtaManager.check`; yük indirilmez);
+**Dağıtım Merkezi (Güvenli PRoot)** — OTA'dan bağımsız rootfs kurulumu:
+URL + opsiyonel sha256 pini VEYA cihazdan tar.gz seçimi (Andronix tarzı);
+Ubuntu 24.04 ABI-duyarlı ön-doldurma; kurulum atomiktir (staging → marker
+→ rename) ve uçbirim bir sonraki açılışta yeni dağıtımı boot eder.
+
 
 ## 2. Normal kurulum (herhangi bir cihaz, root gerekmez)
 
