@@ -34,15 +34,15 @@ Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>
 
 ## 1.1 Doğrulama kanıtı (paketlenmiş APK'dan)
 
-> **En güncel kanıt — CI run `35709281612`** (L3.2 izole-önizleme;
-> bkz. MODULE_ISOLATION_STRATEGY.md §7): `BUILD SUCCESSFUL in 7m 11s`;
-> APK `app-release.apk` **6.555.082 B**, sha256 `e8696c42…fbb7`;
-> `apksigner_exit=0` → **Verifies (v2)**; `launchable-activity:
-> com.xfolder.secure.ui.LauncherActivity` ('X Folder'); `sharedUserId=yok`.
-> Önceki kanıtlar: `35706732559` (L3.1 izole-ayrıştırıcı), `35704750003`
+> **En güncel kanıt — CI run `35710850998`** (GUI doğrudan-proot argv
+> hizalama + WASM erteleme kararı; bkz. MODULE_ISOLATION_STRATEGY.md §8):
+> `BUILD SUCCESSFUL in 5m 53s`; APK `app-release.apk` **6.555.118 B**,
+> sha256 `9b87b981…e0d2`; `apksigner_exit=0` → **Verifies (v2)**;
+> `launchable-activity: com.xfolder.secure.ui.LauncherActivity`
+> ('X Folder'); `sharedUserId=yok`. Önceki kanıtlar: `35709281612` (L3.2
+> izole-önizleme), `35706732559` (L3.1 izole-ayrıştırıcı), `35704750003`
 > (kurtarma UI), `35691439075` (libxvault.so + sandbox, §1.4),
-> `35691984883` (proot pin doğrulama), `35686423805` (WorkManager sökümü,
-> §1.3). İlk kanıt run `35443419965`.
+> `35691984883` (proot pin doğrulama). İlk kanıt run `35443419965`.
 
 Derleme sonrası `aapt2`/`apksigner` ile **APK'nın kendisi** denetlenir; günlükte:
 
