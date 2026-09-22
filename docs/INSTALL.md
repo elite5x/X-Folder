@@ -42,7 +42,12 @@ Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>
 > `sharedUserId=yok`. Önceki kanıtlar: `35710850998` (GUI argv + WASM
 > kararı §8), `35709281612` (L3.2 izole-önizleme), `35706732559` (L3.1),
 > `35704750003` (kurtarma UI), `35691439075` (libxvault.so + sandbox,
-> **En güncel kanıt — CI run `35720704996`** (sürüm 1.1.0 / code 2):
+> **En güncel kanıt — CI run `35723674461`** (tavan düzeltmesi): APK
+> **6.580.782 B**, sha256 `adab770e…24a5`; versionCode='2'
+> versionName='1.1.0'; **Verifies (v2)**; launcher ✓. Özel dağıtım
+> indirme/yerel-tar tavanı **2 GiB** (Alpine 48 MiB tavanı korunur);
+> SafeTar açma 2 GiB / dosya 256 MiB — Kali/Ubuntu/Arch ARM tavana
+> takılmaz. Önceki: `35720704996` (sürüm 1.1.0/2),
 > APK **6.580.626 B**, sha256 `0e10f3ba…b2e18`; `versionCode='2'
 > versionName='1.1.0'` (APK manifest'inden teyitli); **Verifies (v2)**;
 > launcher ✓; `sharedUserId=yok`. Sistem Durumu ekranı sürümü gösterir —
