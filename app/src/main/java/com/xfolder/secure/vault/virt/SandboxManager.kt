@@ -162,6 +162,7 @@ class SandboxManager @Inject constructor(
         expectedSha256: String?,
         dest: File,
         onProgress: (Int?) -> Unit,
+        maxBytes: Long = MAX_DOWNLOAD_BYTES,
     ) {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
@@ -178,8 +179,10 @@ class SandboxManager @Inject constructor(
                         val r = input.read(scratch)
                         if (r < 0) break
                         written += r
-                        if (written > MAX_DOWNLOAD_BYTES) {
-                            throw IOException("indirme boyut sınırı aşıldı")
+                        if (written > maxBytes) {
+                            throw IOException(
+                                "indirme boyut sınırı aşıldı ($maxBytes B) — kaynak $url",
+                            )
                         }
                         digest.update(scratch, 0, r)
                         out.write(scratch, 0, r)
@@ -231,7 +234,9 @@ class SandboxManager @Inject constructor(
 
             val tarball: File = if (localTar != null) {
                 require(localTar.isFile && localTar.length() > 0) { "yerel tar okunamıyor" }
-                if (localTar.length() > MAX_DOWNLOAD_BYTES) throw IOException("tar çok büyük")
+                if (localTar.length() > MAX_CUSTOM_DOWNLOAD_BYTES) {
+                    throw IOException("tar çok büyük (tavan $MAX_CUSTOM_DOWNLOAD_BYTES B)")
+                }
                 localTar
             } else {
                 File(context.cacheDir, "custom-rootfs.tar.gz").apply { delete() }.also {
@@ -239,6 +244,7 @@ class SandboxManager @Inject constructor(
                         url = url!!,
                         expectedSha256 = sha256Hex?.takeIf { it.isNotBlank() },
                         dest = it,
+                        maxBytes = MAX_CUSTOM_DOWNLOAD_BYTES,
                     ) { pct ->
                         _state.value = InstallState.Installing("indiriliyor ($label)", pct)
                     }
@@ -292,6 +298,10 @@ class SandboxManager @Inject constructor(
         )
 
         /** Kaba üst-sınır: minirootfs ~3-4 MB; aşımı indirme-zamanında kes. */
+        /** Alpine otomatik-kurulum tavanı (bilinen küçük tarball — sıkı kalır). */
         const val MAX_DOWNLOAD_BYTES: Long = 48L * 1024 * 1024
+
+        /** Kullanıcı-seçimi dağıtım indirme/yerel-tar tavanı (Kali/Arch/Ubuntu sığar). */
+        const val MAX_CUSTOM_DOWNLOAD_BYTES: Long = 2L * 1024 * 1024 * 1024
     }
 }

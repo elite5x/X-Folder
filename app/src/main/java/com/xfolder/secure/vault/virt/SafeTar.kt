@@ -32,8 +32,10 @@ object SafeTar {
     class TarPolicyException(message: String) : IOException(message)
 
     const val MAX_ENTRIES: Int = 65_536
-    const val MAX_TOTAL_BYTES: Long = 1024L * 1024 * 1024
-    const val MAX_FILE_BYTES: Long = 64L * 1024 * 1024
+    // Kali minimal (~0.5 GiB açıktan) ve Arch ARM (~1 GiB) sığar; oransal
+    // bütanla zip-bombası gözcüsü sürer (girdi-sayısı + dosya-başına payı).
+    const val MAX_TOTAL_BYTES: Long = 2L * 1024 * 1024 * 1024
+    const val MAX_FILE_BYTES: Long = 256L * 1024 * 1024
     const val BLOCK: Int = 512
 
     /** Arşiv girdisi (başlıkta bildirilen hâliyle). */
