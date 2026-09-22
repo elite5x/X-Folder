@@ -179,5 +179,14 @@
                 android:resource="@xml/file_provider_paths" />
         </provider>
 
+        <!-- L3.1 — İZOLE-AYRIŞTIRICI: isolatedProcess → OS-uygulamalı yalıtım
+             (0 izin, 0 ağ, uygulama dizinlerine erişim yok; çökme ana süreçten
+             YALITIMLI). Ayrıntı: docs/MODULE_ISOLATION_STRATEGY.md §L3. -->
+        <service
+            android:name=".vault.parser.IsolatedParserService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:useAppZygote="false" />
+
     </application>
 </manifest>

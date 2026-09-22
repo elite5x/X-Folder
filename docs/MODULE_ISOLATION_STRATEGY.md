@@ -55,9 +55,15 @@ L2  ÇEKİRDEK SALDIRI-YÜZEYİ DARALTMA                           ← YENİ
     PR_SET_NO_NEW_PRIVS → setuid-baslı ayrıcalık zincirleri kapalı
     Kod: cpp/src/seccomp_policy.cpp (XV_SECCOMP / XV_SECCOMP_NET)
 
-L3  OS-UYGULAMALI YALITIM (yol haritası)
-    Ayrıştırıcılar (vault format, OTA staging, arşiv) →
-    android:isolatedProcess="true" servisler (uid=u0_i*, izinsiz)
+L3  OS-UYGULAMALI YALITIM (L3.1 ŞİPŞENDİ 2026-09-22)
+    vault/parser/IsolatedParserService (isolatedProcess=true, exported=false,
+    Messenger protokolü; runCatching → fail-closed yanıt)
+    vault/parser/FileTypeSniffer + ParserPolicy (saf mantık + testler)
+
+L2 NOTU (2026-09-22): seccomp politikasına KAPILI tek istisna eklendi —
+    XV_SECCOMP_PTRACE=1 (yalnız PRoot izleyici; ptrace olmadan proot
+    çalışamaz). process_vm_*/mount/bpf/userfaultfd/ağ HÂLÂ engelli;
+    kapı yalnız izole-alan kabuk argv'sinde açık, diğer yollarda kapalı.
 
 L4  FİRSATÇI DONANIM YALITIMI
     AVF/pKVM pVM (Pixel 8+ sınıfı) — mevcut HybridVirtualizationEngine
@@ -98,7 +104,10 @@ SAVUNMA-DERİNLİĞİ (mevcut, değişmedi)
 1. **L1 entegrasyonu:** `VaultFileRepository`'de "kurtarma-parolası" ikinci
    sarmalı (FORMAT v2 alanı: PBKDF2 tuz + tur + GCM sarılmış DEK kopyası) —
    format v1 ile geriye-dönük uyumlu okuma.
-2. **L3:** `:vault_parser` isolatedProcess servisi (AIDL; 0 izin, 0 ağ).
+2. **L3.1 ✅ (2026-09-22):** `vault/parser/IsolatedParserService`
+   (isolatedProcess; Messenger; tür-sniff + politika + testler).
+   **L3.2 (sıradaki):** ParcelFileDescriptor akışı (>256 KB),
+   FileManager önizleme bağlantısı, AIDL'ye geçiş (gerekirse).
 3. **WASM parser** (vault/OTA manifest ayrıştırma) — L3'e alternatif/ek.
 4. `XV_SECCOMP_NET=1` açık-anahtarlı profil: "ağlı geliştirici kabuğu".
 5. AVF payload hattı (Microdroid payload APK) — yalnızca fırsatçı tier.
@@ -114,3 +123,16 @@ SAVUNMA-DERİNLİĞİ (mevcut, değişmedi)
 > * AVF yalnızca **destekleyen cihazda otomatik bonus** (kod zaten hazır).
 > WhatsApp'ın Android 7 hikâyesinin sırrı da budur: yalıtımı **çekirdekten
 > değil, kriptodan** kurar. X-Vault artık aynı ilke üzerine oturuyor.
+
+---
+
+## 7. Durum güncellemesi (2026-09-22 — L3.1 şipşend)
+
+| Katman | Durum |
+|---|---|
+| L1 kripto | ✅ + kurtarma zarfı (`.xvf1.rec`) + **UI kartı** (run `35704750003`) |
+| L2 seccomp | ✅ + kapılı ptrace istisnası (PRoot izleyici; env `XV_SECCOMP_PTRACE=1`) |
+| L3.1 izole-ayrıştırıcı | ✅ **bu turda**: `FileTypeSniffer` (PNG/JPEG/GIF/BMP/WEBP/PDF/ZIP/TEXT, boyut okuma) + `ParserPolicy` (256 KB snapshot sınırı, MIME allowlist) + `IsolatedParserService` (isolatedProcess, Messenger, fail-closed) + manifest |
+| L3.2 akış + önizleme | Yol haritası: PFD akışı, FileManager entegrasyonu |
+| WASM | Yol haritası (L3 alternatifi/eki) |
+| L4 AVF/pKVM | ✅ otomatik-fırsatçı (mevcut) |
