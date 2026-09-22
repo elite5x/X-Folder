@@ -1,6 +1,7 @@
 package com.xfolder.secure.vault.terminal
 
 import com.xfolder.secure.vault.desktop.SandboxConfig
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -48,8 +49,18 @@ fun defaultShellSpec(
         argv.add(proot.absolutePath)
         argv.add("-r")
         argv.add(config.rootfsDir.absolutePath)
+        // Sahte-root: Alpine apk/init root kimliği bekler (uid eşlemesi yok).
+        argv.add("-0")
+        // Oturum kapanınca iz konuk süreçlerini öldür (temiz yaşam-döngüsü).
+        argv.add("--kill-on-exit")
         argv.add("-w")
-        argv.add("/")
+        argv.add(guestHome(config))
+        // Çekirdek dosya-sistemi bağları (asgari yüzey): /dev null/urandom/tty
+        // için; /proc ps/procfs için. /sys ve host kökleri ASLA bağlanmaz.
+        argv.add("-b")
+        argv.add("/dev")
+        argv.add("-b")
+        argv.add("/proc")
         for ((h, g) in extraBinds) {
             argv.add("-b")
             argv.add("$h:$g")
@@ -58,8 +69,14 @@ fun defaultShellSpec(
             argv.add("-b")
             argv.add("$h:$g")
         }
-        argv.add("/bin/bash")
-        argv.add("--login")
+        // Kabuk: bash varsa login-bash, yoksa busybox sh (Alpine varsayılanı).
+        val bash = try {
+            File(config.rootfsDir, "bin/bash").isFile
+        } catch (_: Exception) {
+            false
+        }
+        argv.add(if (bash) "/bin/bash" else "/bin/sh")
+        argv.add(if (bash) "--login" else "-l")
     } else {
         argv.addAll(config.loginPrefix)
         for ((h, g) in extraBinds) {
@@ -76,6 +93,7 @@ fun defaultShellSpec(
         "TERM" to "xterm-256color",
         "LANG" to "C.UTF-8",
         "HOME" to "/root",
+        "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "DISPLAY" to display,
         // Çekirdek saldırı-yüzeyi daraltma: çocuk kabuk seccomp-BPF
         // allowlist'i ile çalışır (ptrace/mount/bpf/process_vm… çekirdeğe
@@ -84,8 +102,20 @@ fun defaultShellSpec(
         // İZOLE ALAN varsayılanı AĞSIZDIR: socket/connect çekirdek düzeyinde
         // reddedilir (EPERM). Ağ gerektiğinde açıkça '1' yapılır.
         "XV_SECCOMP_NET" to "0",
+        // PRoot izleyici istisnası: proot konuk süreçlerini ptrace ile
+        // yönetir; yalnızca ptrace izne açılır (gerisi engelli kalır).
+        "XV_SECCOMP_PTRACE" to "1",
     )
     return ShellSpec(argv, env, config.rootfsDir.absolutePath)
+}
+
+/** Konuk-içi HOME (guestHomeDir'in rootfs'e göreli hâli; yoksa /root). */
+private fun guestHome(config: SandboxConfig): String = try {
+    val root = config.rootfsDir.absolutePath.trimEnd('/')
+    val home = config.guestHomeDir.absolutePath
+    if (root.isNotEmpty() && home.startsWith("$root/")) home.substring(root.length) else "/root"
+} catch (_: Exception) {
+    "/root"
 }
 
 /**

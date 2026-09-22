@@ -12,6 +12,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.io.File
 import javax.inject.Singleton
 
 /**
@@ -29,7 +30,18 @@ object DesktopModule {
     @Singleton
     fun provideSandboxConfig(
         @ApplicationContext context: Context,
-    ): SandboxConfig = SandboxConfig.default(context.filesDir)
+    ): SandboxConfig {
+        // PRoot ikilisi APK içinden gelir (jniLibs/<abi>/libproot.so →
+        // nativeLibraryDir). Neden: targetSdk 30+ filesDir'den execve
+        // çağıramaz (SELinux W^X); nativeLibraryDir yürütülebilir tek
+        // kullanıcı-alanı dizinidir. Rootfs ilk açılışta SandboxManager
+        // tarafından indirilir (Alpine 3.22, sha256-pinned).
+        val proot = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
+        return SandboxConfig.default(context.filesDir, "alpine").copy(
+            useDirectProot = true,
+            directProotBinary = proot,
+        )
+    }
 
     @Provides
     @Singleton

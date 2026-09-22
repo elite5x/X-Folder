@@ -196,7 +196,12 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSpawn(
       const char* sc = getenv("XV_SECCOMP");
       if (sc != nullptr && sc[0] == '1') {
         const char* net = getenv("XV_SECCOMP_NET");
-        (void)xvault::SeccompApply(net != nullptr && net[0] == '1');
+        // XV_SECCOMP_PTRACE=1 → PRoot izleyici istisnası: PRoot konuk
+        // süreçlerini ptrace ile yönetir; bu TEK ekstra izindir
+        // (process_vm_*/mount/bpf… hâlâ engelli; ağ yine kapalı).
+        const char* ptr = getenv("XV_SECCOMP_PTRACE");
+        (void)xvault::SeccompApply(net != nullptr && net[0] == '1',
+                                   ptr != nullptr && ptr[0] == '1');
       }
     }
 

@@ -73,6 +73,25 @@ android {
     // X-Vault Modül 1: libxvault (C++20 NDK çekirdeği) için sabit NDK.
     ndkVersion  = "26.1.10909125"
 
+    // NATİVE DERLEME — MODÜL SEVİYESİ cmake PATH (KRİTİK):
+    // Bu blok olmadan AGP CMake'i HİÇ çalıştırmaz → libxvault.so APK'ya
+    // girmez → açılışta "dlopen failed: library libxvault.so not found"
+    // (Kasa İçe Aktar çökmesi). defaultConfig'deki externalNativeBuild
+    // bloğu yalnızca BAYRAK geçirir; derleme bağlantısını BU blok kurar.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    // PRoot ikilisi: fetchProot görevi derleme-sırasında indirir (aşağıda).
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(layout.buildDirectory.dir("prootJniLibs"))
+        }
+    }
+
     defaultConfig {
         applicationId   = "com.xfolder.secure"
         minSdk          = 26  // Android 8.0+ (StrongBox API min gereksinimi)
@@ -474,6 +493,96 @@ val aliasLegacyReleaseApk = tasks.register("aliasLegacyReleaseApk") {
         }.onFailure { e ->
             println("XVAULT_APK_EVIDENCE UYARI kanit uretilemedi: ${e.message}")
         }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  PROOT — İzole Alan motoru (derleme-zamanı indirme, sha256 pini)
+//
+//  proot ikilisi APK'ya jniLibs/<abi>/libproot.so olarak girer →
+//  nativeLibraryDir'e çıkar → targetSdk 30+ altında filesDir'den
+//  execve YASAK olduğu için yürütülebilir TEK kullanıcı dizini budur.
+//  Kaynak: RESMİ proot-me/proot v5.3.0 release varlıkları (GitHub).
+//  Pin: aşağıdaki PROOT_SHA256 haritası. İlk derlemede hash'ler log'a
+//  yazılır (XVAULT_PROOT_EVIDENCE); SONRAKİ commit'te sabitlenir.
+//  Uyuşmazlık → derleme KIRILIR (fail-closed).
+// ═══════════════════════════════════════════════════════════════════
+val prootVersion = "5.3.0"
+val prootAssetArch = mapOf(
+    "arm64-v8a" to "aarch64",
+    "armeabi-v7a" to "arm",
+    "x86_64" to "x86_64",
+)
+// abi → sha256 (hex). Boş = henüz sabitlenmedi (log'dan alınır).
+val prootSha256 = mapOf<String, String>(
+    // Sabitleme sonrası doldurulur.
+)
+val prootOutDir = layout.buildDirectory.dir("prootJniLibs")
+
+val fetchProot by tasks.registering {
+    outputs.dir(prootOutDir)
+    doLast {
+        val outRoot = prootOutDir.get().asFile
+        prootAssetArch.forEach { (abi, assetArch) ->
+            val outDir = File(outRoot, abi)
+            val outFile = File(outDir, "libproot.so")
+            if (outFile.isFile && outFile.length() in 300_000L..8_000_000L) {
+                return@forEach // önbellek geçerli
+            }
+            outDir.mkdirs()
+            val url = "https://github.com/proot-me/proot/releases/download/" +
+                "v$prootVersion/proot-v$prootVersion-$assetArch-static"
+            println("XVAULT_PROOT_EVIDENCE indiriliyor abi=$abi url=$url")
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            try {
+                conn.connectTimeout = 20_000
+                conn.readTimeout = 60_000
+                conn.instanceFollowRedirects = true
+                conn.inputStream.use { input ->
+                    outFile.outputStream().use { input.copyTo(it) }
+                }
+            } finally {
+                conn.disconnect()
+            }
+            val len = outFile.length()
+            if (len !in 300_000L..8_000_000L) {
+                throw GradleException("proot boyut şüpheli: abi=$abi size=$len")
+            }
+            val head = outFile.inputStream().use { f ->
+                val b = ByteArray(4)
+                f.readNBytes(b, 0, 4)
+                b
+            }
+            if (head[0] != 0x7f.toByte() || head[1] != 'E'.code.toByte() ||
+                head[2] != 'L'.code.toByte() || head[3] != 'F'.code.toByte()
+            ) {
+                throw GradleException("proot ELF değil: abi=$abi")
+            }
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            outFile.inputStream().use { f ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val r = f.read(buf)
+                    if (r < 0) break
+                    md.update(buf, 0, r)
+                }
+            }
+            val hex = md.digest().joinToString("") { "%02x".format(it) }
+            println("XVAULT_PROOT_EVIDENCE abi=$abi size=$len sha256=$hex")
+            val expected = prootSha256[abi]
+            if (!expected.isNullOrEmpty() && !hex.equals(expected, ignoreCase = true)) {
+                throw GradleException(
+                    "proot sha256 UYUŞMAZLIĞI: abi=$abi beklenen=$expected gerçek=$hex",
+                )
+            }
+        }
+    }
+}
+
+// jniLib birleştirme görevleri indirmeden önce ikiliyi bekler (tüm varyantlar).
+tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("JniLibFolders")) {
+        dependsOn(fetchProot)
     }
 }
 

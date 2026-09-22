@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +47,7 @@ import com.xfolder.secure.vault.terminal.TerminalViewModel
 import com.xfolder.secure.vault.terminal.VtTheme
 import com.xfolder.secure.vault.virt.EngineKind
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
+import com.xfolder.secure.vault.virt.SandboxManager
 
 /**
  * X-Vault Terminal — uçbirim ekranı.
@@ -69,6 +71,7 @@ fun TerminalScreen(
     val status by vm.status.collectAsStateWithLifecycle()
     val installed by vm.installed.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
+    val install by vm.installState.collectAsStateWithLifecycle()
     val virt by vm.virtState.collectAsStateWithLifecycle()
 
     var ctrl by remember { mutableStateOf(false) }
@@ -112,6 +115,10 @@ fun TerminalScreen(
         val failed = status as? PtySession.Status.Failed
         val exited = status as? PtySession.Status.Exited
         when {
+            install is SandboxManager.InstallState.Installing -> TerminalInstallPane(
+                state = install as SandboxManager.InstallState.Installing,
+                onRetry = { vm.restart() },
+            )
             !installed || error != null -> TerminalErrorPane(
                 message = error ?: "sandbox kurulu değil",
                 onRetry = { vm.restart() },
@@ -292,6 +299,43 @@ private fun TerminalErrorPane(message: String, onRetry: () -> Unit) {
                 color = Color(VtTheme.DEFAULT_FG).copy(alpha = 0.7f),
             )
             Button(onClick = onRetry) { Text("Yeniden dene") }
+        }
+    }
+}
+
+/** İzole Alan ilk-açılış kurulumu ilerlemesi (indir → sha256 doğrula → aç). */
+@Composable
+private fun TerminalInstallPane(
+    state: SandboxManager.InstallState.Installing,
+    onRetry: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(24.dp),
+        ) {
+            Text(
+                "İzole Alan kuruluyor",
+                style = MaterialTheme.typography.titleLarge,
+                color = Color(VtTheme.DEFAULT_FG),
+            )
+            Text(
+                state.phase + (if (state.pct != null) " — ${state.pct}%" else "…"),
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = Color(VtTheme.DEFAULT_FG).copy(alpha = 0.7f),
+            )
+            val pct = state.pct
+            if (pct != null) {
+                LinearProgressIndicator(
+                    progress = { pct / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            TextButton(onClick = onRetry) { Text("Yenile") }
         }
     }
 }

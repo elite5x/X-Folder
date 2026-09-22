@@ -29,9 +29,11 @@ namespace xvault {
 /**
  * Çocuk süreç için seccomp-BPF allowlist kurar.
  * @param allowNetwork true → soket ailesi de izinli (varsayılan: AĞSIZ).
+ * @param allowPtrace  true → ptrace de izinli (yalnızca PRoot izleyici
+ *                     modu; konuk süreçlerini izlemek için GEREKLİ).
  * @return 0 başarı; <0 → -errno (kurulum başarısız; çağıran devam eder).
  */
-int SeccompApply(bool allowNetwork) noexcept;
+int SeccompApply(bool allowNetwork, bool allowPtrace = false) noexcept;
 
 }  // namespace xvault
 

@@ -9,6 +9,7 @@ import com.xfolder.secure.boot.BootScope
 import com.xfolder.secure.service.XFolderCoreService
 import com.xfolder.secure.vault.tamper.AntiTamperManager
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
+import com.xfolder.secure.vault.virt.SandboxManager
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -55,6 +56,9 @@ class XFolderApplication : Application() {
     @Inject
     lateinit var virtEngine: HybridVirtualizationEngine
 
+    @Inject
+    lateinit var sandboxManager: SandboxManager
+
     override fun onCreate() {
         super.onCreate()
         Log.i(TAG, "XFolderApplication started — UID=${android.os.Process.myUid()}")
@@ -84,6 +88,16 @@ class XFolderApplication : Application() {
         //    kısıtlı cihazlarda gecikebilir; UI önceliği korunur).
         appScope.launch(Dispatchers.IO) {
             boot.step("core-service") { startCoreService() }
+        }
+
+        // 6) İzole Alan sandbox'ı: İLK AÇILIŞTA otomatik kurulum. Rootfs
+        //    (Alpine minirootfs, sha256-pinned) indirilip files/sandbox
+        //    altına açılır; uçbirim 'sandbox kurulu değil' ile kapanmaz.
+        //    Başarısızlık uygulamayı düşürmez — Terminal ekranı gösterir.
+        appScope.launch(Dispatchers.IO) {
+            boot.step("sandbox-setup") {
+                if (::sandboxManager.isInitialized) sandboxManager.startInstall()
+            }
         }
     }
 

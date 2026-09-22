@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.xfolder.secure.vault.desktop.SandboxConfig
 import com.xfolder.secure.vault.desktop.X11DisplayService
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
+import com.xfolder.secure.vault.virt.SandboxManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,6 +35,7 @@ class TerminalViewModel @Inject constructor(
     private val config: SandboxConfig,
     private val displayService: X11DisplayService,
     private val virtEngine: HybridVirtualizationEngine,
+    private val sandboxManager: SandboxManager,
 ) : ViewModel() {
 
     /**
@@ -69,14 +71,52 @@ class TerminalViewModel @Inject constructor(
     private val _installed = MutableStateFlow(config.isInstalled())
     val installed: StateFlow<Boolean> = _installed.asStateFlow()
 
+    /** Sandbox kurulum durumu (İzole Alan ilk-açılış kurulumu). */
+    val installState: StateFlow<SandboxManager.InstallState> = sandboxManager.state
+
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
+
+    /** Kurulum bitince otomatik-başlatma isteği (kullanıcı denediyse true). */
+    private var wantStart = false
+
+    init {
+        // Kurulum bittiğinde bekleyen başlatma isteğini yerine getir
+        // (kullanıcı "Yeniden dene"ye bastıysa oturum kendiliğinden açılır).
+        viewModelScope.launch {
+            sandboxManager.state.collect { st ->
+                when (st) {
+                    is SandboxManager.InstallState.Failed ->
+                        _error.value = "sandbox kurulumu başarısız: ${st.reason}"
+                    is SandboxManager.InstallState.Installed -> {
+                        _error.value = null
+                        _installed.value = config.isInstalled()
+                        if (wantStart && session.value == null) {
+                            wantStart = false
+                            start()
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
 
     /** Oturumu başlatır (idempotent — çalışırken çağrı yoksayılır). */
     fun start(cols: Int = 80, rows: Int = 24) {
         if (session.value != null) return
         _installed.value = config.isInstalled()
         _error.value = null
+
+        // KAPI (fail-closed): rootfs yoksa uçbirim AÇILMAZ; ilk-açılış
+        // kurulumu tetiklenir ve UI ilerlemeyi [installState] üzerinden
+        // gösterir. Kurulum bitince init-blok oturumu kendiliğinden açar.
+        if (!_installed.value) {
+            wantStart = true
+            sandboxManager.startInstall()
+            return
+        }
+
         viewModelScope.launch {
             // Motor seçimi: pKVM varsa pVM, yoksa PRoot. Hata düşse de
             // uçbirim akışı kesilmez (fallback zaten politika içinde).

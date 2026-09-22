@@ -102,9 +102,9 @@ data class SandboxConfig(
         File(guestHomeDir, ".local/share/applications"),
     )
 
-    /** En azından kök dizin mevcutsa sandbox "kurulu" sayılır. */
+    /** En azından kök dizin + kurulum markerı mevcutsa sandbox "kurulu" sayılır. */
     fun isInstalled(): Boolean = try {
-        rootfsDir.isDirectory
+        rootfsDir.isDirectory && File(rootfsDir, INSTALL_MARKER).isFile
     } catch (_: Exception) {
         false
     }

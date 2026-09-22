@@ -247,6 +247,17 @@ int SeccompApply(bool allowNetwork) noexcept {
   if (allowNetwork) {
     for (int nr : kNetAllow) allowEntry(nr);
   }
+  if (allowPtrace) {
+    // PRoot izleyici istisnası: PRoot, konuk süreçlerini ptrace ile
+    // yönetir (TRACEME/PEEKUSER/…); bu istisna olmadan izole-alan
+    // motoru hiç başlamaz. Kalan reddedilenler GEÇERLİ kalır:
+    // process_vm_readv/writev, mount, bpf, userfaultfd, keyctl…
+    // Konuk rootfs'i sha256-pinned resmi Alpine'dır ve
+    // XV_SECCOMP_NET=0 ile ağ erişimi yine kapalıdır.
+#ifdef __NR_ptrace
+    allowEntry(__NR_ptrace);
+#endif
+  }
 
   // Reddedilen her çağrı: EPERM (kabukta net "Permission denied" görünür).
   prog[n++] = (struct sock_filter)BPF_STMT(

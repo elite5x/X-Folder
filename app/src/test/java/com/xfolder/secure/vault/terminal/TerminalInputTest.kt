@@ -65,8 +65,15 @@ class TerminalInputTest {
             directProotBinary = File("/h/proot"),
         )
         val spec = defaultShellSpec(config)!!
+        // Yeni doğrudan-mod sözleşmesi: -0 (sahte-root), --kill-on-exit,
+        // asgari bağlar (/dev, /proc), çalışma-dizini = guestHome.
+        // (/r gerçek değil → bash yok → busybox sh -l seçilir.)
         assertEquals(
-            listOf("/h/proot", "-r", "/r", "-w", "/", "/bin/bash", "--login"),
+            listOf(
+                "/h/proot", "-r", "/r", "-0", "--kill-on-exit",
+                "-w", "/root", "-b", "/dev", "-b", "/proc",
+                "/bin/sh", "-l",
+            ),
             spec.argv,
         )
         assertNull(defaultShellSpec(config.copy(directProotBinary = null)))

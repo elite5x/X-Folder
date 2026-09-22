@@ -46,6 +46,11 @@
     <!-- Samsung Device Care / Derin Uyku koruması: kullanıcıdan
          "Kısıtlamasız batarya" izni isteme diyaloğu (BatteryOptimizationHelper). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Ağ: (1) Web sekmesi WebView trafiği; (2) ilk-açılışta İzole Alan
+         rootfs indirmesi (SandboxManager — sha256-pinned resmi Alpine
+         minirootfs, dl-cdn.alpinelinux.org). INTERNET izni YOKKEN
+         WebView tarayıcısı "net::ERR_CACHE_MISS" ile açılır. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".XFolderApplication"
