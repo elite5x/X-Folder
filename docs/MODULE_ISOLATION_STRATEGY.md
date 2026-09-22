@@ -133,6 +133,6 @@ SAVUNMA-DERİNLİĞİ (mevcut, değişmedi)
 | L1 kripto | ✅ + kurtarma zarfı (`.xvf1.rec`) + **UI kartı** (run `35704750003`) |
 | L2 seccomp | ✅ + kapılı ptrace istisnası (PRoot izleyici; env `XV_SECCOMP_PTRACE=1`) |
 | L3.1 izole-ayrıştırıcı | ✅ **bu turda**: `FileTypeSniffer` (PNG/JPEG/GIF/BMP/WEBP/PDF/ZIP/TEXT, boyut okuma) + `ParserPolicy` (256 KB snapshot sınırı, MIME allowlist) + `IsolatedParserService` (isolatedProcess, Messenger, fail-closed) + manifest |
-| L3.2 akış + önizleme | Yol haritası: PFD akışı, FileManager entegrasyonu |
+| L3.2 akış + önizleme | ✅ **2026-09-22**: `MSG_PARSE_STREAM` (PFD boru, ilk 256 KB), `IsolatedParserClient` (ana-süreç; 8s/10s zaman-aşımı), Dosyalar ekranında **Önizle** + sonuç diyaloğu — run `35709281612` |
 | WASM | Yol haritası (L3 alternatifi/eki) |
 | L4 AVF/pKVM | ✅ otomatik-fırsatçı (mevcut) |
