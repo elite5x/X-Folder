@@ -78,6 +78,15 @@ almayı önerir. Bu kayıtlar ESKI yapıtlardan geliyordu; kökler KAPANDI:
 | Ana iş parçacığında native tarama (ANR) | onCreate SIFIR riskli iş; anti-tamper/motor/servis arka planda |
 | UI kurulum hatası → süreç çökmesi | `LauncherActivity`/`MainActivity` runCatching + **Güvenli Mod** (düz-View) düşüşü; hata `files/diag/last_crash.txt` |
 
+**Açılış yolu değişti + otomatik kurtarma (run `35681302218` ✅ SUCCESS,
+`BUILD SUCCESSFUL in 6m 34s`; APK 2.475.116 B; sha256 `872dfc77…`):**
+
+- **Launcher artık önce Sistem Durumu'nu açar** (doğrudan kasa kabuğu
+  yerine) → uygulama her koşulda bir ekran çizer; Kasa sekmesi/düğmesi ile
+  kabuk açılır.
+- **SafeModeActivity** (Hilt/Compose'suz düz ekran): çökme anında
+  otomatik açılır; çökme kaydını gösterir, **Paylaş** ile iletir.
+
 **Hâlâ çöküyorsa — kanıt toplayın (yeni, run `35637783432`):**
 
 1. **Native çökme kaydı** artık da tutulur: `crash_capture.cpp` —
