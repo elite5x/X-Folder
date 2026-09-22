@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import com.xfolder.secure.boot.BootDiagnostics
-import com.xfolder.secure.vault.desktop.GuiDesktopActivity
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -33,24 +32,27 @@ class LauncherActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        runCatching {
-            startActivity(Intent(this, GuiDesktopActivity::class.java))
-            finish()
+        // AÇILIŞ KOK NEDENI (anlik cokme): Launcher doğrudan Kasa kabuğuna
+        // (GuiDesktopActivity) gidiyordu; orada çöken her şey süreç
+        // ölürüyordu → kullanıcı hiçbir arayüz görmeden kapalıyordu.
+        // Artık Launcher ÖNCE Sistem Durumu'nu (MainActivity) açar:
+        // Compose düşerse orada da düz-View güvenli mod var → uygulama
+        // HER KOŞULDA bir ekran çizer; Kasa tek-düğme ile açılır.
+        val opened = runCatching {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            )
+            true
         }.onFailure { t ->
-            // Kasa kabuğu açılamadı → GÜVENLİ MOD (Sistem Durumu) göster.
             boot.record(
                 "launcher-redirect",
                 ok = false,
                 detail = "${t.javaClass.simpleName}: ${t.message ?: ""}".take(160),
             )
             runCatching { boot.recordCrash(t) }
-            runCatching {
-                startActivity(
-                    Intent(this, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                )
-                finish()
-            }
-        }
+        }.getOrDefault(false)
+
+        if (opened) finish()
     }
 }

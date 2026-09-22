@@ -92,6 +92,15 @@
                • system varyantında xVaultLauncherEnabled=false ile DEVRE DIŞI
                  (gölge mod: menüde simge yok).
              ═══════════════════════════════════════════ -->
+        <!-- GÜVENLİ KURTARMA: çökme anında UncaughtExceptionHandler
+             tarafından otomatik açılır; Hilt/Compose'suz düz Activity →
+             her koşulda çizilebilir. -->
+        <activity
+            android:name=".ui.SafeModeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.XFolder" />
+
         <activity
             android:name=".ui.LauncherActivity"
             android:exported="true"

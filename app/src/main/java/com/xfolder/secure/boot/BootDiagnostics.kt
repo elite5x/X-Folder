@@ -88,6 +88,20 @@ class BootDiagnostics @Inject constructor(
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching { recordCrash(error) }
+            // KURTARMA: süreç ölecek olsa bile kullanıcıyı kanıt ekranına
+            // al. Uygulama ön planda olduğu için başlatma genelde kabul
+            // edilir; başlamazsa bir sonraki açılışta kayıtlar zaten var.
+            runCatching {
+                val i = android.content.Intent(
+                    context,
+                    com.xfolder.secure.ui.SafeModeActivity::class.java,
+                ).addFlags(
+                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                        android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                )
+                context.startActivity(i)
+            }
             previous?.uncaughtException(thread, error)
         }
     }
