@@ -128,6 +128,12 @@ data class SandboxConfig(
         const val MAX_GUEST_PATH: Int = 4096
 
         /**
+         * Kurulum tamamı markerı: SandboxManager kurulumu bitince yazar.
+         * Marker YOKSA dizin "yarı-kalmış" sayılır ve yeniden kurulur.
+         */
+        const val INSTALL_MARKER: String = ".xv-rootfs-ok"
+
+        /**
          * Sandbox'a ASLA bağlanmaması gereken host kökleri: PRoot kaçışı ve
          * host dosya-sistemi / çekirdek arayüzü sızıntısı riski taşırlar.
          */

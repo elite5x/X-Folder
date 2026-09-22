@@ -226,7 +226,7 @@ constexpr unsigned kMaxProgInstrs = 512;
 
 }  // namespace
 
-int SeccompApply(bool allowNetwork) noexcept {
+int SeccompApply(bool allowNetwork, bool allowPtrace) noexcept {
   // Statik tampon: çocuk dalı malloc kullanamaz (bkz. pty_bridge kuralları).
   static struct sock_filter prog[kMaxProgInstrs];
   unsigned n = 0;

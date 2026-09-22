@@ -101,8 +101,12 @@ android {
         manifestPlaceholders["xVaultLauncherEnabled"] = "true"
 
         // ── X-Vault Modül 1: Native çekirdek (libxvault) ──────────
-        // BoringSSL'siz derleme: ./gradlew assembleRelease -PxvaultBoringSsl=false
-        val boringSsl = (project.findProperty("xvaultBoringSsl") as? String)?.toBooleanStrictOrNull() ?: true
+        // BoringSSL'li derleme (açık istekle): -PxvaultBoringSsl=true.
+        // VARSAYILAN = JNI-Cipher yedeği: BoringSSL yolu FetchContent ile
+        // boringssl.googlesource.com dev-klonu + ABI-başına ağır derleme
+        // demektir (8 GB CI runner; OOM/süre riski). Yedek yol cihazın
+        // Conscrypt'ini (donanım-hızlandırmalı AES-GCM) kullanır.
+        val boringSsl = (project.findProperty("xvaultBoringSsl") as? String)?.toBooleanStrictOrNull() ?: false
         // ── X-Vault Modül 4: APK imzalayan-pin (64-hex; herkese-açık bilgi).
         // Pin-çıkarma: docs/MODULE_ANTI_TAMPER.md ("İmzalayan-pini üretimi").
         // Örn: ./gradlew assembleRelease -PxvaultSignerPin=<64-hex>
