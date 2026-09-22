@@ -42,6 +42,7 @@ fun defaultShellSpec(
     config: SandboxConfig,
     display: String = ":0",
     extraBinds: List<Pair<String, String>> = emptyList(),
+    netShell: Boolean = false,
 ): ShellSpec? {
     val argv = ArrayList<String>(16)
     if (config.useDirectProot) {
@@ -100,8 +101,10 @@ fun defaultShellSpec(
         // ulaşamaz; bkz. cpp/src/seccomp_policy.cpp).
         "XV_SECCOMP" to "1",
         // İZOLE ALAN varsayılanı AĞSIZDIR: socket/connect çekirdek düzeyinde
-        // reddedilir (EPERM). Ağ gerektiğinde açıkça '1' yapılır.
-        "XV_SECCOMP_NET" to "0",
+        // reddedilir (EPERM). Yalnızca kullanıcı opt-in'iyle (Sistem Durumu →
+        // Geliştirici Kabuğu) '1' olur; seccomp mount/bpf/process_vm'i
+        // YİNE engeller. ADR §yol-haritası: "ağlı geliştirici kabuğu".
+        "XV_SECCOMP_NET" to (if (netShell) "1" else "0"),
         // PRoot izleyici istisnası: proot konuk süreçlerini ptrace ile
         // yönetir; yalnızca ptrace izne açılır (gerisi engelli kalır).
         "XV_SECCOMP_PTRACE" to "1",

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.xfolder.secure.boot.BootDiagnostics
 import com.xfolder.secure.boot.BootState
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
+import com.xfolder.secure.vault.terminal.TerminalPrefs
 import com.xfolder.secure.vault.file.BrowserLocation
 import com.xfolder.secure.vault.file.VaultFileRepository
 import com.xfolder.secure.vault.crypto.PassphraseKdf
@@ -32,6 +33,7 @@ class SystemStatusViewModel @Inject constructor(
     private val payloads: com.xfolder.secure.vault.virt.PayloadProvider,
     private val battery: com.xfolder.secure.power.BatteryOptimizationHelper,
     private val vaultRepo: VaultFileRepository,
+    private val terminalPrefs: TerminalPrefs,
 ) : ViewModel() {
 
     data class UiState(
@@ -43,6 +45,11 @@ class SystemStatusViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    // ── Geliştirici kabuğu (ağ) opt-in'i ────────────────────────────
+
+    private val _devNetShell = MutableStateFlow(false)
+    val devNetShell: StateFlow<Boolean> = _devNetShell.asStateFlow()
 
     init {
         // Başlangıç görüntüsünü derle (bayat veri gösterme).
@@ -59,6 +66,15 @@ class SystemStatusViewModel @Inject constructor(
         viewModelScope.launch {
             virtEngine.state.collect { s -> _uiState.value = _uiState.value.copy(virt = s) }
         }
+        viewModelScope.launch {
+            terminalPrefs.devNetShell.collect { _devNetShell.value = it }
+        }
+    }
+
+
+    /** Ağlı geliştirici kabuğu — yalnız YENİ oturumlara düşer. */
+    fun setDevNetShell(enabled: Boolean) {
+        terminalPrefs.setDevNetShell(enabled)
     }
 
     /** Motoru (gerekirse) başlatır ve durumu tazeler. */

@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -195,6 +196,8 @@ fun SystemStatusScreen(
         }
 
         // ── 3) Son çökme ─────────────────────────────────────────────
+        DevShellCard(vm)
+
         RecoveryCard(vm)
 
         StatusCard(title = "Son Çökme Kaydı") {
@@ -473,4 +476,33 @@ private fun RecoveryPassphraseDialog(
             TextButton(onClick = onDismiss) { Text("İptal") }
         },
     )
+}
+
+
+/** Geliştirici kabuğu (ağ) kartı — opt-in, varsayılan KAPALI. */
+@Composable
+private fun DevShellCard(vm: SystemStatusViewModel) {
+    val enabled by vm.devNetShell.collectAsStateWithLifecycle()
+    StatusCard(title = "Geliştirici Kabuğu (Ağ — opt-in)") {
+        Text(
+            "Kapalı (önerilen): izole alanda socket/connect EPERM döner. " +
+                "Açık: YENİ oturumlarda ağ serbest; seccomp mount/bpf/" +
+                "process_vm'i yine engeller. Çalışan oturuma geriye-dönük " +
+                "uygulanmaz. Yalnız geliştirme için kullanın.",
+            style = MaterialTheme.typography.bodySmall,
+            color = XPalette.TextDim,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                if (enabled) "ağ: AÇIK (geliştirici)" else "ağ: KAPALI (önerilen)",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (enabled) XPalette.Warning else XPalette.Success,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(checked = enabled, onCheckedChange = { vm.setDevNetShell(it) })
+        }
+    }
 }

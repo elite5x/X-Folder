@@ -56,6 +56,21 @@ class TerminalInputTest {
     }
 
     @Test
+    fun `ag anahtari varsayilan kapali optin ile acik`() {
+        val config = SandboxConfig(
+            distroName = "debian",
+            rootfsDir = File("/r"),
+            guestHomeDir = File("/r/root"),
+        )
+        val plain = defaultShellSpec(config)!!
+        assertEquals("0", plain.env["XV_SECCOMP_NET"])
+        val net = defaultShellSpec(config, netShell = true)!!
+        assertEquals("1", net.env["XV_SECCOMP_NET"])
+        assertEquals("1", net.env["XV_SECCOMP"])
+        assertEquals("1", net.env["XV_SECCOMP_PTRACE"])
+    }
+
+    @Test
     fun `dogrudan kabuk ve eksik-ikili`() {
         val config = SandboxConfig(
             distroName = "d",

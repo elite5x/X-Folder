@@ -36,6 +36,7 @@ class TerminalViewModel @Inject constructor(
     private val displayService: X11DisplayService,
     private val virtEngine: HybridVirtualizationEngine,
     private val sandboxManager: SandboxManager,
+    private val terminalPrefs: TerminalPrefs,
 ) : ViewModel() {
 
     /**
@@ -183,6 +184,11 @@ class TerminalViewModel @Inject constructor(
         } catch (_: Exception) {
             // Bağlamasız devam (uçbirim çalışır, konuk-GUI çalışmaz).
         }
-        return defaultShellSpec(config, displayService.endpoint.display, binds)
+        return defaultShellSpec(
+            config,
+            displayService.endpoint.display,
+            binds,
+            netShell = terminalPrefs.devNetShell.value,
+        )
     }
 }
