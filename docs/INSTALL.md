@@ -34,14 +34,15 @@ Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>
 
 ## 1.1 Doğrulama kanıtı (paketlenmiş APK'dan)
 
-> **En güncel kanıt — CI run `35704750003`** (kurtarma zarfı UI'a bağlandı;
-> bkz. §4 "Kurtarma parolası"): `BUILD SUCCESSFUL in 8m 8s`; APK
-> `app-release.apk` **6.545.746 B**, sha256 `c186c082…85f18`;
+> **En güncel kanıt — CI run `35706732559`** (L3.1 izole-ayrıştırıcı;
+> bkz. MODULE_ISOLATION_STRATEGY.md §7): `BUILD SUCCESSFUL in 6m 54s`;
+> APK `app-release.apk` **6.546.338 B**, sha256 `bc1e037f…5c01`;
 > `apksigner_exit=0` → **Verifies (v2)**; `launchable-activity:
 > com.xfolder.secure.ui.LauncherActivity` ('X Folder'); `sharedUserId=yok`.
-> Önceki kanıtlar: `35691439075` (libxvault.so + sandbox, §1.4),
-> `35691984883` (proot pin doğrulama), `35686423805` (WorkManager sökümü,
-> §1.3), `35683942214` (kurtarma zarfı API). İlk kanıt run `35443419965`.
+> Önceki kanıtlar: `35704750003` (kurtarma UI), `35691439075`
+> (libxvault.so + sandbox, §1.4), `35691984883` (proot pin doğrulama),
+> `35686423805` (WorkManager sökümü, §1.3), `35683942214` (kurtarma zarfı
+> API). İlk kanıt run `35443419965`.
 
 Derleme sonrası `aapt2`/`apksigner` ile **APK'nın kendisi** denetlenir; günlükte:
 
