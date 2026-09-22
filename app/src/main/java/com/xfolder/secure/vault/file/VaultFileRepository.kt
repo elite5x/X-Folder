@@ -282,7 +282,6 @@ class VaultFileRepository @Inject constructor(
      * Kasa dosyasını RAM'de açar (memfd → [RamDocument]).
      * @throws VaultException okuma/çözme arızasında.
      */
-    @Throws(VaultException::class)
     // ════════════════════════════════════════════════════════════════
     //  KURTARMA ZARFI API'Sİ (Crypt14 modeli — bkz. RecoveryEnvelope)
     // ════════════════════════════════════════════════════════════════
@@ -395,6 +394,11 @@ class VaultFileRepository @Inject constructor(
         return diff == 0
     }
 
+    /**
+     * Kasa dosyasını RAM'de açar (memfd → [RamDocument]).
+     * @throws VaultException okuma/çözme arızasında.
+     */
+    @Throws(VaultException::class)
     suspend fun openVaultFile(entry: VaultEntry): RamDocument =
         withContext(Dispatchers.IO) {
             requireValidStoredName(entry.name)
