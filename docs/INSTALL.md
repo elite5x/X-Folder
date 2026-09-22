@@ -43,6 +43,10 @@ Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>
 > kararı §8), `35709281612` (L3.2 izole-önizleme), `35706732559` (L3.1),
 > `35704750003` (kurtarma UI), `35691439075` (libxvault.so + sandbox,
 > §1.4). İlk kanıt run `35443419965`.
+>
+> **Üretim imzası (A-1):** debug-anahtarlı şipşen APK'ları üretim anahtarına
+> geçirmek için adım-adım rehber: `docs/RELEASE_SIGNING.md` (yalnız
+> kullanıcı adımı; kod hazır).
 
 Derleme sonrası `aapt2`/`apksigner` ile **APK'nın kendisi** denetlenir; günlükte:
 
