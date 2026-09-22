@@ -1,7 +1,9 @@
--dontwarn net.sqlcipher.**
--keep class net.sqlcipher.** { *; }
--keep class androidx.sqlite.db.** { *; }
--keep class androidx.room.** { *; }
+# NOT: net.sqlcipher / androidx.sqlite.db / androidx.room keep kuralları
+# KALDIRILDI — bu kütüphaneler projeden söküldü (2026-09-22). X-Vault
+# SQL yığını kullanmaz: XVF1 özel ikili format + Android Keystore
+# (bkz. vault/crypto). WorkManager da söküldü: hiç kullanılmıyordu ama
+# her açılışta startup provider'ı üzerinden otomatik başlıyor ve R8 altında
+# yansımayla kurulan WorkDatabase_Impl çökmesine yol açıyordu.
 
 # ══════════════════════════════════════════════════════════
 #  X-Vault Modül 1 — JNI sözleşmesi (KESİNLİKLE DARALTMAYIN)

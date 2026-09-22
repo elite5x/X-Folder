@@ -287,7 +287,18 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.lifecycle.runtime)
     implementation(libs.androidx.lifecycle.service)  // LifecycleService için
-    implementation(libs.androidx.work.runtime)
+    // NOT: WorkManager bağımlılığı SÖKÜLDÜ (2026-09-22). Kodda hiç
+    // kullanılmıyordu ama AAR manifest'iyle gelen androidx.startup
+    // InitializationProvider, WorkManager'ı HER AÇILIŞTA otomatik
+    // başlatıyordu → kendi Room/SQLite DB'sini (WorkDatabase) kuruyordu.
+    // Release'de R8 (minify+optimize) yansımayla kurulan
+    // WorkDatabase_Impl'in gövdesini sildiğinden açılışta
+    // "Failed to create an instance of class
+    // androidx.work.impl.WorkDatabase" çökmesi oluşuyordu.
+    // Ölü bağımlılık söküldü: çökme sınıfı kökten yok, APK küçüldü,
+    // kasa dizinine açılışta yazılan ikinci şifresiz DB kalktı.
+    // (Günün birinde geri gerekirse: consumer proguard kurallarıyla
+    // planlı ekleyin — körlemesine değil.)
 
     // ─── DI — Hilt ────────────────────────────────────────────────
     implementation(libs.hilt.android)
