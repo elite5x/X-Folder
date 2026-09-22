@@ -23,6 +23,7 @@
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
+#include <unistd.h>  // syscall()
 #include <sys/types.h>
 
 #include <linux/filter.h>
