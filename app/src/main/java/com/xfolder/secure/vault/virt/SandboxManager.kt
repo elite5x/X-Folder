@@ -161,8 +161,8 @@ class SandboxManager @Inject constructor(
         url: String,
         expectedSha256: String?,
         dest: File,
-        onProgress: (Int?) -> Unit,
         maxBytes: Long = MAX_DOWNLOAD_BYTES,
+        onProgress: (Int?) -> Unit,
     ) {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
