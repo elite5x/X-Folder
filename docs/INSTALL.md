@@ -34,16 +34,14 @@ Ek not: `app/src/main/AndroidManifest.xml` içinde `<service android:persistent>
 
 ## 1.1 Doğrulama kanıtı (paketlenmiş APK'dan)
 
-> **En güncel kanıt — CI run `35691439075`** (libxvault.so paketlendi +
-> sandbox otomatik kurulum; bkz. §1.4): `BUILD SUCCESSFUL in 6m 59s`
-> (60 görev; NDK 26.1 CMake ×3 ABI + R8); APK `app-release.apk`
-> **6.537.314 B**, sha256 `341ad7cb…dceb2`; `apksigner_exit=0` →
-> **Verifies (v2)**; `launchable-activity:
+> **En güncel kanıt — CI run `35704750003`** (kurtarma zarfı UI'a bağlandı;
+> bkz. §4 "Kurtarma parolası"): `BUILD SUCCESSFUL in 8m 8s`; APK
+> `app-release.apk` **6.545.746 B**, sha256 `c186c082…85f18`;
+> `apksigner_exit=0` → **Verifies (v2)**; `launchable-activity:
 > com.xfolder.secure.ui.LauncherActivity` ('X Folder'); `sharedUserId=yok`.
-> PRoot ikilileri: resmî proot-me v5.3.0, sha256-pinli (XVAULT_PROOT_EVIDENCE).
-> Önceki kanıtlar: `35686423805` (WorkManager sökümü, §1.3), `35683942214`
-> (kurtarma zarfı), `35683039551`, `35681302218`, `35444772126`. İlk kanıt
-> run `35443419965`.
+> Önceki kanıtlar: `35691439075` (libxvault.so + sandbox, §1.4),
+> `35691984883` (proot pin doğrulama), `35686423805` (WorkManager sökümü,
+> §1.3), `35683942214` (kurtarma zarfı API). İlk kanıt run `35443419965`.
 
 Derleme sonrası `aapt2`/`apksigner` ile **APK'nın kendisi** denetlenir; günlükte:
 
@@ -90,6 +88,13 @@ Parola **hiçbir yere yazılmaz** → telefon değişirse/Keystore sıfırlanır
 kasa dosyası + `.rec` + parola ile veri **taşınabilir** kurtarılır
 (`restoreWithRecoveryPassphrase`). Zarfı silmek yalnızca parola-yolunu
 kapatır; normal TEE yolu etkilenmez.
+
+**UI (run `35704750003` ile):** *Sistem Durumu* → **"Kurtarma Parolası
+(Crypt14)"** kartı. Her kasa girdisi için zarf durumu (AÇIK/KAPALI) ve
+eylemler: **Ayarla/Değiştir** (parola + onay; ≥8 karakter),
+**Doğrula** (sabit-zamanlı DEK karşılaştırması), **Geri yükle** (Keystore
+yeniden sarma — atomik), **Kaldır**. Girilen parola hiçbir yere yazılmaz;
+CharArray bellekte sıfırlanır.
 
 **Açılış yolu değişti + otomatik kurtarma (run `35681302218` ✅ SUCCESS,
 `BUILD SUCCESSFUL in 6m 34s`; APK 2.475.116 B; sha256 `872dfc77…`):**
