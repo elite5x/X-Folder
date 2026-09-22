@@ -1,3 +1,5 @@
+import java.net.HttpURLConnection
+import java.net.URL
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -533,7 +535,7 @@ val fetchProot by tasks.registering {
             val url = "https://github.com/proot-me/proot/releases/download/" +
                 "v$prootVersion/proot-v$prootVersion-$assetArch-static"
             println("XVAULT_PROOT_EVIDENCE indiriliyor abi=$abi url=$url")
-            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            val conn = URL(url).openConnection() as HttpURLConnection
             try {
                 conn.connectTimeout = 20_000
                 conn.readTimeout = 60_000
@@ -558,7 +560,7 @@ val fetchProot by tasks.registering {
             ) {
                 throw GradleException("proot ELF değil: abi=$abi")
             }
-            val md = java.security.MessageDigest.getInstance("SHA-256")
+            val md = MessageDigest.getInstance("SHA-256")
             outFile.inputStream().use { f ->
                 val buf = ByteArray(64 * 1024)
                 while (true) {
@@ -567,7 +569,7 @@ val fetchProot by tasks.registering {
                     md.update(buf, 0, r)
                 }
             }
-            val hex = md.digest().joinToString("") { "%02x".format(it) }
+            val hex = md.digest().joinToString("") { b: Byte -> "%02x".format(b) }
             println("XVAULT_PROOT_EVIDENCE abi=$abi size=$len sha256=$hex")
             val expected = prootSha256[abi]
             if (!expected.isNullOrEmpty() && !hex.equals(expected, ignoreCase = true)) {
