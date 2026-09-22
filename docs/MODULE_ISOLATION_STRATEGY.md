@@ -70,6 +70,23 @@ SAVUNMA-DERİNLİĞİ (mevcut, değişmedi)
 
 ## 4. Bu turda kodlananlar
 
+> **GÜNCELLEME (aynı gün, ikinci tur):** L1 artık **dosya-formatı
+> seviyesinde** de bağlı — `RecoveryEnvelope` (`.rec` yan-dosyası):
+> * `RecoveryEnvelope.create/unwrap`: DEK ikinci kez **parola-türetilmiş**
+>   anahtarla sarılır (PBKDF2-HMAC-SHA256 + AES-256-GCM, AAD=kasa-dosya-adı
+>   → zarf başka dosyaya taşınamaz, kurcalama/yanlış-parola ayrımı yok).
+> * `VaultCrypto.extractDekParts` + `rekeyWithRecovery`: Keystore KAYBINDA
+>   (cihaz değişimi) parola → DEK → **güncel cihaz KEK'iyle** yeniden sarma;
+>   XVF1 yük baytlarına dokunulmaz (aynı DEK), çıktı kendi doğrulayıcıyla
+>   kesinleştirilir (fail-closed). Crypt14 taşınabilirlik garantisi.
+> * `VaultFileRepository`: `enableRecoveryPassphrase` / `disableRecoveryPassphrase`
+>   / `hasRecoveryEnvelope` / `verifyRecoveryPassphrase` (sabit-zamanlı)
+>   / `restoreWithRecoveryPassphrase` (atomik tmp→rename).
+> * Test: `RecoveryEnvelopeTest` (roundtrip, yanlış-parola, kurcalama,
+>   AAD-uyuşmazlığı, kesik-zarf, politika redleri, rastgele-tuz).
+
+## 4a. İlk turda kodlananlar
+
 | Parça | Dosya | Test |
 |---|---|---|
 | L1 parola-KDF politikası + türetme | `vault/crypto/PassphraseKdf.kt` | `PassphraseKdfTest` (determinizm, tuz-duyarlığı, politika redleri) |

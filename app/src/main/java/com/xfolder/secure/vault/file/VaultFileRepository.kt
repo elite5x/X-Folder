@@ -283,6 +283,118 @@ class VaultFileRepository @Inject constructor(
      * @throws VaultException okuma/çözme arızasında.
      */
     @Throws(VaultException::class)
+    // ════════════════════════════════════════════════════════════════
+    //  KURTARMA ZARFI API'Sİ (Crypt14 modeli — bkz. RecoveryEnvelope)
+    // ════════════════════════════════════════════════════════════════
+
+    private val RECOVERY_SUFFIX: String = ".rec"
+
+    private fun vaultFileOf(entry: VaultEntry): File = File(vaultDir, entry.name)
+
+    private fun recoveryFileOf(entry: VaultEntry): File =
+        File(vaultDir, entry.name + RECOVERY_SUFFIX)
+
+    /** Bu kasa girdisi için parola-kurtarma zarfı var mı? */
+    fun hasRecoveryEnvelope(entry: VaultEntry): Boolean =
+        runCatching { recoveryFileOf(entry).isFile }.getOrDefault(false)
+
+    /**
+     * Parola-kurtarmayı ETKİNLEŞTİRİR: mevcut DEK, kullanıcının parolasından
+     * türetilen anahtarla ikinci kez sarılıp `.rec` yan-dosyasına yazılır.
+     * Ana XVF1 DEĞİŞMEZ. Parola saklanmaz (Crypt14 modeli).
+     *
+     * @throws VaultException KEYSTORE/MALFORMED — DEK çözülemediyse vb.
+     */
+    suspend fun enableRecoveryPassphrase(entry: VaultEntry, passphrase: CharArray): Unit =
+        withContext(Dispatchers.IO) {
+            requireValidStoredName(entry.name)
+            val f = vaultFileOf(entry)
+            if (!f.isFile) {
+                throw VaultException(
+                    com.xfolder.secure.vault.crypto.VaultStatus.MALFORMED,
+                    "kasa dosyası yok: ${entry.name}",
+                )
+            }
+            val (alias, wrapped) = crypto.extractDekParts(f.readBytes())
+            val dek = crypto.unwrapDekByKeystore(alias, wrapped)
+            try {
+                val envelope = com.xfolder.secure.vault.crypto.RecoveryEnvelope.create(
+                    dek = dek,
+                    passphrase = passphrase,
+                    aad = entry.name,
+                )
+                recoveryFileOf(entry).writeBytes(envelope)
+            } finally {
+                dek.fill(0)
+            }
+        }
+
+    /** Parola-kurtarmayı KAPATIR (`.rec` silinir; ana dosya korunur). */
+    fun disableRecoveryPassphrase(entry: VaultEntry): Boolean =
+        runCatching { recoveryFileOf(entry).delete() }.getOrDefault(false)
+
+    /**
+     * KURTARMA PAROLASINI DOĞRULAR (KEK'e dokunmadan): zarf açılıp DEK
+     * çözülür ve sabit-zamanlı karşılaşırmayla mevcut sarılı DEK ile
+     * tutarlılık denetlenir → UI "parola doğru" göstergesi.
+     */
+    suspend fun verifyRecoveryPassphrase(entry: VaultEntry, passphrase: CharArray): Boolean =
+        withContext(Dispatchers.IO) {
+            val rec = recoveryFileOf(entry)
+            if (!rec.isFile) return@withContext false
+            runCatching {
+                val dek = com.xfolder.secure.vault.crypto.RecoveryEnvelope.unwrap(
+                    rec.readBytes(), passphrase, aad = entry.name,
+                )
+                try {
+                    val (alias, wrapped) = crypto.extractDekParts(vaultFileOf(entry).readBytes())
+                    val keystoreDek = crypto.unwrapDekByKeystore(alias, wrapped)
+                    try { constantTimeEquals(dek, keystoreDek) } finally { keystoreDek.fill(0) }
+                } finally { dek.fill(0) }
+            }.getOrDefault(false)
+        }
+
+    /**
+     * KASA TAŞIMA/KURTARMA: Keystore kaybında (cihaz değişimi) parola-zarfı
+     * ile DEK çözülür, blob GÜNCEL cihaz-anahtarıyla yeniden sarılır ve ana
+     * dosya yerinde değiştirilir. Yük baytları değişmez (aynı DEK).
+     */
+    suspend fun restoreWithRecoveryPassphrase(entry: VaultEntry, passphrase: CharArray): Unit =
+        withContext(Dispatchers.IO) {
+            requireValidStoredName(entry.name)
+            val rec = recoveryFileOf(entry)
+            if (!rec.isFile) {
+                throw VaultException(
+                    com.xfolder.secure.vault.crypto.VaultStatus.MALFORMED,
+                    "kurtarma zarfı yok: ${entry.name}",
+                )
+            }
+            val f = vaultFileOf(entry)
+            val newBlob = crypto.rekeyWithRecovery(
+                oldBlob = f.readBytes(),
+                envelope = rec.readBytes(),
+                passphrase = passphrase,
+                aad = entry.name,
+            )
+            // Atomik-değişim: tmp → rename (yarım-yazma riski yok).
+            val tmp = File(vaultDir, entry.name + ".tmp")
+            tmp.writeBytes(newBlob)
+            if (!tmp.renameTo(f)) {
+                tmp.delete()
+                throw VaultException(
+                    com.xfolder.secure.vault.crypto.VaultStatus.KEYSTORE,
+                    "kasa dosyası değiştirilemedi",
+                )
+            }
+        }
+
+    private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
+        if (a.size != b.size) return false
+        var diff = 0
+        for (i in a.indices) diff = diff or (a[i].toInt() xor b[i].toInt())
+        return diff == 0
+    }
+
     suspend fun openVaultFile(entry: VaultEntry): RamDocument =
         withContext(Dispatchers.IO) {
             requireValidStoredName(entry.name)

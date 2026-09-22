@@ -78,6 +78,14 @@ almayı önerir. Bu kayıtlar ESKI yapıtlardan geliyordu; kökler KAPANDI:
 | Ana iş parçacığında native tarama (ANR) | onCreate SIFIR riskli iş; anti-tamper/motor/servis arka planda |
 | UI kurulum hatası → süreç çökmesi | `LauncherActivity`/`MainActivity` runCatching + **Güvenli Mod** (düz-View) düşüşü; hata `files/diag/last_crash.txt` |
 
+**Kurtarma parolası (Crypt14 modeli, format-seviyesi):**
+Kasa girdisi için parola-kurtarmayı etkinleştirdiğinizde DEK, parolanızdan
+türetilen anahtarla ikinci kez sarılıp `.xvf1.rec` yan-dosyasına yazılır.
+Parola **hiçbir yere yazılmaz** → telefon değişirse/Keystore sıfırlanırsa:
+kasa dosyası + `.rec` + parola ile veri **taşınabilir** kurtarılır
+(`restoreWithRecoveryPassphrase`). Zarfı silmek yalnızca parola-yolunu
+kapatır; normal TEE yolu etkilenmez.
+
 **Açılış yolu değişti + otomatik kurtarma (run `35681302218` ✅ SUCCESS,
 `BUILD SUCCESSFUL in 6m 34s`; APK 2.475.116 B; sha256 `872dfc77…`):**
 

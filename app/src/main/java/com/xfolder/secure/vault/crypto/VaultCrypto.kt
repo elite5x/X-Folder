@@ -30,6 +30,91 @@ class VaultCrypto @Inject constructor(
         const val MAX_PLAIN_BYTES: Long = 256L * 1024L * 1024L
     }
 
+    // ════════════════════════════════════════════════════════════════
+    //  KURTARMA ZARFI KÖPRÜSÜ (Crypt14 modeli — bkz. RecoveryEnvelope)
+    // ════════════════════════════════════════════════════════════════
+
+    /**
+     * XVF1 blob'undan (keyAlias, wrappedDek) çıkarır (başlık katı doğrulanır).
+     * @throws VaultException MALFORMED — bozuk/eksik blob.
+     */
+    /**
+     * Keystore KEK'iyle sarılmış DEK'i çözer (kurtarma-API'si için köprü).
+     * Dönen dizi çağıranın sorumluluğundadır (kullanım sonrası sıfırla).
+     */
+    @Throws(VaultException::class)
+    fun unwrapDekByKeystore(keyAlias: String, wrapped: ByteArray): ByteArray =
+        KeystoreManager.unwrapDek(keyAlias, wrapped)
+
+    @Throws(VaultException::class)
+    fun extractDekParts(blob: ByteArray): Pair<String, ByteArray> {
+        val header = com.xfolder.secure.vault.crypto.VaultFileFormat.parseHeader(blob)
+        val offset = 4 + 2 + 2 + 2 + header.keyAlias.toByteArray(Charsets.UTF_8).size + 2
+        val end = offset + header.wrappedDekLen
+        if (end > blob.size) {
+            throw VaultException(VaultStatus.MALFORMED, "wrapped-DEK sınırlar dışında")
+        }
+        return header.keyAlias to blob.copyOfRange(offset, end)
+    }
+
+    /**
+     * KURTARMA YOLU (Keystore kaybı senaryosu): parola-zarfından DEK'i
+     * çözüp **bulunduğu cihazın güncel Keystore anahtarıyla** yeniden sarar
+     * ve XVF1 blob'unu yeniden kurar (yük baytlarına DOKUNULMAZ — aynı DEK
+     * ile şifreli kalır). Böylece eski cihazdan taşınan kasa, yeni cihazda
+     * parola ile canlandırılır (Crypt14 benzeri taşınabilirlik).
+     *
+     * @param oldBlob eski XVF1 (DEK'i eski/ölü Keystore anahtarına sarılı)
+     * @param envelope `.rec` kurtarma zarfı (AAD = kasa dosya adı)
+     * @param passphrase zarf parolası
+     * @param aad zarfı oluştururken kullanılan kasa dosya adı
+     * @return yeni XVF1 blob (güncel Keystore KEK'iyle sarmalı)
+     */
+    @Throws(VaultException::class)
+    fun rekeyWithRecovery(
+        oldBlob: ByteArray,
+        envelope: ByteArray,
+        passphrase: CharArray,
+        aad: String,
+    ): ByteArray {
+        // 1) DEK'i PAROLADAN çöz (Keystore'a hiç dokunma).
+        val dek = RecoveryEnvelope.unwrap(envelope, passphrase, aad)
+        try {
+            // 2) Eski blob başlığını doğrula (yük sınırları tutarlı mı).
+            val header = com.xfolder.secure.vault.crypto.VaultFileFormat.parseHeader(oldBlob)
+
+            // 3) DEK'i BULUNDUĞU cihazın güncel KEK'iyle sar.
+            val newWrapped = KeystoreManager.wrapDek(
+                DEFAULT_ALIAS,
+                ByteBuffer.wrap(dek.copyOf()),
+            )
+
+            // 4) Başlığı yeniden kur: bayt-şablonu [4][2][2][2][alias][2][wrapped][payload…]
+            val newAliasBytes = DEFAULT_ALIAS.toByteArray(Charsets.UTF_8)
+            val out = java.io.ByteArrayOutputStream(oldBlob.size + 64)
+            out.write(oldBlob, 0, 4 + 2 + 2 + 2)             // magic+ver+flags+aliasLen(eski)
+            out.write(newAliasBytes)                          // yeni alias
+            val wrappedLenShort = newWrapped.size
+            out.write(byteArrayOf(
+                ((wrappedLenShort shr 8) and 0xFF).toByte(),
+                (wrappedLenShort and 0xFF).toByte(),
+            ))
+            out.write(newWrapped)
+            val payloadOffset = 4 + 2 + 2 + 2 +
+                header.keyAlias.toByteArray(Charsets.UTF_8).size + 2 +
+                header.wrappedDekLen
+            out.write(oldBlob, payloadOffset, oldBlob.size - payloadOffset) // IV+len+payload+tag
+
+            val newBlob = out.toByteArray()
+
+            // 5) Çıktıyı KENDİ doğrulayıcımızla kesinleştir (fail-closed).
+            com.xfolder.secure.vault.crypto.VaultFileFormat.parseHeader(newBlob)
+            return newBlob
+        } finally {
+            dek.fill(0)
+        }
+    }
+
     private val initialized = AtomicBoolean(false)
     private val initLock = Any()
 
