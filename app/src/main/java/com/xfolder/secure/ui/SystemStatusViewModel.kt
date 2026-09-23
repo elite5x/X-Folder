@@ -191,8 +191,10 @@ class SystemStatusViewModel @Inject constructor(
         val ub = if (armhf) "armhf" else "arm64"
         val kali = if (armhf) "armhf" else "arm64"
         val archArm = if (armhf) "armv7" else "aarch64"
-        // Alpine edge için aarch64/armv7 seçimi
+        // Alpine için aarch64/armv7 seçimi — latest-stable 3.24.2 (edge dizini sürüm dosyası içermez)
         val alpineArch = if (armhf) "armv7" else "aarch64"
+        // Debian için termux proot-distro v4.17.3 — son kapsamlı rootfs (v5.x varlık içermez)
+        val debianArchSuffix = if (armhf) "arm" else "aarch64"
         return listOf(
             DistroPreset(
                 label = "Ubuntu 24.04",
@@ -202,8 +204,10 @@ class SystemStatusViewModel @Inject constructor(
             ),
             DistroPreset(
                 label = "Debian stable",
-                url = "https://github.com/termux/proot-distro/releases/latest/download/debian-aarch64.tar.xz",
-                note = "resmî termux/proot-distro debian-aarch64 (.tar.xz) — güncel, XZ destekli",
+                url = "https://github.com/termux/proot-distro/releases/download/v4.17.3/" +
+                    "debian-bookworm-$debianArchSuffix-pd-v4.17.3.tar.xz",
+                note = "resmî termux/proot-distro v4.17.3 bookworm (.tar.xz, XZ destekli) — " +
+                    "latest varlık içermez, bu sürüm güncel stabil",
             ),
             DistroPreset(
                 label = "Arch ARM",
@@ -218,15 +222,17 @@ class SystemStatusViewModel @Inject constructor(
             ),
             DistroPreset(
                 label = "Alpine Linux (edge)",
-                url = "https://dl-cdn.alpinelinux.org/alpine/edge/releases/$alpineArch/" +
-                    "alpine-minirootfs-edge-$alpineArch.tar.gz",
-                note = "resmî Alpine edge minirootfs (aarch64/armv7); dl-cdn.alpinelinux.org",
+                url = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/$alpineArch/" +
+                    "alpine-minirootfs-3.24.2-$alpineArch.tar.gz",
+                note = "resmî Alpine latest-stable 3.24.2 minirootfs (aarch64/armv7); " +
+                    "edge dizini tarihli dosya içerir, bu sabit sürüm doğrulanmış",
             ),
             DistroPreset(
                 label = "Fedora ARM64",
-                url = "https://download.fedoraproject.org/pub/fedora/linux/releases/40/Container/" +
-                    "aarch64/images/Fedora-Container-Base-40-1.14.aarch64.tar.xz",
-                note = "resmî Fedora Container Base 40 (aarch64); fedoraproject.org",
+                url = "https://download.fedoraproject.org/pub/fedora/linux/releases/42/Container/" +
+                    "aarch64/images/Fedora-WSL-Base-42-1.1.aarch64.tar.xz",
+                note = "resmî Fedora WSL Base 42 (aarch64 tar.xz, XZ destekli); " +
+                    "Container-Base OCI yerine düz WSL rootfs — PRoot için doğru",
             ),
         )
     }
