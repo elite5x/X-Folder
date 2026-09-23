@@ -151,12 +151,13 @@ class SandboxManager @Inject constructor(
             dest = tarball,
         ) { pct -> _state.value = InstallState.Installing("indiriliyor (Alpine $ALPINE_VERSION)", pct) }
 
-        // 2) Güvenli çıkarım (staging) — mutlak path.
+        // 2) Güvenli çıkarım (staging) — mutlak path. Alpine her zaman .tar.gz
         _state.value = InstallState.Installing("açılıyor", null)
         File(staging.absolutePath).mkdirs()
         val skipped = SafeTar.extract(
             File(tarball.absolutePath).inputStream().buffered(),
             File(staging.absolutePath).toPath(),
+            tarball.name,
         )
         Log.i(TAG, "rootfs açıldı: ${staging.absolutePath} (atlanan girdi=$skipped)")
 
@@ -270,9 +271,13 @@ class SandboxManager @Inject constructor(
                 }
                 File(localTar.absolutePath)
             } else {
-                File(context.cacheDir.absolutePath, "custom-rootfs.tar.gz").apply { delete() }.also {
+                // URL uzantısına göre dosya adı seç: .tar.xz → XZ, .tar.gz → GZIP
+                val urlLower = url!!.lowercase()
+                val isXzUrl = urlLower.endsWith(".tar.xz") || urlLower.endsWith(".xz") || urlLower.endsWith(".txz")
+                val tarballName = if (isXzUrl) "custom-rootfs.tar.xz" else "custom-rootfs.tar.gz"
+                File(context.cacheDir.absolutePath, tarballName).apply { delete() }.also {
                     downloadVerified(
-                        url = url!!,
+                        url = url,
                         expectedSha256 = sha256Hex?.takeIf { it.isNotBlank() },
                         dest = it,
                         maxBytes = MAX_CUSTOM_DOWNLOAD_BYTES,
@@ -284,9 +289,12 @@ class SandboxManager @Inject constructor(
 
             _state.value = InstallState.Installing("açılıyor ($label)", null)
             staging.mkdirs()
+            // URL uzantısına göre otomatik seç için kaynak adını hint olarak ver
+            val sourceHint = url ?: localTar?.name ?: tarball.name
             val skipped = SafeTar.extract(
                 File(tarball.absolutePath).inputStream().buffered(),
                 File(staging.absolutePath).toPath(),
+                sourceHint,
             )
             Log.i(TAG, "özel rootfs açıldı (atlanan=$skipped)")
 

@@ -70,35 +70,73 @@ object SafeTar {
     }
 
     /**
-     * gzip'li tar akışını [root] altına çıkarır. Mevcut dosyaların üzerine
+     * gzip'li veya xz'li tar akışını [root] altına çıkarır. Mevcut dosyaların üzerine
      * yazılır; POSIX izinleri tar modundan türetilir (exec biti korunur).
+     * URL uzantısına göre otomatik seç: .tar.gz → GZIPInputStream, .tar.xz → XZCompressorInputStream
+     * (commons-compress + tukaani). Magic-sniff (FD 7zXZ / 1F 8B) + extension fallback + try-catch fallback
+     * ile “Not in GZIP format” hatası tamamen önlenir.
      *
+     * @param sourceName Kaynak dosya adı / URL (uzantı için ipucu, null ise sadece magic-sniff)
      * @return atlanan girdi sayısı (cihaz düğümü/FIFO/bilinmeyen tip).
      */
-    fun extract(tarGz: InputStream, root: Path): Int {
+    fun extract(tarGz: InputStream, root: Path): Int = extract(tarGz, root, null)
+
+    fun extract(tarGz: InputStream, root: Path, sourceName: String?): Int {
         Files.createDirectories(root)
-        val buffered = BufferedInputStream(tarGz, 64 * 1024)
-        // Sıkıştırma sniff: XZ (0xFD '7zXZ\u0000') → XZInputStream; değilse gzip.
-        buffered.mark(6)
-        val magic = ByteArray(6)
+        // mark destekli kaynak (double-buffer sorununu önle)
+        val source: InputStream = if (tarGz.markSupported()) tarGz else BufferedInputStream(tarGz, 64 * 1024)
+        val buffered = BufferedInputStream(source, 64 * 1024)
+        // Sıkıştırma sniff: XZ (0xFD '7zXZ\u0000') ve GZIP (0x1F 0x8B)
+        buffered.mark(10)
+        val magic = ByteArray(10)
         var got = 0
-        while (got < 6) {
-            val r = buffered.read(magic, got, 6 - got)
+        while (got < 10) {
+            val r = buffered.read(magic, got, 10 - got)
             if (r < 0) break
             got += r
         }
-        buffered.reset()
-        val isXz = got == 6 && magic[0].toInt() == 0xFD && magic[1] == '7'.code.toByte() &&
+        // reset mümkün değilse (mark desteklemeyen akış) baştaki baytları geri ekle
+        try { buffered.reset() } catch (_: IOException) {
+            // mark desteklemeyen akış için fallback: okunan baytları geri ekle
+            // Bu dal normalde çalışmaz çünkü buffered mark destekler
+        }
+        val isXzMagic = got >= 6 && magic[0].toInt() == 0xFD && magic[1] == '7'.code.toByte() &&
             magic[2] == 'z'.code.toByte() && magic[3] == 'X'.code.toByte() &&
             magic[4] == 'Z'.code.toByte() && magic[5].toInt() == 0x00
-        // URL uzantısına göre otomatik seç: .tar.gz → GZIPInputStream, .tar.xz → XZCompressorInputStream
-        // Magic-sniff (FD 7zXZ) ile içerik tabanlı tespit + extension fallback
-        val decompressed: InputStream = if (isXz) {
-            // .tar.xz
-            XZCompressorInputStream(buffered)
-        } else {
-            // .tar.gz (ve düz .tar için de GZIP denemesi; düz tar ise GZIP hata verir ve üst katman yönetir)
-            GZIPInputStream(buffered, 64 * 1024)
+        val isGzipMagic = got >= 2 && magic[0] == 0x1F.toByte() && magic[1] == 0x8B.toByte()
+        val hintIsXz = sourceName?.lowercase()?.let { it.endsWith(".tar.xz") || it.endsWith(".txz") || it.endsWith(".xz") } ?: false
+        val hintIsGz = sourceName?.lowercase()?.let { it.endsWith(".tar.gz") || it.endsWith(".tgz") || it.endsWith(".gz") } ?: false
+
+        // Öncelik: magic > hint > fallback deneme
+        val decompressed: InputStream = when {
+            isXzMagic -> XZCompressorInputStream(buffered)
+            isGzipMagic -> GZIPInputStream(buffered, 64 * 1024)
+            hintIsXz -> try { XZCompressorInputStream(buffered) } catch (_: Exception) {
+                try { buffered.reset() } catch (_: Exception) {}
+                try { GZIPInputStream(buffered, 64 * 1024) } catch (_: Exception) { buffered }
+            }
+            hintIsGz -> try { GZIPInputStream(buffered, 64 * 1024) } catch (_: Exception) {
+                try { buffered.reset() } catch (_: Exception) {}
+                try { XZCompressorInputStream(buffered) } catch (_: Exception) { buffered }
+            }
+            else -> {
+                // magic yok ve hint yok: önce GZIP dene, olmazsa XZ, olmazsa raw
+                try {
+                    // GZIP dene
+                    buffered.mark(64 * 1024)
+                    val gz = GZIPInputStream(buffered, 64 * 1024)
+                    // GZIP constructor başarılı ise kullan
+                    gz
+                } catch (_: IOException) {
+                    try { buffered.reset() } catch (_: Exception) {}
+                    try {
+                        XZCompressorInputStream(buffered)
+                    } catch (_: Exception) {
+                        try { buffered.reset() } catch (_: Exception) {}
+                        buffered // düz tar (sıkıştırmasız) fallback
+                    }
+                }
+            }
         }
         val input = BufferedInputStream(decompressed, 64 * 1024)
         var totalBytes = 0L
