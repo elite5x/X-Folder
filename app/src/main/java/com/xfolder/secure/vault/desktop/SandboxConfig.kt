@@ -28,6 +28,8 @@ data class SandboxConfig(
     val directProotBinary: File? = null,
     /** true ise [directProotBinary] kullanılır, [loginPrefix] yoksayılır. */
     val useDirectProot: Boolean = false,
+    /** PRoot geçici dizini (host tarafı, PROOT_TMP_DIR). “Permission denied” için cache/proot-tmp. */
+    val prootTmpDir: File? = null,
     /**
      * @deprecated X11 soket köprüsü kaldırıldı — yerine VNC (Xvfb+x11vnc
      *   → localhost:5900) kullanılır. Geriye dönük uyum için alan tutulur
@@ -176,7 +178,11 @@ data class SandboxConfig(
          * [bindAllowRoots] = `filesDir` → sandbox'a YALNIZCA uygulamanın kendi
          * özel dizini bağlanabilir (katı allowlist).
          */
-        fun default(filesDir: File, distroName: String = "debian"): SandboxConfig {
+        fun default(
+            filesDir: File,
+            distroName: String = "debian",
+            prootTmpDir: File? = null,
+        ): SandboxConfig {
             // KRİTİK: tüm path'ler mutlak — "./" kaynaklı SafeTar
             // "güvensiz dizin adı: ./" hatası engellenir.
             val filesAbs = File(filesDir.absolutePath)
@@ -186,7 +192,16 @@ data class SandboxConfig(
                 rootfsDir = File(root.absolutePath),
                 guestHomeDir = File(File(root.absolutePath), "root"),
                 bindAllowRoots = listOf(filesAbs),
+                prootTmpDir = prootTmpDir?.let { File(it.absolutePath) },
             )
+        }
+
+        /** PROOT_TMP_DIR için env ekle + dizini oluştur (Permission denied fix). */
+        fun ensureProotTmpEnv(env: MutableMap<String, String>, prootTmpDir: File?) {
+            if (prootTmpDir != null) {
+                try { File(prootTmpDir.absolutePath).mkdirs() } catch (_: Exception) {}
+                env["PROOT_TMP_DIR"] = prootTmpDir.absolutePath
+            }
         }
     }
 }

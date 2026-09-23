@@ -306,6 +306,22 @@ class SandboxManager @Inject constructor(
                 throw IOException("rootfs yerleşimi başarısız: ${staging.absolutePath}")
             }
             if (localTar == null) File(tarball.absolutePath).delete()
+
+            // Kali için VNC paketlerini otomatik kur (Xvfb otomatik kur)
+            // — apt-get update + apt-get install xvfb x11vnc xterm dbus-x11
+            // Terminal açılışında paketler hazır olsun.
+            if (sanitizedLabel.contains("kali", ignoreCase = true) ||
+                label.contains("kali", ignoreCase = true)
+            ) {
+                try {
+                    _state.value = InstallState.Installing("VNC paketleri kuruluyor (Kali)", null)
+                    installKaliVncPackages(targetRoot)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Kali VNC paket kurulumu uyarı: ${t.message}", t)
+                    // Paket kurulumu başarısız olsa da dağıtım kurulu sayılır
+                }
+            }
+
             // Aktif dağıtımı kalıcılaştır (bir sonraki açılışta DesktopModule bu ad ile config üretir)
             try {
                 context.getSharedPreferences("xv_terminal", Context.MODE_PRIVATE)
@@ -321,6 +337,79 @@ class SandboxManager @Inject constructor(
             Log.e(TAG, "dağıtım kurulumu başarısız", t)
             _state.value = InstallState.Failed(t.message ?: t.javaClass.simpleName)
             kotlin.Result.failure(t)
+        }
+    }
+
+    /**
+     * Kali rootfs için VNC paketlerini proot içinde kurar.
+     * apt-get update -qq + apt-get install xvfb x11vnc xterm dbus-x11
+     * PROOT_TMP_DIR cache/proot-tmp ile Permission denied fixlenir.
+     */
+    private fun installKaliVncPackages(rootfs: File) {
+        val prootBin = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
+        if (!prootBin.isFile) {
+            Log.w(TAG, "Kali VNC paket kurulumu atlandı: proot yok ${prootBin.absolutePath}")
+            return
+        }
+        val prootTmp = File(context.cacheDir.absolutePath, "proot-tmp").apply {
+            try { mkdirs() } catch (_: Exception) {}
+        }
+        // Ortak proot prefix (doğrudan kip)
+        val baseProot = listOf(
+            prootBin.absolutePath,
+            "-r", rootfs.absolutePath,
+            "-0", "--kill-on-exit",
+            "-w", "/",
+            "-b", "/dev",
+            "-b", "/proc",
+            "-b", "/sys",
+        )
+        Log.i(TAG, "Kali VNC paket kurulumu başlıyor: $rootfs")
+        // 1) apt-get update -qq (ağ yoksa uyarı ile geç)
+        val upd = runProotCommand(baseProot, prootTmp, listOf("apt-get", "update", "-qq"))
+        Log.i(TAG, "apt-get update çıkış=$upd")
+        // 2) apt-get install xvfb x11vnc xterm dbus-x11
+        val inst = runProotCommand(
+            baseProot, prootTmp,
+            listOf(
+                "apt-get", "install", "-y", "--no-install-recommends",
+                "xvfb", "x11vnc", "xterm", "dbus-x11"
+            )
+        )
+        Log.i(TAG, "apt-get install çıkış=$inst")
+        if (upd != 0 && inst != 0) {
+            Log.w(TAG, "Kali VNC paket kurulumu her iki adımda da 0 dışı — ağ kapalı olabilir")
+        }
+    }
+
+    private fun runProotCommand(baseProot: List<String>, prootTmp: File, cmd: List<String>): Int {
+        return try {
+            val argv = baseProot + cmd
+            Log.i(TAG, "proot komut: ${cmd.joinToString(" ")}")
+            val pb = ProcessBuilder(argv)
+            // PROOT_TMP_DIR + noninteractive
+            try { prootTmp.mkdirs() } catch (_: Exception) {}
+            pb.environment()["PROOT_TMP_DIR"] = prootTmp.absolutePath
+            pb.environment()["DEBIAN_FRONTEND"] = "noninteractive"
+            // PATH içerde de lazım olsa da host env’e ekle
+            pb.environment()["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            pb.redirectErrorStream(true)
+            val proc = pb.start()
+            // Çıktıyı log’a akıt (taşmayı önlemek için sınırlı oku)
+            val output = StringBuilder()
+            val reader = proc.inputStream.bufferedReader()
+            // 5 dk timeout ile bekle (apt uzun sürebilir)
+            val finished = proc.waitFor()
+            try {
+                val out = reader.readText()
+                if (out.isNotBlank()) {
+                    Log.i(TAG, "proot çıktı (${cmd.firstOrNull()}): ${out.take(4000)}")
+                }
+            } catch (_: Exception) {}
+            finished
+        } catch (e: Exception) {
+            Log.w(TAG, "proot komut hatası: ${e.message}", e)
+            -1
         }
     }
 

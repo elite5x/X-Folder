@@ -90,7 +90,7 @@ fun defaultShellSpec(
         }
         // Komut YOK → proot-distro etkileşimli kabuk açar.
     }
-    val env = mapOf(
+    val env = mutableMapOf(
         "TERM" to "xterm-256color",
         "LANG" to "C.UTF-8",
         "HOME" to "/root",
@@ -109,6 +109,11 @@ fun defaultShellSpec(
         // yönetir; yalnızca ptrace izne açılır (gerisi engelli kalır).
         "XV_SECCOMP_PTRACE" to "1",
     )
+    // PRoot temp dizini: “can't create temporary directory: Permission denied” fix
+    config.prootTmpDir?.let { tmp ->
+        try { File(tmp.absolutePath).mkdirs() } catch (_: Exception) {}
+        env["PROOT_TMP_DIR"] = tmp.absolutePath
+    }
     return ShellSpec(argv, env, config.rootfsDir.absolutePath)
 }
 

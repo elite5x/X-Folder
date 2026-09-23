@@ -299,6 +299,10 @@ class ProotVncBackend @Inject constructor(
                 .redirectError(File("/dev/null"))
             // Host env'den DISPLAY çakışması olmasın
             pb.environment()["DISPLAY"] = config.vncDisplay
+            // PRoot temp dizini: Permission denied fix
+            val tmpDir = config.prootTmpDir ?: File(File(appContext.cacheDir.absolutePath), "proot-tmp")
+            try { File(tmpDir.absolutePath).mkdirs() } catch (_: Exception) {}
+            pb.environment()["PROOT_TMP_DIR"] = tmpDir.absolutePath
             pb.start()
         } catch (e: Exception) {
             Log.w(logTag, "$tag spawn hatası: ${e.message}")

@@ -287,7 +287,12 @@ class ProotGuiLauncher @Inject constructor(
                 )
             }
             try {
-                val pid = runner.spawn(host, endpoint.env(), config.rootfsDir)
+                val env = endpoint.env().toMutableMap()
+                config.prootTmpDir?.let { tmp ->
+                    try { java.io.File(tmp.absolutePath).mkdirs() } catch (_: Exception) {}
+                    env["PROOT_TMP_DIR"] = tmp.absolutePath
+                }
+                val pid = runner.spawn(host, env, config.rootfsDir)
                 LaunchResult.Started(pid, app.name)
             } catch (e: Exception) {
                 LaunchResult.Failed(LaunchError.SPAWN_FAILED, e.message)

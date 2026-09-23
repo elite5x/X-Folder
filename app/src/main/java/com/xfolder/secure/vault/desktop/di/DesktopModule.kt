@@ -40,6 +40,10 @@ object DesktopModule {
         // kullanıcı-alanı dizinidir. Rootfs ilk açılışta SandboxManager
         // tarafından indirilir (Alpine 3.22, sha256-pinned).
         val proot = File(File(context.applicationInfo.nativeLibraryDir).absolutePath, "libproot.so")
+        // PRoot geçici dizini: Permission denied için cache/proot-tmp (host tarafı)
+        val prootTmp = File(File(context.cacheDir.absolutePath), "proot-tmp").apply {
+            try { mkdirs() } catch (_: Exception) {}
+        }
         // Aktif dağıtım: kullanıcı Dağıtım Merkezi'nden seçtiyse o, yoksa alpine
         val activeDistro = try {
             context.getSharedPreferences("xv_terminal", Context.MODE_PRIVATE)
@@ -47,9 +51,10 @@ object DesktopModule {
                 ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 64 }
         } catch (_: Exception) { null }
         val distroName = activeDistro ?: "alpine"
-        return SandboxConfig.default(File(context.filesDir.absolutePath), distroName).copy(
+        return SandboxConfig.default(File(context.filesDir.absolutePath), distroName, prootTmp).copy(
             useDirectProot = true,
             directProotBinary = proot,
+            prootTmpDir = prootTmp,
         )
     }
 
