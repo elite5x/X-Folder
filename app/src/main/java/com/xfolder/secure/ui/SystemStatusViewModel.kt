@@ -273,7 +273,7 @@ class SystemStatusViewModel @Inject constructor(
             )
             _distro.value = DistroUi(
                 busy = false,
-                message = if (r.isSuccess) "Kurulum tamamlandı: ${label.trim().ifBlank { \"yerel-dagitim\" }} — Terminal'i açın"
+                message = if (r.isSuccess) "Kurulum tamamlandı: ${label.trim().ifBlank { "yerel-dagitim" }} — Terminal'i açın"
                 else "kurulum başarısız: ${r.exceptionOrNull()?.message}",
             )
         }
