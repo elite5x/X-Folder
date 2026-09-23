@@ -217,8 +217,8 @@ class SystemStatusViewModel @Inject constructor(
             DistroPreset(
                 label = "Kali Linux ARM64",
                 url = "https://kali.download/nethunter-images/current/rootfs/" +
-                    "kali-nethunter-rootfs-full-$kali.tar.xz",
-                note = "resmî kali.download full rootfs (.tar.xz destekli); SHA256SUMS aynı dizinde",
+                    "kali-nethunter-rootfs-minimal-$kali.tar.xz",
+                note = "resmî kali.download minimal rootfs (.tar.xz destekli); SHA256SUMS aynı dizinde",
             ),
             DistroPreset(
                 label = "Alpine Linux (edge)",
@@ -255,7 +255,12 @@ class SystemStatusViewModel @Inject constructor(
             _distro.value = DistroUi(
                 busy = false,
                 message = if (r.isSuccess) "Kurulum tamamlandı: ${label.trim()} (sandbox/${label.trim()}) — Terminal'i açın"
-                else "kurulum başarısız: ${r.exceptionOrNull()?.message}",
+                else {
+                    val ex = r.exceptionOrNull()
+                    val detail = ex?.message?.takeIf { it.isNotBlank() } ?: ex?.javaClass?.simpleName ?: "bilinmeyen hata"
+                    android.util.Log.e("SandboxManager", "Kurulum hatası", ex)
+                    "kurulum başarısız: $detail"
+                },
             )
         }
     }
@@ -279,7 +284,12 @@ class SystemStatusViewModel @Inject constructor(
             _distro.value = DistroUi(
                 busy = false,
                 message = if (r.isSuccess) "Kurulum tamamlandı: ${label.trim().ifBlank { "yerel-dagitim" }} — Terminal'i açın"
-                else "kurulum başarısız: ${r.exceptionOrNull()?.message}",
+                else {
+                    val ex = r.exceptionOrNull()
+                    val detail = ex?.message?.takeIf { it.isNotBlank() } ?: ex?.javaClass?.simpleName ?: "bilinmeyen hata"
+                    android.util.Log.e("SandboxManager", "Kurulum hatası", ex)
+                    "kurulum başarısız: $detail"
+                },
             )
         }
     }

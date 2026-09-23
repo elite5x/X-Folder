@@ -335,7 +335,9 @@ class SandboxManager @Inject constructor(
             kotlin.Result.success(Unit)
         } catch (t: Throwable) {
             Log.e(TAG, "dağıtım kurulumu başarısız", t)
-            _state.value = InstallState.Failed(t.message ?: t.javaClass.simpleName)
+            Log.e("SandboxManager", "Kurulum hatası", t)
+            val msg = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName ?: "bilinmeyen hata"
+            _state.value = InstallState.Failed(msg)
             kotlin.Result.failure(t)
         }
     }
