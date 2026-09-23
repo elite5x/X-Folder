@@ -14,14 +14,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
 /**
- * X-Vault Masaüstü — gömülü X11 ekran ucu.
+ * X-Vault Masaüstü — gömülü X11 ekran ucu (DEPRECATED — VNC kullanın).
  *
- * Konuk (`DISPLAY=:0`) ile host arasındaki TEK köprü, uygulama-özel
- * dizindeki UNIX soketidir: `…/files/x11/X0` → konukta
- * `/tmp/.X11-unix/X0` olarak bağlanır ([prootBindArgs]). TCP YOKTUR
- * (X11 TCP dinleyicisi saldırı yüzeyidir — kasıtlı kapalı).
+ * Eski mimari: konuk (`DISPLAY=:0`) ile host arasındaki TEK köprü,
+ * uygulama-özel dizindeki UNIX soketiydi: `…/files/x11/X0` → konukta
+ * `/tmp/.X11-unix/X0` ([prootBindArgs]). TCP YOKTU.
+ *
+ * Yeni mimari (VNC): proot içinde `Xvfb :1 + x11vnc/TigerVNC → localhost:5900`,
+ * Android `127.0.0.1:5900`'e VNC client ile bağlanır; `x11_bridge` tamamen
+ * kaldırıldı. Bu dosya yalnızca geriye dönük test uyumu için korunur —
+ * yeni kod [VncDisplayService] / [VncEndpoint] kullanmalıdır.
  *
  * @param display `:0`…`:99` (şırınga koruması: kalıp denetimi).
+ * @deprecated VNC
  */
 data class DisplayEndpoint(
     val display: String = ":0",
@@ -106,15 +111,22 @@ interface XServerBackend {
     fun stop()
 }
 
-/** Gömülü sunucu derlenmedikçe fail-closed hata verir. */
+/**
+ * @deprecated X11 soket köprüsü kaldırıldı — VNC kullanın.
+ * Gömülü X11 stub'u artık kullanılmıyor; VNC arka-ucu
+ * [com.xfolder.secure.vault.desktop.ProotVncBackend] üzerinden
+ * `Xvfb :1 + x11vnc → localhost:5900` sağlar. Bu sınıf yalnızca
+ * geriye dönük test uyumu için tutulur ve her zaman başarısız döner.
+ */
+@Deprecated("VNC tabanlı VncDisplayService kullanın — x11_bridge kaldırıldı")
 class EmbeddedX11Backend @Inject constructor() : XServerBackend {
-    override val name: String = "embedded-stub"
+    override val name: String = "embedded-stub-deprecated"
 
     override suspend fun start(hostSocket: File): Result<Unit> =
         Result.failure(
             UnsupportedOperationException(
-                "gömülü X11 sunucusu bu derlemede yok (x11_bridge stub); " +
-                    "SandboxConfig.x11ProviderPackage ile harici sağlayıcı yapılandırın",
+                "X11 gömülü sunucusu kaldırıldı — VNC kullanın: " +
+                    "SandboxConfig.vncEnabled=true, VncDisplayService.ensureReady() → localhost:5900",
             ),
         )
 
@@ -152,13 +164,13 @@ class ExternalX11AppBackend(
 }
 
 /**
- * X11 ekran yaşam-döngüsü yöneticisi (tekil).
+ * X11 ekran yaşam-döngüsü yöneticisi (DEPRECATED — VNC kullanın).
  *
- * [ensureReady]: arka-ucu başlatır, UNIX soketinin oluşmasını
- * [timeoutMs] boyunca yoklar; hazırsa [DisplayStatus.Ready] döner.
- * Başarısızlıkta durum akışı [DisplayStatus.Failed] olur ve başlatma
- * REDDEDİLİR (ekransız GUI başlatma yok).
+ * Geriye dönük uyum için korunur; Hilt artık [VncDisplayService] sağlar.
+ * Yeni kod doğrudan [VncDisplayService.ensureReady] (localhost:5900) kullanmalıdır.
+ * Bu sınıfın [ensureReady] çağrıları VNC adaptörü üzerinden yönlenir.
  */
+@Deprecated("VNC tabanlı VncDisplayService kullanın — x11_bridge kaldırıldı")
 @Singleton
 class X11DisplayService @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -182,8 +194,10 @@ class X11DisplayService @Inject constructor(
         withContext(Dispatchers.IO) {
             when (val cur = _status.value) {
                 is DisplayStatus.Ready -> {
-                    // Soket silinmiş olabilir (sunucu çöktü) → yeniden dene.
-                    if (cur.endpoint.hostSocket.exists()) return@withContext cur
+                    // VNC adaptöründe port kontrolü, yoksa soket.
+                    if (isVncAdapterBackend()) {
+                        if (isVncPortOpen()) return@withContext cur
+                    } else if (cur.endpoint.hostSocket.exists()) return@withContext cur
                 }
                 is DisplayStatus.Starting -> return@withContext cur
                 else -> Unit
@@ -206,6 +220,29 @@ class X11DisplayService @Inject constructor(
                 }
                 return@withContext fail(code, e?.message)
             }
+            // VNC adaptöründe UNIX soketi yerine TCP portu beklenir.
+            if (isVncAdapterBackend()) {
+                val deadline = SystemClock.elapsedRealtime() + timeoutMs
+                try {
+                    while (SystemClock.elapsedRealtime() < deadline) {
+                        if (isVncPortOpen()) {
+                            // Geriye dönük uyum için dummy soket dosyası oluştur
+                            // (eski kod hostSocket.exists() bekleyebilir).
+                            try {
+                                socketFile.parentFile?.mkdirs()
+                                if (!socketFile.exists()) socketFile.createNewFile()
+                            } catch (_: Exception) { }
+                            val ready = DisplayStatus.Ready(endpoint)
+                            _status.value = ready
+                            return@withContext ready
+                        }
+                        delay(200L)
+                    }
+                } catch (_: Exception) {
+                    return@withContext fail(DisplayError.INTERRUPTED, null)
+                }
+                return@withContext fail(DisplayError.SOCKET_TIMEOUT, backend.name + " (VNC port 5900 açılmadı)")
+            }
             val deadline = SystemClock.elapsedRealtime() + timeoutMs
             try {
                 while (SystemClock.elapsedRealtime() < deadline) {
@@ -221,6 +258,18 @@ class X11DisplayService @Inject constructor(
             }
             fail(DisplayError.SOCKET_TIMEOUT, backend.name)
         }
+
+    private fun isVncAdapterBackend(): Boolean =
+        backend.name.startsWith("vnc-adapter") || backend.name.startsWith("vnc-proot")
+
+    private fun isVncPortOpen(host: String = "127.0.0.1", port: Int = 5900): Boolean {
+        return try {
+            java.net.Socket().use { s ->
+                s.connect(java.net.InetSocketAddress(host, port), 300)
+                true
+            }
+        } catch (_: Exception) { false }
+    }
 
     /** Sunucuyu durdurur ve durumu sıfırlar. */
     fun shutdown() {

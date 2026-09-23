@@ -3,17 +3,15 @@ package com.xfolder.secure.vault.desktop
 import android.view.Surface
 
 /**
- * X-Vault Masaüstü — NDK X11 köprüsü (`x11_bridge.cpp`, `libxvault` içi).
+ * X-Vault Masaüstü — NDK X11 köprüsü (`x11_bridge.cpp`, `libxvault` içi) — DEPRECATED.
  *
- * JNI sözleşmesi (statik kayıt — mevcut `JNI_OnLoad`'a dokunulmaz):
- *  - `nativePing` → [PROTOCOL_VERSION] (köprü ABI'si mevcut).
- *  - `nativeAttach` → 0 başarı; negatif `-errno` (stub: `-ENOSYS`).
- *  - `nativeDetach` → her zaman 0 (idempotent).
- *  - `nativePointer`/`nativeKey` → 0 ya da negatif `-errno`.
- *
- * Tüm çağrılar fail-closed'dur: kitaplık ya da yöntem yoksa
- * [isBridgePresent] false döner, arayüz yer-tutucu çizer.
+ * `x11_bridge` tamamen kaldırıldı (CMake `XV_DESKTOP_X11` OFF); yerine VNC
+ * (`Xvfb :1 + x11vnc → localhost:5900`) kullanılır. Bu nesne yalnızca
+ * geriye dönük derleme uyumu için korunur — [isBridgePresent] her zaman
+ * false döner (native `x11_bridge.cpp` derlenmediğinden `nativePing`
+ * bulunamaz). Yeni kod [VncDisplayService] / [VncSurfaceView] kullanmalıdır.
  */
+@Deprecated("x11_bridge kaldırıldı — VNC kullanın")
 object X11Native {
 
     /** Köprü ABI sürümü (C++ `XV_X11_PROTOCOL_VERSION` ile eşleşir). */

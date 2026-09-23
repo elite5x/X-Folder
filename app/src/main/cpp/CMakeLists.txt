@@ -29,7 +29,10 @@ option(XVAULT_USE_BORINGSSL
 set(XVAULT_BORINGSSL_TAG "master" CACHE STRING
   "BoringSSL git etiketi/dalı (tekrarlanabilir derleme için sabitleyin)")
 option(XV_DESKTOP_X11
-  "X11 köprü stub'unu derle (gömülü sunucu dikiş noktası; fail-closed)."
+  "X11 köprü stub'unu derle (KALDIRILDI — VNC kullanın; OFF kalmalı)."
+  OFF)
+option(XV_DESKTOP_VNC
+  "VNC tabanlı masaüstü (Xvfb + x11vnc/TigerVNC → localhost:5900)."
   ON)
 option(XV_TERMINAL_PTY
   "PTY sürücüsünü derle (uçbirim öykünücüsü için fork/exec + PTY)."
@@ -58,11 +61,16 @@ set(XVAULT_SOURCES
   src/seccomp_policy.cpp
 )
 
-# X-Vault Masaüstü/GUI: X11 köprü stub'u (fail-closed; gömülü sunucu
-# dikiş noktası). Kapatmak için: -DXV_DESKTOP_X11=OFF
+# X-Vault Masaüstü/GUI: X11 köprü stub'u KALDIRILDI (VNC tabanlı).
+# x11_bridge.cpp artık derlenmez; VNC sunucusu proot içinde Xvfb+x11vnc
+# / TigerVNC ile sağlanır (Android localhost:5900'e VNC client ile bağlanır).
+# Eski bayrak -DXV_DESKTOP_X11=ON verilirse uyarı basılır ama yine de
+# derlenmez (x11_bridge dependency tamamen kaldırıldı).
 if(XV_DESKTOP_X11)
-  message(STATUS "[xvault] desktop: x11_bridge stub compiled (fail-closed)")
-  list(APPEND XVAULT_SOURCES src/x11_bridge.cpp)
+  message(WARNING "[xvault] desktop: XV_DESKTOP_X11 is deprecated and ignored (VNC-only build); x11_bridge NOT compiled")
+endif()
+if(XV_DESKTOP_VNC)
+  message(STATUS "[xvault] desktop: VNC backend enabled (Xvfb + x11vnc / TigerVNC → localhost:5900)")
 endif()
 
 # X-Vault Terminal: PTY sürücüsü (posix_openpt + fork/exec).

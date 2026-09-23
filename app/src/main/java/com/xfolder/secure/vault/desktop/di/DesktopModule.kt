@@ -1,11 +1,12 @@
 package com.xfolder.secure.vault.desktop.di
 
 import android.content.Context
-import com.xfolder.secure.vault.desktop.EmbeddedX11Backend
-import com.xfolder.secure.vault.desktop.ExternalX11AppBackend
 import com.xfolder.secure.vault.desktop.GuiProcessRunner
 import com.xfolder.secure.vault.desktop.ProcessBuilderRunner
+import com.xfolder.secure.vault.desktop.ProotVncBackend
 import com.xfolder.secure.vault.desktop.SandboxConfig
+import com.xfolder.secure.vault.desktop.VncDisplayService
+import com.xfolder.secure.vault.desktop.VncServerBackend
 import com.xfolder.secure.vault.desktop.XServerBackend
 import dagger.Module
 import dagger.Provides
@@ -16,11 +17,13 @@ import java.io.File
 import javax.inject.Singleton
 
 /**
- * X-Vault Masaüstü — Hilt bağlantıları.
+ * X-Vault Masaüstü — Hilt bağlantıları (VNC tabanlı).
  *
- * Arka-uç seçimi [SandboxConfig.x11ProviderPackage]'e göre yapılır:
- * paket verilmişse harici X11 uygulaması, yoksa gömülü sunucu dikişi
- * ([EmbeddedX11Backend] — derlenmemiş sunucuda fail-closed).
+ * Eski X11 soket köprüsü (`x11_bridge` / `X11DisplayService`) kaldırıldı;
+ * yerine proot içinde `Xvfb :1 + x11vnc` → `localhost:5900` VNC akışı
+ * kullanılır. [VncDisplayService] tek doğruluk kaynağıdır. Geriye dönük
+ * uyum için [X11DisplayService] hâlâ sağlanır ama VNC adaptörü üzerinden
+ * çalışır (UNIX soketi yok, TCP portu var).
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -52,19 +55,45 @@ object DesktopModule {
 
     @Provides
     @Singleton
+    fun provideVncServerBackend(
+        @ApplicationContext context: Context,
+        config: SandboxConfig,
+    ): VncServerBackend = ProotVncBackend(context.applicationContext, config)
+
+    @Provides
+    @Singleton
+    fun provideVncDisplayService(
+        @ApplicationContext context: Context,
+        config: SandboxConfig,
+        backend: VncServerBackend,
+    ): VncDisplayService = VncDisplayService(context.applicationContext, config, backend)
+
+    /**
+     * @deprecated X11 soket köprüsü kaldırıldı — VNC kullanın.
+     * Geriye dönük uyum için VNC adaptörü döndürülür.
+     */
+    @Deprecated("VNC tabanlı VncDisplayService kullanın")
+    @Provides
+    @Singleton
     fun provideXServerBackend(
         @ApplicationContext context: Context,
         config: SandboxConfig,
-    ): XServerBackend {
-        val pkg = config.x11ProviderPackage
-        return if (pkg != null) {
-            ExternalX11AppBackend(context.applicationContext, pkg)
-        } else {
-            EmbeddedX11Backend()
-        }
-    }
+        vncBackend: VncServerBackend,
+    ): XServerBackend = VncBackedX11Adapter(vncBackend)
 
     @Provides
     @Singleton
     fun provideGuiProcessRunner(): GuiProcessRunner = ProcessBuilderRunner()
+
+    /**
+     * Eski [XServerBackend] arayüzünü VNC arka-ucuna bağlayan adaptör.
+     * `hostSocket` parametresi yoksayılır — VNC portu kullanılır.
+     */
+    private class VncBackedX11Adapter(
+        private val vnc: VncServerBackend,
+    ) : XServerBackend {
+        override val name: String get() = "vnc-adapter:${vnc.name}"
+        override suspend fun start(hostSocket: java.io.File): Result<Unit> = vnc.start()
+        override fun stop() = vnc.stop()
+    }
 }

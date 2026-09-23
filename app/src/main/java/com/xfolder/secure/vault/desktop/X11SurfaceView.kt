@@ -135,18 +135,12 @@ class StubX11Renderer(
 }
 
 /**
- * X-Vault Masaüstü — X11 `SurfaceView` sarmalayıcısı.
+ * X-Vault Masaüstü — X11 `SurfaceView` sarmalayıcısı — DEPRECATED (VNC kullanın).
  *
- * Çift-kipli çalışır:
- *  1. **Native kip** ([nativeBridgeEnabled] + köprü `attach` 0 dönerse):
- *     `Surface` NDK sunucusuna devredilir; dokunma/tuş olayları
- *     [inputSink] üzerinden köprüye akar.
- *  2. **Yer-tutucu kip** (köprü yok/başarısız): [X11Renderer] (varsayılan
- *     [StubX11Renderer]) durum ekranı çizer; giriş yine [inputSink]'e
- *     gider (sunucu gelince hazır).
- *
- * Compose tarafında `AndroidView(factory = { X11SurfaceView(it) })`
- * ile gömülür (bkz. `DesktopScreen`).
+ * `x11_bridge` kaldırıldı; yerine [VncSurfaceView] (`localhost:5900` VNC
+ * client, RFB 3.8, raw encoding) kullanılır. Bu sınıf yalnızca geriye
+ * dönük derleme/test uyumu için korunur — yeni kod doğrudan
+ * [VncSurfaceView] + [StubVncRenderer] kullanmalıdır.
  */
 class X11SurfaceView @JvmOverloads constructor(
     context: Context,

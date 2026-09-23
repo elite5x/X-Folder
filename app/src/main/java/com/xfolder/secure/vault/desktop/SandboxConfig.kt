@@ -29,11 +29,26 @@ data class SandboxConfig(
     /** true ise [directProotBinary] kullanılır, [loginPrefix] yoksayılır. */
     val useDirectProot: Boolean = false,
     /**
-     * Harici X11 sağlayıcı uygulama paketi (örn. Termux-X11 tabanlı).
-     * null ise gömülü sunucu beklenir ([EmbeddedX11Backend] stub'u
-     * fail-closed hata verir — bkz. `docs/MODULE_DESKTOP_GUI.md`).
+     * @deprecated X11 soket köprüsü kaldırıldı — yerine VNC (Xvfb+x11vnc
+     *   → localhost:5900) kullanılır. Geriye dönük uyum için alan tutulur
+     *   ama hiçbir mantık tarafından OKUNMAZ. Yeni kod [vncEnabled],
+     *   [vncDisplay], [vncPort] kullanmalıdır.
      */
+    @Deprecated("VNC tabanlı DisplayService kullanın — x11_bridge kaldırıldı")
     val x11ProviderPackage: String? = null,
+    // ── VNC (Xvfb + x11vnc/TigerVNC → localhost:5900) ──────────────
+    /** VNC sunucusu etkin mi? false ise masaüstü başlatma atlanır. */
+    val vncEnabled: Boolean = true,
+    /** Konuk tarafı DISPLAY (Xvfb display numarası, örn. `:1`). */
+    val vncDisplay: String = ":1",
+    /** Android tarafının bağlanacağı VNC portu (`x11vnc -rfbport`). */
+    val vncPort: Int = 5900,
+    /** VNC dinleme adresi — güvenlik için daima `127.0.0.1` (localhost). */
+    val vncHost: String = "127.0.0.1",
+    /** Xvfb geometrisi (`-screen 0 WxHxD`). */
+    val vncGeometry: String = "1024x768",
+    /** Renk derinliği (24 → 32bpp). */
+    val vncDepth: Int = 24,
     /**
      * Ek bağlamalar: (hostYolu → konukYolu) çiftleri.
      *
@@ -52,6 +67,18 @@ data class SandboxConfig(
      */
     val bindAllowRoots: List<File> = emptyList(),
 ) {
+    init {
+        require(vncDisplay.matches(Regex(":[0-9]{1,2}"))) {
+            "geçersiz VNC DISPLAY: $vncDisplay"
+        }
+        require(vncPort in 5900..5999) { "geçersiz VNC portu: $vncPort" }
+        require(vncHost == "127.0.0.1" || vncHost == "localhost") {
+            "VNC host yalnızca localhost olabilir: $vncHost"
+        }
+        require(vncGeometry.matches(Regex("[0-9]{3,4}x[0-9]{3,4}"))) {
+            "geçersiz VNC geometrisi: $vncGeometry"
+        }
+    }
 
     /**
      * Verilen host yolunun sandbox'a bağlanması güvenli mi?

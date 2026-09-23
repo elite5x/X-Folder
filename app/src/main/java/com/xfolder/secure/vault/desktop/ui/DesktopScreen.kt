@@ -50,19 +50,23 @@ import com.xfolder.secure.vault.desktop.DesktopApp
 import com.xfolder.secure.vault.desktop.DesktopViewModel
 import com.xfolder.secure.vault.desktop.DisplayStatus
 import com.xfolder.secure.vault.desktop.GuiIconLoader
-import com.xfolder.secure.vault.desktop.StubX11Renderer
-import com.xfolder.secure.vault.desktop.X11SurfaceView
+import com.xfolder.secure.vault.desktop.StubVncRenderer
+import com.xfolder.secure.vault.desktop.VncStatus
+import com.xfolder.secure.vault.desktop.VncSurfaceView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * X-Vault — masaüstü ekranı: uygulama ızgarası + canlı X11 görünümü.
+ * X-Vault — masaüstü ekranı: uygulama ızgarası + canlı VNC görünümü.
+ *
+ * VNC mimarisi: proot içinde `Xvfb :1 + x11vnc/TigerVNC → localhost:5900`,
+ * Android tarafı [VncSurfaceView] ile render eder (x11_bridge kaldırıldı).
  *
  * Durumlar ([DesktopViewModel.UiState]):
  *  - Sandbox yok → kurulum yönergesi ([SandboxMissingPane]).
  *  - Izgara → tıklanabilir simgeler ([AppGrid]); başlatma başarılıysa
  *    canlı görünüme otomatik geçilir.
- *  - Canlı görünüm → [X11SurfaceView] tam-ekran ([LiveDesktopPane]).
+ *  - Canlı görünüm → [VncSurfaceView] tam-ekran ([LiveDesktopPane]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -116,6 +120,7 @@ fun DesktopScreen(vm: DesktopViewModel = hiltViewModel()) {
                 !ui.installed -> SandboxMissingPane(onRetry = { vm.refresh() })
                 ui.liveView -> LiveDesktopPane(
                     display = ui.display,
+                    vncStatus = ui.vncStatus,
                     backendName = ui.backendName,
                     onClose = { vm.setLiveView(false) },
                     onEnsure = { vm.ensureDisplay() },
@@ -201,19 +206,30 @@ private fun AppTile(app: DesktopApp, onLaunch: (DesktopApp) -> Unit) {
 }
 
 /**
- * Canlı X11 bölmesi: [X11SurfaceView] + durum şeridi.
+ * Canlı VNC bölmesi: [VncSurfaceView] + durum şeridi.
  * Durum metni çiziciye durum-tutucuyla akar (yüzey yeniden
- * kurulmadan güncellenir).
+ * kurulmadan güncellenir). VNC akışı `127.0.0.1:5900` üzerinden
+ * `SurfaceView` üzerinde render edilir (x11_bridge yok).
  */
 @Composable
 private fun LiveDesktopPane(
     display: DisplayStatus,
+    vncStatus: VncStatus,
     backendName: String,
     onClose: () -> Unit,
     onEnsure: () -> Unit,
 ) {
     val label = remember { mutableStateOf("") }
-    val renderer = remember { StubX11Renderer { label.value } }
+    val renderer = remember { StubVncRenderer { label.value } }
+    // VNC portu — durumdan çek
+    val vncPort = when (vncStatus) {
+        is VncStatus.Ready -> vncStatus.endpoint.port
+        else -> 5900
+    }
+    val vncDisplay = when (vncStatus) {
+        is VncStatus.Ready -> vncStatus.endpoint.display
+        else -> ":1"
+    }
     Column(Modifier.fillMaxSize()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -223,21 +239,25 @@ private fun LiveDesktopPane(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text(
-                text = displayLabel(display, backendName),
+                text = vncDisplayLabel(vncStatus, backendName) + "  ·  " + displayLabel(display, backendName),
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.weight(1f),
             )
-            if (display is DisplayStatus.Failed || display is DisplayStatus.Stopped) {
+            if (vncStatus is VncStatus.Failed || vncStatus is VncStatus.Stopped) {
                 TextButton(onClick = onEnsure) { Text("Bağlan") }
             }
             TextButton(onClick = onClose) { Text("Izgara") }
         }
         AndroidView(
             factory = { ctx ->
-                X11SurfaceView(ctx).apply { setRenderer(renderer) }
+                VncSurfaceView(ctx).apply {
+                    host = "127.0.0.1"
+                    port = vncPort
+                    setRenderer(renderer)
+                }
             },
             update = {
-                val s = displayLabel(display, backendName)
+                val s = vncDisplayLabel(vncStatus, backendName)
                 if (label.value != s) label.value = s
                 renderer.redraw()
             },
@@ -245,6 +265,16 @@ private fun LiveDesktopPane(
         )
     }
 }
+
+private fun vncDisplayLabel(status: VncStatus, backend: String): String =
+    when (status) {
+        is VncStatus.Stopped -> "VNC durduruldu ($backend)"
+        is VncStatus.Starting -> "VNC başlatılıyor… ($backend)"
+        is VncStatus.Ready ->
+            "VNC ${status.endpoint.host}:${status.endpoint.port} DISPLAY=${status.endpoint.display} ($backend)"
+        is VncStatus.Failed ->
+            "VNC hata: ${status.error.message}${status.detail?.let { " — $it" } ?: ""} ($backend)"
+    }
 
 private fun displayLabel(display: DisplayStatus, backend: String): String =
     when (display) {

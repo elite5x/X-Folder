@@ -87,10 +87,18 @@ class ProcessBuilderRunner @Inject constructor() : GuiProcessRunner {
 fun buildGuestArgv(execArgv: List<String>, display: String): List<String> =
     listOf("env", "DISPLAY=$display") + execArgv
 
+/** VNC konuk argv'si — aynı sözleşme, VNC display'i (`:1`) kullanılır. */
+fun buildVncGuestArgv(execArgv: List<String>, vncDisplay: String): List<String> =
+    buildGuestArgv(execArgv, vncDisplay)
+
 /**
  * Host argv'si (proot-distro kipi):
  * `proot-distro login <dağıtım> --bind X … -- env DISPLAY=:0 <exec…>`.
+ *
+ * @deprecated X11 soket bind'i artık kullanılmıyor — VNC (TCP) için
+ * [buildVncDistroHostArgv] kullanın. Geriye dönük test uyumu için korunur.
  */
+@Deprecated("VNC kullanın")
 fun buildDistroHostArgv(
     config: SandboxConfig,
     endpoint: DisplayEndpoint,
@@ -109,6 +117,27 @@ fun buildDistroHostArgv(
 }
 
 /**
+ * VNC host argv'si (proot-distro kipi) — X11 soket bind'i YOK,
+ * yalnızca extraBinds + konuk argv. VNC TCP `localhost:5900` üzerinden
+ * çalışır, bağlama gerektirmez.
+ */
+fun buildVncDistroHostArgv(
+    config: SandboxConfig,
+    @Suppress("UNUSED_PARAMETER") vncEndpoint: VncEndpoint,
+    guestArgv: List<String>,
+): List<String> {
+    val out = ArrayList<String>(config.loginPrefix.size + guestArgv.size + 8)
+    out.addAll(config.loginPrefix)
+    for ((h, g) in config.effectiveExtraBinds) {
+        out.add("--bind")
+        out.add("$h:$g")
+    }
+    out.add("--")
+    out.addAll(guestArgv)
+    return out
+}
+
+/**
  * Host argv'si (doğrudan proot kipi) — uçbirim yoluyla AYNI sözleşme:
  * `proot -r <rootfs> -0 --kill-on-exit -w / -b /dev -b /proc -b X …
  * env DISPLAY=:0 <exec…>`.
@@ -116,7 +145,10 @@ fun buildDistroHostArgv(
  * `-0` (sahte-root) GUI uygulamaları için gerekli (/etc, /usr/lib yazmaları);
  * `--kill-on-exit` iz/takılı süreç bırakmaz; `/dev`+`/proc` GUI'nin
  * temel cihaz/bilgi düğümleri içindir (X11 soketi ayrı bind edilir).
+ *
+ * @deprecated VNC (TCP) için [buildVncDirectProotArgv] kullanın.
  */
+@Deprecated("VNC kullanın")
 fun buildDirectProotArgv(
     config: SandboxConfig,
     endpoint: DisplayEndpoint,
@@ -138,6 +170,39 @@ fun buildDirectProotArgv(
     out.add("-b")
     out.add("/proc")
     out.addAll(endpoint.bindArgs("-b", config.bindAllowRoots))
+    for ((h, g) in config.effectiveExtraBinds) {
+        out.add("-b")
+        out.add("$h:$g")
+    }
+    out.addAll(guestArgv)
+    return out
+}
+
+/**
+ * VNC host argv'si (doğrudan proot kipi) — X11 bind'i YOK, yalnızca
+ * `/dev`+`/proc`+extraBinds. DISPLAY `VncEndpoint.display` ile verilir.
+ */
+fun buildVncDirectProotArgv(
+    config: SandboxConfig,
+    @Suppress("UNUSED_PARAMETER") vncEndpoint: VncEndpoint,
+    guestArgv: List<String>,
+): List<String> {
+    val proot = requireNotNull(config.directProotBinary) {
+        "doğrudan kip için directProotBinary gerekli"
+    }
+    val out = ArrayList<String>(guestArgv.size + 10)
+    out.add(proot.absolutePath)
+    out.add("-r")
+    out.add(config.rootfsDir.absolutePath)
+    out.add("-0")
+    out.add("--kill-on-exit")
+    out.add("-w")
+    out.add("/")
+    out.add("-b")
+    out.add("/dev")
+    out.add("-b")
+    out.add("/proc")
+    // X11 soket bind'i kaldırıldı — VNC TCP localhost:5900 kullanır
     for ((h, g) in config.effectiveExtraBinds) {
         out.add("-b")
         out.add("$h:$g")
@@ -174,17 +239,18 @@ fun validateExecArgv(argv: List<String>): LaunchError? {
 }
 
 /**
- * PRoot konuk-GUI başlatıcısı (tekil).
+ * PRoot konuk-GUI başlatıcısı (tekil) — VNC tabanlı.
  *
  * Akış: sandbox kurulu mu? → argv geçerli mi? → terminal uygulaması mı?
- * → ekran hazır mı ([X11DisplayService.ensureReady]) → ayrık işlem üret.
- * Herhangi bir adım başarısızsa [LaunchResult.Failed] (ekransız veya
- * doğrulanmamış başlatma YOK).
+ * → VNC ekran hazır mı ([VncDisplayService.ensureReady] → localhost:5900)
+ * → ayrık proot işlem üret. X11 soket bind'i yoktur; DISPLAY=:1 VNC
+ * sunucusuna (Xvfb :1 + x11vnc/TigerVNC) işaret eder.
+ * Herhangi bir adım başarısızsa [LaunchResult.Failed].
  */
 @Singleton
 class ProotGuiLauncher @Inject constructor(
     private val config: SandboxConfig,
-    private val displayService: X11DisplayService,
+    private val vncService: VncDisplayService,
     private val runner: GuiProcessRunner,
 ) {
 
@@ -201,18 +267,19 @@ class ProotGuiLauncher @Inject constructor(
             if (app.terminalApp) {
                 return@withContext LaunchResult.NeedsTerminal(app)
             }
-            val status = displayService.ensureReady()
-            val ready = status as? DisplayStatus.Ready
+            val status = vncService.ensureReady()
+            val ready = status as? VncStatus.Ready
                 ?: return@withContext LaunchResult.Failed(
                     LaunchError.DISPLAY_NOT_READY,
-                    (status as? DisplayStatus.Failed)?.error?.message,
+                    (status as? VncStatus.Failed)?.error?.message,
                 )
-            val guest = buildGuestArgv(app.execArgv, ready.endpoint.display)
+            val endpoint = ready.endpoint
+            val guest = buildVncGuestArgv(app.execArgv, endpoint.display)
             val host = try {
                 if (config.useDirectProot) {
-                    buildDirectProotArgv(config, ready.endpoint, guest)
+                    buildVncDirectProotArgv(config, endpoint, guest)
                 } else {
-                    buildDistroHostArgv(config, ready.endpoint, guest)
+                    buildVncDistroHostArgv(config, endpoint, guest)
                 }
             } catch (e: Exception) {
                 return@withContext LaunchResult.Failed(
@@ -220,8 +287,7 @@ class ProotGuiLauncher @Inject constructor(
                 )
             }
             try {
-                // Host ortamına da DISPLAY verilir (doğrudan proot aktarır).
-                val pid = runner.spawn(host, ready.endpoint.env(), config.rootfsDir)
+                val pid = runner.spawn(host, endpoint.env(), config.rootfsDir)
                 LaunchResult.Started(pid, app.name)
             } catch (e: Exception) {
                 LaunchResult.Failed(LaunchError.SPAWN_FAILED, e.message)
