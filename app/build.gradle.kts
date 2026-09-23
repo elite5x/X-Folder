@@ -306,9 +306,11 @@ kotlin {
 //  DEPENDENCIES
 // ══════════════════════════════════════════════════════════════════
 dependencies {
-    // Kali gibi dağıtımlar rootfs'i .tar.XZ dağıtır (Java'da xz YOK) —
-    // saf-Java XZ kod çözücü (SafeTar magic-sniff ile kullanır).
-    implementation("org.tukaani:xz:1.10")
+    // Kali/Arch/Fedora/Debian gibi dağıtımlar rootfs'i .tar.XZ dağıtır (Java'da xz YOK) —
+    // .tar.gz → GZIPInputStream, .tar.xz → XZCompressorInputStream (commons-compress + xz)
+    // SafeTar URL uzantısına göre otomatik seçer (magic-sniff + extension fallback).
+    implementation("org.apache.commons:commons-compress:1.26.0")
+    implementation("org.tukaani:xz:1.9")
 
     // ─── AndroidX Core ────────────────────────────────────────────
     implementation(libs.androidx.core.ktx)

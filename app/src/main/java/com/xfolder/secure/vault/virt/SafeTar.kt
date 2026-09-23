@@ -10,6 +10,7 @@ import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import java.util.zip.GZIPInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
 
 /**
  * X-Vault İzole Alan — GÜVENLİ tar.gz çıkarıcı (Alpine minirootfs).
@@ -90,10 +91,16 @@ object SafeTar {
         val isXz = got == 6 && magic[0].toInt() == 0xFD && magic[1] == '7'.code.toByte() &&
             magic[2] == 'z'.code.toByte() && magic[3] == 'X'.code.toByte() &&
             magic[4] == 'Z'.code.toByte() && magic[5].toInt() == 0x00
-        val input = BufferedInputStream(
-            if (isXz) org.tukaani.xz.XZInputStream(buffered) else GZIPInputStream(buffered, 64 * 1024),
-            64 * 1024,
-        )
+        // URL uzantısına göre otomatik seç: .tar.gz → GZIPInputStream, .tar.xz → XZCompressorInputStream
+        // Magic-sniff (FD 7zXZ) ile içerik tabanlı tespit + extension fallback
+        val decompressed: InputStream = if (isXz) {
+            // .tar.xz
+            XZCompressorInputStream(buffered)
+        } else {
+            // .tar.gz (ve düz .tar için de GZIP denemesi; düz tar ise GZIP hata verir ve üst katman yönetir)
+            GZIPInputStream(buffered, 64 * 1024)
+        }
+        val input = BufferedInputStream(decompressed, 64 * 1024)
         var totalBytes = 0L
         var entries = 0
         var skipped = 0

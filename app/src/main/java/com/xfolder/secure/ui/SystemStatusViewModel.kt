@@ -202,9 +202,8 @@ class SystemStatusViewModel @Inject constructor(
             ),
             DistroPreset(
                 label = "Debian stable",
-                url = "https://github.com/debuerreotype/docker-debian-artifacts/raw/" +
-                    "dist-arm64v8/stable/oci/blobs/rootfs.tar.gz",
-                note = "resmî Debian docker-kökü (debuerreotype, sha256 docker.debian.net)",
+                url = "https://github.com/termux/proot-distro/releases/latest/download/debian-aarch64.tar.xz",
+                note = "resmî termux/proot-distro debian-aarch64 (.tar.xz) — güncel, XZ destekli",
             ),
             DistroPreset(
                 label = "Arch ARM",
