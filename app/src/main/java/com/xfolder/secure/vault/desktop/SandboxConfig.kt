@@ -78,8 +78,12 @@ data class SandboxConfig(
                 canon == rc || canon.startsWith("$rc/")
             }
         }
+        // Ham yol VE çözümlenmiş yol birlikte denetlenir: sembolik bağ
+        // (ör. /sbin → /usr/sbin) denylist'i atlatamaz.
+        val literal = hostPath.trimEnd('/')
         return DENIED_HOST_BIND_ROOTS.none { denied ->
-            canon == denied || canon.startsWith("$denied/")
+            canon == denied || canon.startsWith("$denied/") ||
+                literal == denied || literal.startsWith("$denied/")
         }
     }
 

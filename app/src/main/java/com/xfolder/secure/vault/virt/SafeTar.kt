@@ -52,13 +52,16 @@ object SafeTar {
      * Güvensizse null döner — kötücül ad asla dosya-sistemine dokunmaz.
      */
     fun sanitizePath(root: Path, rawName: String): Path? {
-        var name = rawName.replace('\\', '/')
+        // Boş ad geçersizdir. Ters eğik çizgi (Windows yolu hilesi) ve NUL reddedilir.
+        if (rawName.isEmpty()) return null
+        if (rawName.contains('\\') || rawName.contains('\u0000')) return null
+        var name = rawName
         while (name.startsWith("./")) name = name.substring(2)
+        if (name == ".") name = ""
         if (name.startsWith("/")) return null
-        if (name.contains('\u0000')) return null
         val parts = name.split('/').filter { it.isNotEmpty() }
-        // Boş kalıntı ("./" girdisi — Alpine minirootfs tar'ının İLK
-        // girdisi böyledir) = kökün kendisi → kök dizinini döndür.
+        // Kök girdisi ("./", ".", "././" — Alpine minirootfs tar'ının İLK
+        // girdisi "./" biçimindedir) = kökün kendisi → kök dizinini döndür.
         if (parts.isEmpty()) return root
         if (parts.any { it == ".." || it == "." }) return null
         val resolved = root.resolve(parts.joinToString("/")).normalize()

@@ -43,9 +43,10 @@ class TamperFindingTest {
 
     @Test
     fun `fatal ve degraded maskeleri ayrık ve tam kapsar`() {
-        // Fatal: bit 0-7 + 11 → 0x08FF. Degraded: 8,9,10,12,13,14,15 → 0xF700.
-        assertEquals(0x08FF, TamperFinding.FATAL_MASK)
-        assertEquals(0xF700, TamperFinding.DEGRADED_MASK)
+        // Fatal: bit 0 + 2-7 + 11 → 0x08FD (TRACEME = bit 1, 2026-09-22'de degraded).
+        // Degraded: 1,8,9,10,12,13,14,15 → 0xF702.
+        assertEquals(0x08FD, TamperFinding.FATAL_MASK)
+        assertEquals(0xF702, TamperFinding.DEGRADED_MASK)
         assertEquals(0, TamperFinding.FATAL_MASK and TamperFinding.DEGRADED_MASK)
         assertEquals(0xFFFF, TamperFinding.FATAL_MASK or TamperFinding.DEGRADED_MASK)
     }
@@ -53,7 +54,7 @@ class TamperFindingTest {
     @Test
     fun `olumluluk bayraklari siddet-tablosuyla eslesir`() {
         val fatal = setOf(
-            TamperFinding.DEBUGGER_TRACERPID, TamperFinding.DEBUGGER_TRACEME,
+            TamperFinding.DEBUGGER_TRACERPID,
             TamperFinding.FRIDA_PORT, TamperFinding.FRIDA_PROC,
             TamperFinding.FRIDA_MAPS, TamperFinding.FRIDA_FILES,
             TamperFinding.XPOSED_MAPS, TamperFinding.XPOSED_FILES,
@@ -120,7 +121,7 @@ class TamperFindingTest {
     }
 
     @Test
-    fun `strict-derlemede temiz-disi her-seviye kilitler`() {
+    fun `strict-derlemede yalniz FATAL kilitler (DEGRADED uyari)`() {
         val clean = TamperState(
             findingsMask = 0, level = SecurityLevel.CLEAN, enforced = true,
         )
@@ -131,7 +132,8 @@ class TamperFindingTest {
             decoded = setOf(TamperFinding.ROOT_SU),
             enforced = true,
         )
-        assertTrue(degraded.isLockedDown)
+        // DEGRADED yalnız uyarıdır (Sistem Durumu'nda görünür; kasa açık kalır).
+        assertFalse(degraded.isLockedDown)
         val fatal = TamperState(
             findingsMask = TamperFinding.FRIDA_PORT.mask,
             level = SecurityLevel.FATAL,

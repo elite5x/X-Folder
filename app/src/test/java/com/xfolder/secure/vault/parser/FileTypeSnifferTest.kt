@@ -44,7 +44,7 @@ class FileTypeSnifferTest {
     private fun webp(w: Int = 3, h: Int = 2): ByteArray =
         "RIFF".toByteArray(Charsets.US_ASCII) + ByteArray(4) +
             "WEBP".toByteArray(Charsets.US_ASCII) +
-            "VP8X".toByteArray(Charsets.US_ASCII) + ByteArray(4) + ByteArray(3) +
+            "VP8X".toByteArray(Charsets.US_ASCII) + ByteArray(4) + ByteArray(4) +
             byteArrayOf((w - 1).toByte(), 0, 0, (h - 1).toByte(), 0, 0)
 
     @Test
