@@ -67,10 +67,49 @@ val hasReleaseSigning: Boolean = signingProp("RELEASE_STORE_FILE") != null
 /** AOSP platform imza anahtarı verildi mi? (yalnızca `system` varyantı) */
 val hasPlatformSigning: Boolean = signingProp("PLATFORM_STORE_FILE") != null
 
+/**
+ * YAYIN KAPISI (fail-closed, rapor #3 / §10.3): release görevleri yalnızca
+ * imza anahtarı VE üretim OTA anchor'ı mevcutsa çalışır.
+ */
+gradle.taskGraph.whenReady {
+    val releaseRequested = allTasks.any { t ->
+        t.name.contains("Release") &&
+            listOf("assemble", "bundle", "package", "install").any { t.name.startsWith(it) }
+    }
+    if (releaseRequested) {
+        val missing = mutableListOf<String>()
+        if (!hasReleaseSigning) {
+            missing += "RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD"
+        }
+        if (!rootProject.file("app/src/main/cpp/keys/ota_release_anchor.h").exists()) {
+            missing += "app/src/main/cpp/keys/ota_release_anchor.h (üretim OTA anahtarı)"
+        }
+        if (missing.isNotEmpty()) {
+            throw GradleException("YAYIN DERLEMESİ DURDURULDU — eksik: " + missing.joinToString("; "))
+        }
+    }
+}
+
+/**
+ * Sürüm kaynağı (tek doğruluk noktası). Faz 3 kararı:
+ *   versionName = MAJOR.MINOR.PATCH
+ *   versionCode = MAJOR*10000 + MINOR*100 + PATCH   (1.0.0 = 10000)
+ * versionCode monoton artmak ZORUNDADIR: OTA anti-rollback buna dayanır.
+ */
+val xfVersionMajor = 1
+val xfVersionMinor = 0
+val xfVersionPatch = 0
+require(xfVersionMinor in 0..99 && xfVersionPatch in 0..99) {
+    "versionCode şeması: MINOR ve PATCH 0..99 aralığında olmalı"
+}
+val xfVersionName = "$xfVersionMajor.$xfVersionMinor.$xfVersionPatch"
+val xfVersionCode = xfVersionMajor * 10000 + xfVersionMinor * 100 + xfVersionPatch
+
 android {
     namespace   = "com.xfolder.secure"
     // Compose-BOM 2026.06.01 + Hilt 2.60 AAR zeminleri (36 yetmedi) → 37.
-    // targetSdk 34'te kalır (çalışma-zamanı davranışı değişmez).
+    // targetSdk 36 (Faz 3 kararı: sideload dağıtımında da güncel API hedefi).
+    // Edge-to-edge ve arka plan kısıtı davranışları CİHAZ TESTİNDE doğrulanmalı.
     compileSdk  = 37
     // X-Vault Modül 1: libxvault (C++20 NDK çekirdeği) için sabit NDK.
     ndkVersion  = "26.1.10909125"
@@ -91,9 +130,9 @@ android {
     defaultConfig {
         applicationId   = "com.xfolder.secure"
         minSdk          = 26  // Android 8.0+ (StrongBox API min gereksinimi)
-        targetSdk       = 34
-        versionCode     = 2
-        versionName     = "1.1.0"
+        targetSdk       = 36
+        versionCode     = xfVersionCode
+        versionName     = xfVersionName
 
         // Başlatıcı (activity-alias) varsayılan olarak ETKİN → uygulama
         // menüde görünür ve açılabilir. `system` varyantında kapatılır
@@ -120,6 +159,12 @@ android {
             (project.findProperty("xvaultTamperExitOnFatal") as? String)
                 ?.toBooleanStrictOrNull() ?: false
         buildConfigField("boolean", "TAMPER_EXIT_ON_FATAL", tamperExitOnFatal.toString())
+        // Faz 3 (OtaCheck): sabit yayın kanalı. Kullanıcı URL giremez.
+        buildConfigField(
+            "String",
+            "OTA_INDEX_URL",
+            "\"https://github.com/a23521745-hub/X-Folder/releases/latest/download/index.json\"",
+        )
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++20")
@@ -197,13 +242,15 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // KURULABİLİRLİK: release artık İMZALI üretilir. Özel anahtar
-            // verilmediyse debug anahtarına düşülür (APK yine kurulabilir;
-            // üretim için keystore.properties verin).
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("vaultRelease")
-            } else {
-                signingConfigs.getByName("debug")
+            // YAYIN İMZASI (Faz 3, rapor #3): release HER ZAMAN vaultRelease ile
+            // imzalanır. Anahtar yoksa aşağıdaki görev kapısı derlemeyi durdurur;
+            // debug anahtarına SESSİZ düşüş yoktur.
+            signingConfig = signingConfigs.getByName("vaultRelease")
+            externalNativeBuild {
+                cmake {
+                    // Üretim OTA trust anchor'ı zorunlu (CMake FATAL_ERROR aksi hâlde).
+                    arguments += listOf("-DXV_RELEASE_BUILD=ON")
+                }
             }
             buildConfigField("boolean", "IS_SYSTEM_APP", "true")
             buildConfigField("String", "DB_SCHEMA_VERSION", "\"1\"")

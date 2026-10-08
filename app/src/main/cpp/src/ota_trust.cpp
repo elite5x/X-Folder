@@ -13,6 +13,14 @@
 
 #include <string.h>
 
+// Faz 3: ÜRETİM anchor'ı (yalnızca ORTAK anahtar; özel anahtar burada YOK).
+// Dosya, yayın anahtarından `scripts/ota_tool.py keygen --header-out` ile
+// üretilip COMMIT edilir. Yoksa yayın derlemesi CMake/#error ile durur.
+#if __has_include("../keys/ota_release_anchor.h")
+#include "../keys/ota_release_anchor.h"  // XV_OTA_RELEASE_KEY_ID / _PUBKEY
+#define XV_HAVE_RELEASE_ANCHOR 1
+#endif
+
 // ⚠️  KRİTİK GÜVENLİK KAPISI
 // Aşağıdaki EXAMPLE anchor RFC 8032 TEST 1 anahtarıdır — HERKESÇE BİLİNİR.
 // Release derlemesine girmesi hâlinde SALDIRGAN kendi OTA zarfını imzalayıp
@@ -56,12 +64,30 @@ constexpr OtaTrustAnchor kTestAnchor = {
 #pragma message("XVault OTA: TEST trust anchor ETKIN (debug-only olmali!)")
 #endif
 
+// Yayın derlemesi kapısı (derleme zamanı, çift güvence; CMake ile aynı).
+#if defined(XV_RELEASE_BUILD)
+#if !defined(XV_HAVE_RELEASE_ANCHOR)
+#error "XV_RELEASE_BUILD: keys/ota_release_anchor.h yok (üretim OTA anahtarı zorunlu)"
+#endif
+#if defined(XV_OTA_ALLOW_EXAMPLE_ANCHOR) || defined(XV_OTA_ENABLE_TEST_KEY)
+#error "XV_RELEASE_BUILD: örnek/test anchor yayın derlemesine giremez"
+#endif
+#endif
+
+#if defined(XV_HAVE_RELEASE_ANCHOR)
+constexpr OtaTrustAnchor kReleaseAnchor = {XV_OTA_RELEASE_KEY_ID,
+                                           XV_OTA_RELEASE_PUBKEY};
+#endif
+
 constexpr const OtaTrustAnchor* kAnchors[] = {
 #if defined(XV_OTA_ALLOW_EXAMPLE_ANCHOR)
     &kExampleAnchor,   // yalnızca dev/demo (herkesçe bilinen anahtar)
 #endif
 #ifdef XV_OTA_ENABLE_TEST_KEY
     &kTestAnchor,      // yalnızca debug (enstrümantasyon testleri)
+#endif
+#if defined(XV_HAVE_RELEASE_ANCHOR)
+    &kReleaseAnchor,   // üretim (yayın) anahtarı
 #endif
 };
 // Üretimde bu dizi BOŞTUR → OtaFindAnchor her zaman nullptr döner ve

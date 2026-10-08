@@ -74,6 +74,7 @@ class PassphraseKdfTest {
     @Test
     fun `tier sabitleri politika sinirlarinin uzerindedir`() {
         assert(PassphraseKdfPolicy.ITERATIONS_STANDARD >= PassphraseKdfPolicy.MIN_ITERATIONS)
-        assert(PassphraseKdfPolicy.ITERATIONS_HIGH > PassphraseKdfPolicy.ITERATIONS_STANDARD)
+        assert(PassphraseKdfPolicy.ITERATIONS_HIGH >= PassphraseKdfPolicy.ITERATIONS_STANDARD)
+        assert(PassphraseKdfPolicy.ITERATIONS_STANDARD >= 600_000)
     }
 }

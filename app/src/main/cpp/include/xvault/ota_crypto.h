@@ -2,12 +2,13 @@
 //  X-Vault · OTA Modülü
 //  Dosya: app/src/main/cpp/include/xvault/ota_crypto.h
 //
-//  OTA kripto arka-uç arayüzü (Modül 1 ile aynı ikili-derleme deseni):
-//   1) BoringSSL (XV_USE_BORINGSSL=1, önerilen): ED25519_verify + SHA-256,
-//      tamamen native, sabit-zamanlı.
-//   2) JNI yedeği (XV_USE_BORINGSSL=0): java.security.Signature("Ed25519") +
-//      MessageDigest("SHA-256"). Ed25519 JCA'de API 33+; yoksa işlem
-//      FAIL-CLOSED reddedilir (kNotSupported) — güvensiz güncelleme YOKTUR.
+//  OTA kripto arayüzü. Faz 3 kararı:
+//   - Ed25519 DOĞRULAMA tek uygulamadır: Monocypher (ota_ed25519.cpp) — her
+//     derlemede aynı; JCA/BoringSSL Ed25519 yolu YOKTUR.
+//   - SHA-256 arka ucu derlemeye bağlıdır:
+//     1) BoringSSL (XV_USE_BORINGSSL=1): SHA256_* (native).
+//     2) JNI yedeği (XV_USE_BORINGSSL=0): java.security.MessageDigest("SHA-256").
+//        Arıza → kJni (fail-closed).
 // ═══════════════════════════════════════════════════════════════════════════
 #pragma once
 
@@ -21,10 +22,10 @@ namespace xvault {
 inline constexpr size_t kEd25519SigLen = 64;
 inline constexpr size_t kSha256Len = 32;
 
-// Arka ucu başlatır (yedek yolda JavaVM önbelleği; BoringSSL'de no-op).
+// Arka ucu başlatır (JNI yedeğinde JavaVM önbelleği; BoringSSL'de no-op).
 OtaStatus OtaCryptoInit(void* java_vm) noexcept;
 
-// Ed25519 doğrulama: geçerli → kOk, geçersiz → kSigInvalid.
+// Ed25519 doğrulama: geçerli → kOk, geçersiz → kSigInvalid. (ota_ed25519.cpp)
 OtaStatus OtaEd25519Verify(const uint8_t public_key[32], const uint8_t* msg,
                            size_t msg_len,
                            const uint8_t signature[64]) noexcept;

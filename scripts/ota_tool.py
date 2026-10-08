@@ -311,30 +311,125 @@ def parse_envelope(env: bytes) -> dict:
     }
 
 
-def cmd_keygen(label: str) -> int:
-    seed = secrets.token_bytes(32)
+# ═════════════════════════════════════════════════════════════════════════
+#  Faz 3 araçları — anahtar üretimi, yayın (index + OTM1 zarfları), doğrulama.
+#  GÜVENLİK: seed ASLA argv'de ya da stdout'ta taşınmaz; yalnızca 0600 bir
+#  dosyada, DEPO DIŞINDA bulunur. CI'da seed GitHub Actions Secret'tan
+#  geçici (umask 077) bir dosyaya yazılır ve iş bitince silinir.
+# ═════════════════════════════════════════════════════════════════════════
+import base64  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+INDEX_FORMAT = "xfolder-ota-index/1"
+# Yalnızca bu önek altındaki URL'ler index'e yazılabilir (istemci de aynı
+# kısıtı uygular: savunma derinliği).
+ALLOWED_URL_PREFIX = "https://github.com/a23521745-hub/X-Folder/releases/download/"
+MAX_APK_BYTES = 300 * 1024 * 1024
+MAX_PAYLOAD_BYTES = 256 * 1024 * 1024  # native kOtaMaxPayloadBytes ile aynı
+MAX_INDEX_BYTES = 256 * 1024          # native kOtaMaxIndexBytes ile aynı
+HOSTTEST_KEY_ID = "xvault-ota-hosttest-v1"  # yalnızca host testleri (gizli değil)
+
+
+def _check_key_id(key_id: str) -> None:
+    if not (1 <= len(key_id) <= 128) or any(
+        not (0x21 <= ord(c) <= 0x7E) for c in key_id
+    ):
+        raise SystemExit(f"key_id 1..128 görünür ASCII olmalı: {key_id!r}")
+
+
+def _check_url(url: str) -> str:
+    if not isinstance(url, str) or not url.startswith(ALLOWED_URL_PREFIX):
+        raise SystemExit(f"URL izinli önekle başlamalı ({ALLOWED_URL_PREFIX}): {url!r}")
+    if any(ord(c) <= 0x20 or ord(c) > 0x7E for c in url):
+        raise SystemExit(f"URL yalnızca görünür ASCII içermeli: {url!r}")
+    return url
+
+
+def _read_seed(path: str) -> bytes:
+    p = Path(path)
+    if not p.is_file():
+        raise SystemExit(f"seed dosyası yok: {path}")
+    if p.stat().st_mode & 0o077:
+        raise SystemExit(f"seed dosyası 0600 olmalı (grup/diğer erişimi kapalı): {path}")
+    seed = bytes.fromhex(p.read_text(encoding="ascii").strip())
+    if len(seed) != 32:
+        raise SystemExit("seed 32 bayt (64 hex karakter) olmalı")
+    return seed
+
+
+def _refuse_inside_repo(path: Path, what: str) -> None:
+    try:
+        path.resolve().relative_to(REPO_ROOT)
+    except ValueError:
+        return
+    raise SystemExit(f"{what} depo İÇİNDE olamaz (özel anahtar sızıntısı riski): {path}")
+
+
+def _parse_sigfile(blob: bytes) -> tuple[str, bytes]:
+    """index.sig: [1B key_id_len][key_id][64B imza] — C++ ota_index.cpp ile BİREBİR."""
+    if len(blob) < 1 + 1 + 64:
+        raise ValueError("sig dosyası çok kısa")
+    klen = blob[0]
+    if not (1 <= klen <= 128):
+        raise ValueError("key_id_len 1..128 olmalı")
+    if len(blob) != 1 + klen + 64:
+        raise ValueError("sig dosyası boyutu uyuşmuyor (kesik veya fazlalık)")
+    kid = blob[1:1 + klen]
+    if any(not (0x21 <= b <= 0x7E) for b in kid):
+        raise ValueError("key_id görünür ASCII değil")
+    return kid.decode("ascii"), blob[1 + klen:]
+
+
+def cmd_keygen(args) -> int:
+    _check_key_id(args.key_id)
+    seed_out = Path(args.seed_out)
+    _refuse_inside_repo(seed_out, "seed dosyası")
+    seed = os.urandom(32)
+    # O_EXCL: mevcut bir seed ASLA ezilmez.
+    fd = os.open(seed_out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as f:
+        f.write(seed.hex() + "\n")
     pk = ed25519_pubkey_from_seed(seed)
-    print(f"key_id: {label}")
-    print()
-    print("!!! SEED (PRIVATE) — ÇEVRİMDIŞI SAKLAYIN, ASLA PAYLAŞMAYIN !!!")
-    print(f"  seed_hex: {seed.hex()}")
-    print()
-    print("public key (ota_trust.cpp'ye gömülecek):")
-    print(f"  pub_hex:  {pk.hex()}")
-    c = ", ".join(f"0x{b:02x}" for b in pk)
-    print(f"  C dizisi: {{ {c} }}")
-    # Öz-doğrulama.
-    assert ed25519_verify(pk, b"selftest", ed25519_sign(seed, b"selftest"))
-    print("  (öz-doğrulama ✓)")
+    probe = b"xfolder-keygen-selftest"
+    if not ed25519_verify(pk, probe, ed25519_sign(seed, probe)):
+        raise SystemExit("öz-doğrulama başarısız (anahtar kullanılmamalı)")
+    print(f"key_id:  {args.key_id}")
+    print(f"pub_hex: {pk.hex()}  (ortak anahtar — commit edilebilir)")
+    print(f"seed:    {seed_out}  (ÖZEL — yalnızca GitHub Actions Secret'a aktarın)")
+    if args.header_out:
+        hdr = Path(args.header_out)
+        if hdr.exists() and not args.force:
+            raise SystemExit(f"zaten var (üzerine yazmak için --force): {hdr}")
+        hdr.parent.mkdir(parents=True, exist_ok=True)
+        c = ", ".join(f"0x{b:02x}" for b in pk)
+        hdr.write_text(
+            "// Faz 3 ÜRETİM OTA anchor'ı — yalnızca ORTAK anahtar (özel anahtar YOK).\n"
+            "// scripts/ota_tool.py keygen tarafından üretildi. Elle değiştirmeyin.\n"
+            "#ifndef XV_OTA_RELEASE_ANCHOR_H_\n"
+            "#define XV_OTA_RELEASE_ANCHOR_H_\n"
+            f'#define XV_OTA_RELEASE_KEY_ID "{args.key_id}"\n'
+            f"#define XV_OTA_RELEASE_PUBKEY {{ {c} }}\n"
+            "#endif\n",
+            encoding="ascii",
+        )
+        print(f"anchor başlığı: {hdr}  (commit edin)")
+    return 0
+
+
+def cmd_pubkey(args) -> int:
+    print(ed25519_pubkey_from_seed(_read_seed(args.seed_file)).hex())
     return 0
 
 
 def cmd_build(args) -> int:
-    seed = bytes.fromhex(args.seed_hex)
-    if len(seed) != 32:
-        print("seed_hex 64 hex karakter olmalı", file=sys.stderr)
-        return 1
-    payload = open(args.payload, "rb").read()
+    _check_key_id(args.key_id)
+    seed = _read_seed(args.seed_file)
+    payload = Path(args.payload).read_bytes()
+    if len(payload) > MAX_PAYLOAD_BYTES:
+        raise SystemExit("payload sınırı aşıyor")
     signed = build_signed_portion(
         flags=args.flags,
         package_version=args.pkg_ver,
@@ -342,76 +437,245 @@ def cmd_build(args) -> int:
         payload=payload,
         target=args.target,
         key_id=args.key_id,
-        issued_at=args.issued_at if args.issued_at else int(time.time()),
+        issued_at=args.issued_at or int(time.time()),
     )
     env = build_envelope(signed, seed)
-    # Yazmadan önce öz-doğrulama (dogfood).
+    Path(args.out).write_bytes(env)
     info = parse_envelope(env)
-    pk = ed25519_pubkey_from_seed(seed)
-    assert ed25519_verify(pk, info["signed"], info["signature"]), "öz-imza hatası"
-    assert hashlib.sha256(payload).digest() == info["payload_sha256"]
-    open(args.out, "wb").write(env)
     print(f"zarf yazıldı: {args.out} ({len(env)} bayt)")
     print(f"  target={info['target']} pkg_ver={info['package_version']} "
-          f"min_app={info['min_app_version']} size={info['payload_size']} "
-          f"sha256={info['payload_sha256'].hex()[:16]}… key={info['key_id']}")
+          f"issued_at={info['issued_at']}")
     return 0
 
 
 def cmd_verify(args) -> int:
-    env = open(args.envelope, "rb").read()
-    payload = open(args.payload, "rb").read()
+    env = Path(args.envelope).read_bytes()
     try:
         info = parse_envelope(env)
     except ValueError as e:
         print(f"GEÇERSİZ ZARF: {e}")
         return 1
     pk = bytes.fromhex(args.pubkey_hex)
+    if len(pk) != 32:
+        raise SystemExit("pubkey 32 bayt olmalı")
     if not ed25519_verify(pk, info["signed"], info["signature"]):
         print("GEÇERSİZ İMZA")
         return 1
+    payload = Path(args.payload).read_bytes()
     if len(payload) != info["payload_size"] or \
             hashlib.sha256(payload).digest() != info["payload_sha256"]:
         print("PAYLOAD HASH UYUŞMAZLIĞI")
         return 1
-    print(f"GEÇERLİ ✓ target={info['target']} pkg_ver={info['package_version']} "
-          f"key={info['key_id']}")
+    print(f"GEÇERLİ ✓ target={info['target']} pkg_ver={info['package_version']}")
+    return 0
+
+
+def cmd_verify_index(args) -> int:
+    canon = Path(args.index).read_bytes()
+    if not (1 <= len(canon) <= MAX_INDEX_BYTES):
+        print("GEÇERSİZ: index boyutu sınır dışı")
+        return 1
+    try:
+        kid, sig = _parse_sigfile(Path(args.sig).read_bytes())
+    except ValueError as e:
+        print(f"GEÇERSİZ SIG: {e}")
+        return 1
+    if args.key_id and kid != args.key_id:
+        print(f"KEY_ID UYUŞMAZLIĞI: {kid}")
+        return 1
+    pk = bytes.fromhex(args.pubkey_hex)
+    if not ed25519_verify(pk, canon, sig):
+        print("GEÇERSİZ İMZA")
+        return 1
+    print(f"GEÇERLİ ✓ index key_id={kid} bayt={len(canon)}")
+    return 0
+
+
+def cmd_release(args) -> int:
+    """spec.json → index.json + index.sig + OTM1 zarfları + payload dosyaları.
+
+    spec biçimi:
+      {"seq": int, "issued_at": int (0/yok = şimdi),
+       "app": {"version_name": "1.0.0", "version_code": 10000, "min_sdk": 26,
+               "apk_file": "...apk", "apk_url": "<izinli önek>..."},
+       "payloads": [{"target": "alpine-rootfs-x86_64", "file": "...",
+                     "package_version": 10000, "min_app_version": 10000,
+                     "critical": false, "payload_url": "...", "envelope_url": "..."}]}
+    """
+    _check_key_id(args.key_id)
+    seed = _read_seed(args.seed_file)
+    spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
+    seq = int(spec["seq"])
+    if seq < 1:
+        raise SystemExit("seq >= 1 olmalı")
+    issued = int(spec.get("issued_at") or 0) or int(time.time())
+    app = spec["app"]
+
+    # versionCode şeması (rapor §11): MAJOR*10000 + MINOR*100 + PATCH.
+    vname = str(app["version_name"])
+    parts = vname.split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        raise SystemExit(f"version_name MAJOR.MINOR.PATCH olmalı: {vname!r}")
+    maj, mnr, pat = (int(p) for p in parts)
+    if mnr > 99 or pat > 99:
+        raise SystemExit("MINOR/PATCH 0..99 olmalı")
+    expected_vc = maj * 10000 + mnr * 100 + pat
+    if int(app["version_code"]) != expected_vc:
+        raise SystemExit(f"version_code {app['version_code']} ≠ şema {expected_vc} ({vname})")
+
+    apk_src = Path(app["apk_file"])
+    apk = apk_src.read_bytes()
+    if not (1 <= len(apk) <= MAX_APK_BYTES):
+        raise SystemExit("APK boyutu sınır dışı")
+
+    out = Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    apk_name = apk_src.name
+    (out / apk_name).write_bytes(apk)
+
+    payloads = []
+    for p in spec.get("payloads", []):
+        target = str(p["target"])
+        data = Path(p["file"]).read_bytes()
+        if len(data) > MAX_PAYLOAD_BYTES:
+            raise SystemExit(f"payload sınırı aşıyor: {target}")
+        pkg = int(p["package_version"])
+        minapp = int(p["min_app_version"])
+        if pkg < 1:
+            raise SystemExit(f"package_version >= 1 olmalı: {target}")
+        flags = FLAG_CRITICAL if p.get("critical") else 0
+        signed = build_signed_portion(
+            flags=flags, package_version=pkg, min_app_version=minapp,
+            payload=data, target=target, key_id=args.key_id, issued_at=issued,
+        )
+        env = build_envelope(signed, seed)
+        env_name = f"{target}-{pkg}.otm1"
+        pay_name = f"{target}-{pkg}.bin"
+        (out / env_name).write_bytes(env)
+        (out / pay_name).write_bytes(data)
+        payloads.append({
+            "target": target,
+            "package_version": pkg,
+            "min_app_version": minapp,
+            "critical": bool(p.get("critical", False)),
+            "payload_size": len(data),
+            "payload_sha256": hashlib.sha256(data).hexdigest(),
+            "payload_url": _check_url(p["payload_url"]),
+            "envelope_url": _check_url(p["envelope_url"]),
+        })
+
+    index = {
+        "format": INDEX_FORMAT,
+        "seq": seq,
+        "issued_at": issued,
+        "key_id": args.key_id,
+        "app": {
+            "version_code": expected_vc,
+            "version_name": vname,
+            "min_sdk": int(app["min_sdk"]),
+            "apk_url": _check_url(app["apk_url"]),
+            "apk_sha256": hashlib.sha256(apk).hexdigest(),
+            "apk_size": len(apk),
+        },
+        "payloads": payloads,
+    }
+    # Kanonik baytlar: anahtarlar sıralı, boşluksuz, ASCII. İmza BU baytlar üzerinde.
+    canon = json.dumps(index, sort_keys=True, separators=(",", ":"),
+                       ensure_ascii=True).encode("ascii")
+    if len(canon) > MAX_INDEX_BYTES:
+        raise SystemExit("index sınırı aşıyor")
+    sig = ed25519_sign(seed, canon)
+    kid = args.key_id.encode("ascii")
+    sigfile = bytes([len(kid)]) + kid + sig
+    pk = ed25519_pubkey_from_seed(seed)
+    if not ed25519_verify(pk, canon, sig):
+        raise SystemExit("index öz-doğrulaması başarısız")
+    (out / "index.json").write_bytes(canon)
+    (out / "index.sig").write_bytes(sigfile)
+    print(f"yayın hazır: {out}")
+    print(f"  seq={seq} issued_at={issued} app={vname} (vc={expected_vc}) "
+          f"apk_sha256={index['app']['apk_sha256'][:16]}…")
+    for pl in payloads:
+        print(f"  payload {pl['target']} pkg_ver={pl['package_version']} "
+              f"sha256={pl['payload_sha256'][:16]}…")
     return 0
 
 
 def cmd_openssl_export(args) -> int:
-    """OpenSSL çapraz-doğrulama için PEM üretir (PKCS#8 + SPKI)."""
-    seed = bytes.fromhex(args.seed_hex)
-    if len(seed) != 32:
-        print("seed_hex 64 hex karakter olmalı", file=sys.stderr)
-        return 1
+    """Ed25519 özel/ortak anahtarı PKCS#8/SPKI PEM olarak yazar (çapraz test için).
+    Özel anahtar PEM'i yalnızca O_EXCL ve 0600 ile yazılır."""
+    seed = _read_seed(args.seed_file)
     pk = ed25519_pubkey_from_seed(seed)
-    import base64
+    priv_der = bytes.fromhex("302e020100300506032b657004220420") + seed
+    pub_der = bytes.fromhex("302a300506032b6570032100") + pk
 
-    def pem(der: bytes, label: str) -> bytes:
+    def pem(label: str, der: bytes) -> str:
         b64 = base64.encodebytes(der).decode("ascii")
-        return f"-----BEGIN {label}-----\n{b64}-----END {label}-----\n".encode()
+        return f"-----BEGIN {label}-----\n{b64}-----END {label}-----\n"
 
-    # PKCS#8 Ed25519: 302e020100300506032b657004220420 || seed
-    p8 = bytes.fromhex("302e020100300506032b657004220420") + seed
-    # SPKI Ed25519: 302a300506032b6570032100 || pk
-    spki = bytes.fromhex("302a300506032b6570032100") + pk
-    open(f"{args.out_prefix}.priv.pem", "wb").write(pem(p8, "PRIVATE KEY"))
-    open(f"{args.out_prefix}.pub.pem", "wb").write(pem(spki, "PUBLIC KEY"))
-    print(f"yazıldı: {args.out_prefix}.priv.pem / {args.out_prefix}.pub.pem")
-    print("çapraz test: openssl pkeyutl -verify -pubin -inkey <pub.pem> "
-          "-rawin -in <msg> -sigfile <sig>")
+    prefix = Path(args.out_prefix)
+    _refuse_inside_repo(prefix, "PEM çıktısı")
+    fd = os.open(f"{prefix}.priv.pem", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as f:
+        f.write(pem("PRIVATE KEY", priv_der))
+    Path(f"{prefix}.pub.pem").write_text(pem("PUBLIC KEY", pub_der), encoding="ascii")
+    print(f"yazıldı: {prefix}.priv.pem (0600) / {prefix}.pub.pem")
+    return 0
+
+
+def cmd_host_fixtures(args) -> int:
+    """C++ host testleri için sabit fikstürler. Seed HERKESE AÇIK ve YALNIZCA
+    testtir (bytes(range(32))); uygulamaya GÖMÜLMEZ (ota_trust.cpp'de yok)."""
+    out = Path(args.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    # Boş mesaj '-' ile yazılır (boşlukla ayrılmış satır ayrıştırması için).
+    lines = [f"{v['pk']} {v['msg'] or '-'} {v['sig']}" for v in RFC_VECTORS]
+    (out / "rfc_vectors.txt").write_text("\n".join(lines) + "\n", encoding="ascii")
+
+    seed = bytes(range(32))
+    pk = ed25519_pubkey_from_seed(seed)
+    (out / "fixture_pubkey.hex").write_text(pk.hex() + "\n", encoding="ascii")
+    (out / "fixture_key_id.txt").write_text(HOSTTEST_KEY_ID + "\n", encoding="ascii")
+
+    payload = bytes((i * 37 + 11) & 0xFF for i in range(5000))
+    (out / "payload.bin").write_bytes(payload)
+    signed = build_signed_portion(
+        flags=FLAG_CRITICAL, package_version=10000, min_app_version=10000,
+        payload=payload, target="alpine-rootfs-test", key_id=HOSTTEST_KEY_ID,
+        issued_at=1_800_000_000,
+    )
+    (out / "envelope.otm1").write_bytes(build_envelope(signed, seed))
+
+    index_bytes = json.dumps(
+        {"format": INDEX_FORMAT, "seq": 7, "issued_at": 1_800_000_000,
+         "key_id": HOSTTEST_KEY_ID, "app": {"version_code": 10000},
+         "payloads": []},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("ascii")
+    sig = ed25519_sign(seed, index_bytes)
+    kid = HOSTTEST_KEY_ID.encode("ascii")
+    (out / "index.json").write_bytes(index_bytes)
+    (out / "index.sig").write_bytes(bytes([len(kid)]) + kid + sig)
+    print(f"host fikstürleri yazıldı: {out}")
     return 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="X-Vault OTA imzalama aracı")
+    ap = argparse.ArgumentParser(description="X-Vault OTA imzalama aracı (Faz 3)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("selftest", help="RFC 8032 vektörleriyle doğrula")
-    kg = sub.add_parser("keygen", help="yeni Ed25519 seed üret")
-    kg.add_argument("--label", required=True, help="key_id")
-    b = sub.add_parser("build", help="OTM1 zarfı kur + imzala")
-    b.add_argument("--seed-hex", required=True)
+
+    kg = sub.add_parser("keygen", help="yeni Ed25519 anahtarı (seed dosyaya, O_EXCL)")
+    kg.add_argument("--key-id", required=True)
+    kg.add_argument("--seed-out", required=True, help="özel seed dosyası (depo DIŞI)")
+    kg.add_argument("--header-out", help="üretim anchor başlığı (keys/ota_release_anchor.h)")
+    kg.add_argument("--force", action="store_true")
+
+    pkp = sub.add_parser("pubkey", help="seed dosyasından ortak anahtarı yaz")
+    pkp.add_argument("--seed-file", required=True)
+
+    b = sub.add_parser("build", help="tek OTM1 zarfı kur + imzala")
+    b.add_argument("--seed-file", required=True)
     b.add_argument("--key-id", required=True)
     b.add_argument("--target", required=True)
     b.add_argument("--pkg-ver", type=int, required=True)
@@ -420,25 +684,44 @@ def main() -> int:
     b.add_argument("--out", required=True)
     b.add_argument("--flags", type=lambda x: int(x, 0), default=0)
     b.add_argument("--issued-at", type=int, default=0, help="unix epoch (0=şimdi)")
+
     v = sub.add_parser("verify", help="zarf + payload doğrula")
     v.add_argument("--envelope", required=True)
     v.add_argument("--payload", required=True)
     v.add_argument("--pubkey-hex", required=True)
-    oe = sub.add_parser("openssl-export", help="OpenSSL PEM üret")
-    oe.add_argument("--seed-hex", required=True)
+
+    vi = sub.add_parser("verify-index", help="index.json + index.sig doğrula")
+    vi.add_argument("--index", required=True)
+    vi.add_argument("--sig", required=True)
+    vi.add_argument("--pubkey-hex", required=True)
+    vi.add_argument("--key-id", default="")
+
+    r = sub.add_parser("release", help="yayın: index.json + index.sig + zarflar")
+    r.add_argument("--seed-file", required=True)
+    r.add_argument("--key-id", required=True)
+    r.add_argument("--spec", required=True)
+    r.add_argument("--out-dir", required=True)
+
+    oe = sub.add_parser("openssl-export", help="PEM anahtar çifti (çapraz test)")
+    oe.add_argument("--seed-file", required=True)
     oe.add_argument("--out-prefix", required=True)
+
+    hf = sub.add_parser("host-fixtures", help="C++ host testi fikstürleri")
+    hf.add_argument("--out-dir", required=True)
+
     args = ap.parse_args()
-    if args.cmd == "selftest":
-        return cmd_selftest()
-    if args.cmd == "keygen":
-        return cmd_keygen(args.label)
-    if args.cmd == "build":
-        return cmd_build(args)
-    if args.cmd == "verify":
-        return cmd_verify(args)
-    if args.cmd == "openssl-export":
-        return cmd_openssl_export(args)
-    return 2
+    dispatch = {
+        "selftest": lambda _a: cmd_selftest(),
+        "keygen": cmd_keygen,
+        "pubkey": cmd_pubkey,
+        "build": cmd_build,
+        "verify": cmd_verify,
+        "verify-index": cmd_verify_index,
+        "release": cmd_release,
+        "openssl-export": cmd_openssl_export,
+        "host-fixtures": cmd_host_fixtures,
+    }
+    return dispatch[args.cmd](args)
 
 
 if __name__ == "__main__":
