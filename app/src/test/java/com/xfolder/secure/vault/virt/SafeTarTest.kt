@@ -46,7 +46,7 @@ class SafeTarTest {
     // ── tar.gz çıkarımı ──────────────────────────────────────────────
 
     /** Minimal tar bayt-dizisi üretici (yalnızca test amaçlı). */
-    private fun tarEntry(name: String, type: Char, content: ByteArray, link: String? = null, mode: Int = 0o644): ByteArray {
+    private fun tarEntry(name: String, type: Char, content: ByteArray, link: String? = null, mode: Int = "644".toInt(8)): ByteArray {
         val header = ByteArray(512)
         name.toByteArray(Charsets.UTF_8).copyInto(header, 0, 0, minOf(100, name.length))
         mode.toString(8).padStart(7, '0').toByteArray().copyInto(header, 100)
@@ -95,7 +95,7 @@ class SafeTarTest {
         val r = root()
         val outside = tmp.newFolder("outside-dir").toPath()
         val tar = tarEntry("link", '2', ByteArray(0), link = outside.toString()) +
-            tarEntry("link/sub", '5', ByteArray(0), mode = 0o755)
+            tarEntry("link/sub", '5', ByteArray(0), mode = "755".toInt(8))
         val baos = java.io.ByteArrayOutputStream()
         java.util.zip.GZIPOutputStream(baos).use { it.write(tar) }
         try {
@@ -111,8 +111,8 @@ class SafeTarTest {
     fun `dosya-dizin-sembolik-bag cikarimi`() {
         val r = root()
         val content = "#!/bin/sh\necho merhaba\n".toByteArray()
-        val tar = tarEntry("bin", '5', ByteArray(0), mode = 0o755) +
-            tarEntry("bin/sh", '0', content, mode = 0o755) +
+        val tar = tarEntry("bin", '5', ByteArray(0), mode = "755".toInt(8)) +
+            tarEntry("bin/sh", '0', content, mode = "755".toInt(8)) +
             tarEntry("etc/mtab", '2', ByteArray(0), link = "/proc/mounts")
         val baos = java.io.ByteArrayOutputStream()
         java.util.zip.GZIPOutputStream(baos).use { it.write(tar) }

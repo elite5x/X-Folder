@@ -35,6 +35,7 @@ class SystemStatusViewModel @Inject constructor(
     private val vaultRepo: VaultFileRepository,
     private val terminalPrefs: TerminalPrefs,
     private val otaManager: com.xfolder.secure.vault.ota.OtaManager,
+    private val apkInstaller: com.xfolder.secure.vault.ota.ApkInstaller,
     private val sandboxManager: com.xfolder.secure.vault.virt.SandboxManager,
 ) : ViewModel() {
 
@@ -79,53 +80,83 @@ class SystemStatusViewModel @Inject constructor(
         terminalPrefs.setDevNetShell(enabled)
     }
 
-    // ── OTA GÜNCELLEMELERİ (profesyonel hattın UI bağlantısı) ───────
+    // ── OTA GÜNCELLEMELERİ — yerleşik kaynak, tek düğme (rapor §10.2) ──
 
+    /**
+     * [report]: son denetimin kararı (güncelleme yoksa null). Yalnız
+     * "Uygula" düğmesi bunu kullanır; kullanıcı kaynak/URL girmez.
+     */
     data class OtaUi(
         val busy: Boolean = false,
         val message: String? = null,
         val isError: Boolean = false,
+        val report: com.xfolder.secure.vault.ota.OtaCheckReport? = null,
     )
 
     private val _ota = MutableStateFlow(OtaUi())
     val ota: StateFlow<OtaUi> = _ota.asStateFlow()
 
-    /** "Güncellemeleri Denetle": yalnız zarf indirilir + sürüm raporlanır. */
-    fun checkOta(manifestUrl: String, payloadUrl: String) {
+    /** "Güncellemeleri Denetle": imzalı indeks doğrulanır; hiçbir şey uygulanmaz. */
+    fun checkOta() {
         if (_ota.value.busy) return
-        if (manifestUrl.isBlank() || payloadUrl.isBlank()) {
-            _ota.value = OtaUi(message = "zarf ve yük URL'si gerekli", isError = true)
-            return
-        }
         _ota.value = OtaUi(busy = true)
         viewModelScope.launch {
             _ota.value = try {
-                when (val r = otaManager.check(
-                    com.xfolder.secure.vault.ota.OtaManager.UpdateSpec(
-                        manifestUrl = manifestUrl.trim(),
-                        payloadUrl = payloadUrl.trim(),
-                    ),
-                )) {
-                    is com.xfolder.secure.vault.ota.OtaManager.CheckResult.UpToDate ->
-                        OtaUi(message = "Güncelsiniz (kurulu=${r.currentVersion}, " +
-                            "zarf=${r.info.packageVersion})")
-                    is com.xfolder.secure.vault.ota.OtaManager.CheckResult.Available ->
-                        OtaUi(message = "GÜNCELLEME VAR: v${r.info.packageVersion} " +
-                            "(hedef=${r.info.target}, boyut=${r.info.payloadSize} B) — " +
-                            "yüklemek için 'Uygula' (update) akışı kullanılır")
-                }
+                val r = otaManager.checkUpdates()
+                OtaUi(
+                    message = describeReport(r),
+                    report = if (r.hasUpdates) r else null,
+                )
+            } catch (t: com.xfolder.secure.vault.ota.OtaException) {
+                OtaUi(message = "denetim başarısız: ${t.message ?: "bilinmeyen hata"}", isError = true)
             } catch (t: Throwable) {
                 OtaUi(message = "denetim başarısız: ${t.message ?: t.javaClass.simpleName}", isError = true)
             }
         }
     }
 
-    /** Kalıcı son-kullanılan OTA URL'leri (UI ilk-değerleri). */
-    fun loadOtaUrls(): Pair<String, String> =
-        terminalPrefs.otaManifestUrl() to terminalPrefs.otaPayloadUrl()
+    /**
+     * Son denetimde bulunan güncellemeleri uygular: önce rootfs payload'ları
+     * (doğrulanmış, atomik), sonra APK (kullanıcı onayı sistem ekranında).
+     */
+    fun applyOta() {
+        val report = _ota.value.report ?: return
+        if (_ota.value.busy) return
+        _ota.value = OtaUi(busy = true, message = "güncelleme uygulanıyor…")
+        viewModelScope.launch {
+            _ota.value = try {
+                var payloadCount = 0
+                for (p in report.payloadUpdates) {
+                    otaManager.applyPayload(p)
+                    payloadCount++
+                }
+                val app = report.appUpdate
+                if (app != null) {
+                    val apk = otaManager.downloadApk(app)
+                    apkInstaller.install(apk)
+                    OtaUi(message = "rootfs güncellendi ($payloadCount). Uygulama güncellemesi için " +
+                        "sistem onay ekranı açıldı.")
+                } else {
+                    OtaUi(message = "rootfs güncellendi ($payloadCount).")
+                }
+            } catch (t: com.xfolder.secure.vault.ota.OtaException) {
+                OtaUi(message = "uygulama başarısız: ${t.message ?: "bilinmeyen hata"}", isError = true)
+            } catch (t: Throwable) {
+                OtaUi(message = "uygulama başarısız: ${t.message ?: t.javaClass.simpleName}", isError = true)
+            }
+        }
+    }
 
-    fun saveOtaUrls(manifest: String, payload: String) =
-        terminalPrefs.saveOtaUrls(manifest.trim(), payload.trim())
+    private fun describeReport(r: com.xfolder.secure.vault.ota.OtaCheckReport): String {
+        val parts = mutableListOf<String>()
+        r.appUpdate?.let { parts += "uygulama v${it.versionName} hazır" }
+        if (r.payloadUpdates.isNotEmpty()) parts += "rootfs güncellemesi: ${r.payloadUpdates.size}"
+        return if (parts.isEmpty()) {
+            "Güncelsiniz (indeks #${r.seq})"
+        } else {
+            parts.joinToString(" · ") + " — uygulamak için \"Uygula\""
+        }
+    }
 
     // ── DAĞITIM MERKEZİ (OTA'dan bağımsız; PRoot rootfs) ────────────
 

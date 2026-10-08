@@ -79,7 +79,7 @@ class RecoveryEnvelopeTest {
         assertFalse(RecoveryEnvelope.isEnvelope(ByteArray(64)))
         assertFalse(
             RecoveryEnvelope.isEnvelope(
-                byteArrayOf('X', 'V', 'F', '1') + ByteArray(60),
+                "XVF1".toByteArray(Charsets.US_ASCII) + ByteArray(60),
             ),
         )
     }

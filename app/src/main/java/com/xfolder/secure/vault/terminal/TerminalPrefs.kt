@@ -33,17 +33,9 @@ class TerminalPrefs @Inject constructor(
         _devNetShell.value = enabled
     }
 
-    // ── URL kalıcılığı (OTA + Dağıtım Merkezi) — StateFlow'suz;
-    // yalnız açılışta okunur, eylem-anında yazılır. ─────────────────
-    fun otaManifestUrl(): String = prefs.getString("ota_manifest_url", "") ?: ""
-    fun otaPayloadUrl(): String = prefs.getString("ota_payload_url", "") ?: ""
-    fun saveOtaUrls(manifest: String, payload: String) {
-        prefs.edit()
-            .putString("ota_manifest_url", manifest)
-            .putString("ota_payload_url", payload)
-            .apply()
-    }
-
+    // ── URL kalıcılığı (Dağıtım Merkezi) — StateFlow'suz; yalnız açılışta
+    // okunur, eylem-anında yazılır. OTA kaynağı derleme-zamanı sabittir
+    // (BuildConfig.OTA_INDEX_URL); kullanıcı OTA URL'si giremez. ─────────
     fun distroLabel(): String = prefs.getString("distro_label", "") ?: ""
     fun distroUrl(): String = prefs.getString("distro_url", "") ?: ""
     fun distroSha(): String = prefs.getString("distro_sha", "") ?: ""

@@ -77,7 +77,7 @@ class VaultFileFormatTest {
 
     @Test
     fun `fazlalık bayt reddedilir`() {
-        val blob = buildBlob() + Byte(0)
+        val blob = buildBlob() + 0.toByte()
         try {
             VaultFileFormat.parseHeader(blob)
             throw AssertionError("MALFORMED bekleniyordu")

@@ -524,44 +524,30 @@ private fun DevShellCard(vm: SystemStatusViewModel) {
 }
 
 
-/** OTA güncelleme denetimi kartı (profesyonel OTM1 hattının arayüzü). */
+/** OTA kartı: yerleşik imzalı kaynak; kullanıcı yalnızca denetler ve uygular. */
 @Composable
 private fun OtaCard(vm: SystemStatusViewModel) {
     val ota by vm.ota.collectAsStateWithLifecycle()
-    val savedOta = remember { vm.loadOtaUrls() }
-    var manifestUrl by remember { mutableStateOf(savedOta.first) }
-    var payloadUrl by remember { mutableStateOf(savedOta.second) }
 
-    StatusCard(title = "OTA Güncellemeleri (OTM1)") {
+    StatusCard(title = "Güncellemeler") {
         Text(
-            "Zarf imzalı OTM1: indir → imza doğrula → sürüm kararı. " +
-                "Denetleme yükü İNDİRMEZ; yükleme ayrı onayla yapılır.",
+            "Kaynak sabittir (GitHub Releases). İndeks Ed25519 ile doğrulanır; " +
+                "uygulama ve rootfs güncellemeleri ayrı doğrulanır ve yalnız onayınızla uygulanır.",
             style = MaterialTheme.typography.bodySmall,
             color = XPalette.TextDim,
         )
         Spacer(Modifier.height(XSpace.s))
-        OutlinedTextField(
-            value = manifestUrl,
-            onValueChange = { manifestUrl = it },
-            label = { Text("Zarf (manifest) URL'si") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = payloadUrl,
-            onValueChange = { payloadUrl = it },
-            label = { Text("Yük (payload) URL'si") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
         Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
             TextButton(
-                onClick = {
-                    vm.saveOtaUrls(manifestUrl, payloadUrl)
-                    vm.checkOta(manifestUrl, payloadUrl)
-                },
+                onClick = { vm.checkOta() },
                 enabled = !ota.busy,
             ) { Text("Güncellemeleri Denetle") }
+            if (ota.report != null) {
+                TextButton(
+                    onClick = { vm.applyOta() },
+                    enabled = !ota.busy,
+                ) { Text("Uygula") }
+            }
         }
         if (ota.busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())

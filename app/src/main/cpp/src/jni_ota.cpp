@@ -7,6 +7,7 @@
 //   - nativeVerifyManifest([B)OtaManifestInfo       → bilgi / null+exception
 //   - nativeVerifyAndStage([BIIIJString)I           → seal'li FD / negatif
 //   - nativeHashFd(IJ)[B                            → sha256 / null+exception
+//   - nativeVerifyIndex([B[B)V                       → imzalı index (throws)
 //   - nativeOtaVersion()String                      → sürüm metni
 //
 //  Kayıt: Modül 1 ile aynı self-bootstrap deseni (mangled nativeOtaInit +
@@ -22,6 +23,7 @@
 #include "xvault/jni_utils.h"
 #include "xvault/ota_crypto.h"
 #include "xvault/ota_format.h"
+#include "xvault/ota_index.h"
 #include "xvault/ota_stage.h"
 #include "xvault/ota_status.h"
 #include "xvault/ota_trust.h"
@@ -242,8 +244,63 @@ jstring OtaVersion(JNIEnv* env, jobject /*thiz*/) {
   const char* backend = "jni-fallback";
 #endif
   char buf[96];
-  snprintf(buf, sizeof(buf), "xvault-ota/1.0.0 (ed25519:%s)", backend);
+  snprintf(buf, sizeof(buf), "xvault-ota/1.0.0 (ed25519:monocypher, sha256:%s)",
+           backend);
   return env->NewStringUTF(buf);
+}
+
+// ─────────────────── nativeVerifyIndex ───────────────────
+// index.json + index.sig: üretim anchor'larıyla imza (ota_index.cpp).
+// Başarı → normal dönüş; hata → OtaException(status). Kotlin, ayrıştırmayı
+// YALNIZCA bu doğrulanan diziyle yapar (kopya/TOCTOU penceresi yok).
+void OtaVerifyIndex(JNIEnv* env, jobject /*thiz*/, jbyteArray j_index,
+                    jbyteArray j_sig) {
+  auto fail = [&](OtaStatus s, const char* detail) {
+    ThrowOta(env, s, detail);
+  };
+  if (j_index == nullptr || j_sig == nullptr) {
+    fail(OtaStatus::kBadArg, "null index/sig");
+    return;
+  }
+  const jsize idx_len = env->GetArrayLength(j_index);
+  const jsize sig_len = env->GetArrayLength(j_sig);
+  if (idx_len <= 0 || static_cast<size_t>(idx_len) > kOtaMaxIndexBytes) {
+    fail(OtaStatus::kMalformed, "index length");
+    return;
+  }
+  if (sig_len <= 0 || static_cast<size_t>(sig_len) > kOtaIndexSigMaxBytes) {
+    fail(OtaStatus::kMalformed, "sig length");
+    return;
+  }
+  SecureBuffer idx;
+  SecureBuffer sig;
+  if (SecureBuffer::Allocate(static_cast<size_t>(idx_len), false, &idx) !=
+      XvStatus::kOk) {
+    fail(OtaStatus::kIo, "index alloc");
+    return;
+  }
+  if (SecureBuffer::Allocate(static_cast<size_t>(sig_len), false, &sig) !=
+      XvStatus::kOk) {
+    fail(OtaStatus::kIo, "sig alloc");
+    return;
+  }
+  env->GetByteArrayRegion(j_index, 0, idx_len,
+                          reinterpret_cast<jbyte*>(idx.data()));
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    fail(OtaStatus::kJni, "index copy");
+    return;
+  }
+  env->GetByteArrayRegion(j_sig, 0, sig_len,
+                          reinterpret_cast<jbyte*>(sig.data()));
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    fail(OtaStatus::kJni, "sig copy");
+    return;
+  }
+  const OtaStatus st = ::xvault::OtaVerifyIndexSig(
+      idx.data(), idx.size(), sig.data(), sig.size());
+  if (st != OtaStatus::kOk) fail(st, "index signature");
 }
 
 const JNINativeMethod kOtaMethods[] = {
@@ -254,6 +311,7 @@ const JNINativeMethod kOtaMethods[] = {
     {"nativeVerifyAndStage", "([BIIIJLjava/lang/String;)I",
      reinterpret_cast<void*>(OtaVerifyAndStage)},
     {"nativeHashFd", "(IJ)[B", reinterpret_cast<void*>(OtaHashFd)},
+    {"nativeVerifyIndex", "([B[B)V", reinterpret_cast<void*>(OtaVerifyIndex)},
     {"nativeOtaVersion", "()Ljava/lang/String;",
      reinterpret_cast<void*>(OtaVersion)},
 };

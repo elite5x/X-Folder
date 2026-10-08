@@ -168,6 +168,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- OTA: PackageInstaller sonuçları (yalnız bu uygulamanın PendingIntent'i). -->
+        <receiver
+            android:name=".vault.ota.OtaInstallResultReceiver"
+            android:exported="false" />
+
         <!-- FileProvider: Güvenli dosya paylaşımı -->
         <provider
             android:name=".provider.XFolderFileProvider"
