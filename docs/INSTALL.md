@@ -274,6 +274,16 @@ Kurulumdan sonra menüde **"X Folder"** simgesi görünür ve uygulama açılır
 > daha önce farklı anahtarla imzalanmış bir sürüm kuruludur:
 > `adb uninstall com.xfolder.secure` sonra tekrar kurun.
 
+### Güncelleme (Faz 3): "Güncellemeleri Denetle"
+
+- Uygulamada **Sistem Durumu → Güncellemeler** kartındaki **Güncellemeleri Denetle**
+  düğmesine basın. Adresi siz girmezsiniz; kaynak uygulamaya gömülüdür (GitHub Releases).
+- Sonuç bir güncelleme gösterirse **Uygula** düğmesi görünür. Uygulama güncellemesi
+  için Android'in **kurulum onay ekranı** açılır; onaylamadan hiçbir şey kurulmaz.
+- Güncelleme imzası (Ed25519) doğrulanmadan hiçbir paket işlenmez.
+- Debug (CI artifact) sürümünden release sürümüne geçişte imza farkı nedeniyle bir kez
+  kaldırıp yeniden kurmanız gerekir. Kaldırma uygulama verisini siler; önce yedek alın.
+
 ### Kendi anahtarınızla imzalamak (üretim)
 
 Depoda anahtar **tutulmaz**. `keystore.properties` (gitignore'da) oluşturun:
