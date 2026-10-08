@@ -219,8 +219,8 @@ app/src/androidTest/assets/ota/    test zarfı + yükü (TEST anahtarı)
 **Doğrulama (yerelde):**
 
 - `bash scripts/ota_host_test/run.sh` → native host testi (RFC 8032 + OTM1 + index): 66/66.
-- JVM (saf Kotlin; yerel derleyici + Gson/JUnit taklitleriyle): `OtaIndexParserTest` 26/26,
-  `OtaPolicyTest` 20/20, `OtaStatusTest` 5/5.
+- JVM (saf Kotlin; yerel derleyici + Gson/JUnit taklitleriyle): `OtaIndexParserTest` 24/24,
+  `OtaPolicyTest` 19/19, `OtaStatusTest` 5/5 (toplam 48/48).
 - Android derlemesi (Kotlin + NDK/CMake) ve birim testleri: CI'da doğrulandı (`8c9dbb0`, tüm adımlar yeşil; rapor §14).
 
 **Bilinen sınırlar:**
