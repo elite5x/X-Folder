@@ -2,15 +2,25 @@ package com.xfolder.secure.vault.terminal
 
 import com.xfolder.secure.vault.desktop.SandboxConfig
 import com.xfolder.secure.vault.terminal.ui.applyKeyModifiers
-import java.io.File
+import com.xfolder.secure.vault.testsupport.SandboxFixture
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /**
  * X-Vault Terminal — tuş-dönüşümü + kabuk-kurucu testleri (saf JVM).
+ *
+ * Kabuk testleri kök neden regresyonlarını sabitler: tek PRoot kipi, `-0`
+ * (chroot öykünmesi), PROOT_LOADER/PROOT_TMP_DIR ve `proot-distro` YOK.
  */
 class TerminalInputTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
 
     @Test
     fun `ctrl donusumu`() {
@@ -30,67 +40,50 @@ class TerminalInputTest {
     }
 
     @Test
-    fun `distro kabuk argv`() {
-        val config = SandboxConfig(
-            distroName = "debian",
-            rootfsDir = File("/r"),
-            guestHomeDir = File("/r/root"),
-            extraBinds = listOf("/s" to "/d"),
-        )
-        val spec = defaultShellSpec(
-            config,
-            display = ":0",
-            extraBinds = listOf("/h/x11/X0" to "/tmp/.X11-unix/X0"),
-        )!!
-        assertEquals(
-            listOf(
-                "proot-distro", "login", "debian",
-                "--bind", "/h/x11/X0:/tmp/.X11-unix/X0",
-                "--bind", "/s:/d",
-            ),
-            spec.argv,
-        )
-        assertEquals("xterm-256color", spec.env["TERM"])
-        assertEquals(":0", spec.env["DISPLAY"])
-        assertEquals("/r", spec.cwd)
+    fun `kabuk tek prootkipiyle kurulur`() {
+        val cfg = SandboxFixture.installed(tmp)
+        val spec = defaultShellSpec(cfg, netShell = false)!!
+        val argv = spec.argv
+        assertEquals(cfg.prootBinary!!.absolutePath, argv[0])
+        assertTrue("-0 (chroot öykünmesi) zorunlu", argv.indexOf("-0") > 0)
+        assertEquals("/root", argv[argv.indexOf("-w") + 1])
+        assertEquals(listOf("/bin/sh", "-l"), argv.takeLast(2))
+        assertFalse("proot-distro kipi kaldırıldı", argv.any { it.contains("proot-distro") })
+        assertFalse("'--' ayırıcısı PRoot'ta geçersiz", argv.contains("--"))
     }
 
     @Test
-    fun `ag anahtari varsayilan kapali optin ile acik`() {
-        val config = SandboxConfig(
-            distroName = "debian",
-            rootfsDir = File("/r"),
-            guestHomeDir = File("/r/root"),
-        )
-        val plain = defaultShellSpec(config)!!
-        assertEquals("0", plain.env["XV_SECCOMP_NET"])
-        val net = defaultShellSpec(config, netShell = true)!!
-        assertEquals("1", net.env["XV_SECCOMP_NET"])
-        assertEquals("1", net.env["XV_SECCOMP"])
-        assertEquals("1", net.env["XV_SECCOMP_PTRACE"])
+    fun `kabuk ortami loader ve tmp yollarini tasir`() {
+        val cfg = SandboxFixture.installed(tmp)
+        val env = defaultShellSpec(cfg)!!.env
+        assertEquals(cfg.prootLoaderBinary!!.absolutePath, env["PROOT_LOADER"])
+        assertEquals(cfg.prootTmpDir!!.absolutePath, env["PROOT_TMP_DIR"])
+        assertEquals("1", env["XV_SECCOMP"])
+        assertEquals("0", env["XV_SECCOMP_NET"])
     }
 
     @Test
-    fun `dogrudan kabuk ve eksik-ikili`() {
-        val config = SandboxConfig(
-            distroName = "d",
-            rootfsDir = File("/r"),
-            guestHomeDir = File("/r/root"),
-            useDirectProot = true,
-            directProotBinary = File("/h/proot"),
-        )
-        val spec = defaultShellSpec(config)!!
-        // Yeni doğrudan-mod sözleşmesi: -0 (sahte-root), --kill-on-exit,
-        // asgari bağlar (/dev, /proc), çalışma-dizini = guestHome.
-        // (/r gerçek değil → bash yok → busybox sh -l seçilir.)
-        assertEquals(
-            listOf(
-                "/h/proot", "-r", "/r", "-0", "--kill-on-exit",
-                "-w", "/root", "-b", "/dev", "-b", "/proc",
-                "/bin/sh", "-l",
-            ),
-            spec.argv,
-        )
-        assertNull(defaultShellSpec(config.copy(directProotBinary = null)))
+    fun `ag kabugu yalnizca acik secimle acilir`() {
+        val cfg = SandboxFixture.installed(tmp)
+        assertEquals("0", defaultShellSpec(cfg)!!.env["XV_SECCOMP_NET"])
+        assertEquals("1", defaultShellSpec(cfg, netShell = true)!!.env["XV_SECCOMP_NET"])
+    }
+
+    @Test
+    fun `bash varsa login bash secilir`() {
+        val cfg = SandboxFixture.installed(tmp, withBash = true)
+        assertEquals(listOf("/bin/bash", "--login"), defaultShellSpec(cfg)!!.argv.takeLast(2))
+    }
+
+    @Test
+    fun `proot yoksa kabuk uretilmez`() {
+        val cfg = SandboxFixture.installed(tmp).copy(prootBinary = null)
+        assertNull(defaultShellSpec(cfg))
+    }
+
+    @Test
+    fun `kurulum yoksa kabuk uretilmez`() {
+        val cfg = SandboxConfig.default(tmp.newFolder("bos"), "alpine", tmp.newFolder("n"))
+        assertNull(defaultShellSpec(cfg))
     }
 }

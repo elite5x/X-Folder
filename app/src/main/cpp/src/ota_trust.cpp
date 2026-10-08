@@ -10,6 +10,7 @@
 //    3. Paketleri çevrimdışı seed ile imzalayın (ota_tool.py build).
 // ═══════════════════════════════════════════════════════════════════════════
 #include "xvault/ota_trust.h"
+#include "xvault/ct_compare.h"
 
 #include <string.h>
 
@@ -107,7 +108,7 @@ const OtaTrustAnchor* OtaFindAnchor(const uint8_t* key_id,
   for (size_t i = 0; i < OtaTrustAnchorCount(); ++i) {
     const OtaTrustAnchor* a = kAnchors[i];
     const size_t n = strlen(a->key_id);
-    if (n == key_id_len && memcmp(a->key_id, key_id, n) == 0) {
+    if (n == key_id_len && xvault::CtEqual(a->key_id, key_id, n)) {
       return a;
     }
   }

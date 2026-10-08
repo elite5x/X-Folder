@@ -6,9 +6,17 @@
 //  yoklama-zaman-aşımı ile temiz yapılır (sinyal/read-kesme YOK).
 //
 //  fork() çok-iş-parçacıklı uygulamada yalnızca çağıran iş-parçacığı
-//  yaşatır; çocukta execve'e kadar malloc/kilit/JNI YASAKTIR. Tüm
-//  diziler (argv/envp/cwd/köle-adı/pencere) fork ÖNCESİ hazırlanır ve
-//  çocuk bunları salt-okunur kullanır.
+//  yaşatır; çocukta execve'e kadar malloc/kilit/JNI/getenv YASAKTIR. Tüm
+//  diziler (argv/envp/cwd/köle-adı/pencere) ve seccomp bayrakları fork
+//  ÖNCESİ hazırlanır; çocuk yalnızca async-signal-safe çağrılar yapar.
+//
+//  HATA RAPORU: chdir/seccomp/execve başarısızlığı artık sessizce _exit
+//  değildir: nedeni ve errno'yu PTY'ye (stderr) yazar → kullanıcı
+//  "neden açılmadı" bilgisini terminalde görür.
+//
+//  PID GÜVENLİĞİ: kill/waitpid çağrıları g_mu altında yapılır; böylece
+//  bir iş parçacığı PID'yi toplayıp diğeri aynı PID'ye sinyal göndermez
+//  (PID yeniden kullanım yarışı).
 // ═══════════════════════════════════════════════════════════════════════════
 #include "xvault/pty_bridge.h"
 
@@ -70,8 +78,71 @@ bool GetStringArray(JNIEnv* env, jobjectArray arr,
   return true;
 }
 
-pid_t FindPid(int fd) {
-  std::lock_guard<std::mutex> lock(g_mu);
+// Ortam dizisinden seccomp bayrakları (fork ÖNCESİ çözülür; çocukta getenv yok).
+struct SpawnFlags {
+  bool seccomp = false;   // XV_SECCOMP=1
+  bool net = false;       // XV_SECCOMP_NET=1
+  bool ptrace = false;    // XV_SECCOMP_PTRACE=1
+  bool unixSock = false;  // XV_SECCOMP_UNIX=1
+};
+
+bool EnvHas(const std::vector<std::string>& envp, const char* kv) {
+  for (const auto& s : envp) {
+    if (s == kv) return true;
+  }
+  return false;
+}
+
+SpawnFlags ParseFlags(const std::vector<std::string>& envp) {
+  SpawnFlags f;
+  f.seccomp = EnvHas(envp, "XV_SECCOMP=1");
+  f.net = EnvHas(envp, "XV_SECCOMP_NET=1");
+  f.ptrace = EnvHas(envp, "XV_SECCOMP_PTRACE=1");
+  f.unixSock = EnvHas(envp, "XV_SECCOMP_UNIX=1");
+  return f;
+}
+
+// ── Çocuk tarafı: yalnızca async-signal-safe yardımcılar ──
+
+void ChildWriteRaw(const char* s, size_t n) {
+  while (n > 0) {
+    ssize_t w = write(STDERR_FILENO, s, n);
+    if (w < 0) {
+      if (errno == EINTR) continue;
+      return;
+    }
+    if (w == 0) return;
+    s += w;
+    n -= (size_t)w;
+  }
+}
+
+// "<prefix> (errno=<n>)\r\n" — bellek ayırmadan, sabit tamponla.
+void ChildReportErrno(const char* prefix, int err) {
+  char buf[192];
+  size_t k = 0;
+  const char* parts[] = {prefix, " (errno=", nullptr};
+  for (int i = 0; parts[i] != nullptr; ++i) {
+    for (const char* p = parts[i]; *p != '\0' && k < sizeof(buf) - 1; ++p) {
+      buf[k++] = *p;
+    }
+  }
+  unsigned v = err < 0 ? (unsigned)(-err) : (unsigned)err;
+  char digits[12];
+  int d = 0;
+  do {
+    digits[d++] = (char)('0' + (v % 10));
+    v /= 10;
+  } while (v != 0 && d < (int)sizeof(digits));
+  while (d > 0 && k < sizeof(buf) - 1) buf[k++] = digits[--d];
+  const char* tail = ")\r\n";
+  for (const char* p = tail; *p != '\0' && k < sizeof(buf) - 1; ++p) {
+    buf[k++] = *p;
+  }
+  ChildWriteRaw(buf, k);
+}
+
+pid_t FindPidLocked(int fd) {
   auto it = g_children.find(fd);
   return it == g_children.end() ? -1 : it->second;
 }
@@ -118,6 +189,7 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSpawn(
       cols > XV_PTY_DIM_MAX) {
     return -EINVAL;
   }
+  const SpawnFlags flags = ParseFlags(envp);
 
   // execve için NUL-sonlu gösterici dizileri (çocuk salt-okunur kullanır).
   std::vector<char*> argvp, envpp;
@@ -188,28 +260,24 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSpawn(
     signal(SIGWINCH, SIG_DFL);
 
     // ── ÇEKİRDEK SALDIRI-YÜZEYİ DARALTMA (seccomp-BPF allowlist) ──
-    // XV_SECCOMP=1 → izole-alan kabuğu YALNIZCA allowlist'teki syscall'lara
-    // erişir (ptrace/mount/bpf/process_vm… ENGELLİ). XV_SECCOMP_NET=0 →
-    // soket çağrıları da engelli (ağsız izole alan; varsayılan).
-    // FAIL-CLOSED: izolasyon istendi (XV_SECCOMP=1) ama filtre kurulamadıysa
-    // kabuk ÇALIŞTIRILMAZ. Sessiz devam, "ağsız" sözleşmesini boşa çıkarırdı.
-    {
-      const char* sc = getenv("XV_SECCOMP");
-      if (sc != nullptr && sc[0] == '1') {
-        const char* net = getenv("XV_SECCOMP_NET");
-        // XV_SECCOMP_PTRACE=1 → PRoot izleyici istisnası: PRoot konuk
-        // süreçlerini ptrace ile yönetir; bu TEK ekstra izindir
-        // (process_vm_*/mount/bpf… hâlâ engelli; ağ yine kapalı).
-        const char* ptr = getenv("XV_SECCOMP_PTRACE");
-        const int scRc = xvault::SeccompApply(net != nullptr && net[0] == '1',
-                                              ptr != nullptr && ptr[0] == '1');
-        if (scRc != 0) _exit(126);
+    // FAIL-CLOSED: izolasyon istendi ama filtre kurulamadıysa program
+    // ÇALIŞTIRILMAZ; neden PTY'ye yazılır.
+    if (flags.seccomp) {
+      const int scRc = xvault::SeccompApply(flags.net, flags.ptrace,
+                                            flags.unixSock);
+      if (scRc != 0) {
+        ChildReportErrno("xvault: güvenlik filtresi kurulamadı", scRc);
+        _exit(126);
       }
     }
 
-    if (chdir(cwd.c_str()) != 0) _exit(126);
+    if (chdir(cwd.c_str()) != 0) {
+      ChildReportErrno("xvault: çalışma dizini açılamadı", errno);
+      _exit(126);
+    }
     execve(argvp[0], argvp.data(), envpp.data());
-    _exit(127);  // execve başarısız.
+    ChildReportErrno("xvault: program başlatılamadı", errno);
+    _exit(127);
   }
 
   // ── 4) Ebeveyn ──
@@ -299,10 +367,9 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeResize(
   ws.ws_row = (unsigned short)rows;
   ws.ws_col = (unsigned short)cols;
   if (ioctl(fd, TIOCSWINSZ, &ws) != 0) return -errno;
-  // Çocuk oturum-lideridir (pgid == pid) → grubuna SIGWINCH.
-  // ESRCH yoksayılır (ölmüş çocuk); SIGWINCH öntanımlı-yoksay olduğundan
-  // yanlış-hedef riski pratikte zararsızdır.
-  pid_t pid = FindPid(fd);
+  // Çocuk oturum-lideridir (pgid == pid) → grubuna SIGWINCH (kilit altında).
+  std::lock_guard<std::mutex> lock(g_mu);
+  pid_t pid = FindPidLocked(fd);
   if (pid > 0) kill(-pid, SIGWINCH);
   return 0;
 }
@@ -312,7 +379,9 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeKill(JNIEnv*, jobject,
                                                              jint fd,
                                                              jint signo) {
   if (fd < 0 || signo < 1 || signo > 31) return -EINVAL;
-  pid_t pid = FindPid(fd);
+  // Kilit altında: waitpid ile yarışıp reaped PID'e sinyal GÖNDERİLMEZ.
+  std::lock_guard<std::mutex> lock(g_mu);
+  pid_t pid = FindPidLocked(fd);
   if (pid < 0) return -ESRCH;
   return kill(pid, signo) == 0 ? 0 : -errno;
 }
@@ -321,16 +390,17 @@ JNIEXPORT jint JNICALL
 Java_com_xfolder_secure_vault_terminal_PtyNative_nativeWait(JNIEnv*, jobject,
                                                              jint fd) {
   if (fd < 0) return -EINVAL;
-  pid_t pid = FindPid(fd);
+  std::lock_guard<std::mutex> lock(g_mu);
+  pid_t pid = FindPidLocked(fd);
   if (pid < 0) return -ECHILD;
   int status = 0;
   pid_t r = waitpid(pid, &status, WNOHANG);
   if (r == 0) return XV_PTY_RUNNING;
   if (r < 0) {
-    if (errno == ECHILD) ErasePid(fd);
+    if (errno == ECHILD) g_children.erase(fd);
     return -errno;
   }
-  ErasePid(fd);
+  g_children.erase(fd);
   if (WIFEXITED(status)) return WEXITSTATUS(status);
   if (WIFSIGNALED(status)) return XV_PTY_EXIT_SIGNAL_BASE + WTERMSIG(status);
   return -ECHILD;

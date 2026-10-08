@@ -70,6 +70,8 @@ class SandboxManager @Inject constructor(
     private val _state = MutableStateFlow<InstallState>(
         if (config.isInstalled()) InstallState.Installed else InstallState.NotInstalled
     )
+    /** Son bütünlük denetimi (UI ayrıntısı için). */
+    fun rootfsCheck(): RootfsCheck = config.rootfsCheck()
     val state: StateFlow<InstallState> = _state.asStateFlow()
 
     /** Rootfs hazır mı? ([state] anlık-kesit yardımcısı.) */
@@ -79,12 +81,18 @@ class SandboxManager @Inject constructor(
      * Kurulumu (gerekliyse) arka planda BAŞLATIR — bloklamaz, idempotent.
      * @return kurulum gerçekten başlatıldıysa true.
      */
-    fun startInstall(): Boolean = when (_state.value) {
-        is InstallState.Installed -> false
+    fun startInstall(force: Boolean = false): Boolean = when (_state.value) {
         is InstallState.Installing -> false
+        is InstallState.Installed -> if (!force && config.isInstalled()) {
+            false
+        } else {
+            _state.value = InstallState.Installing("başlatılıyor", null)
+            scope.launch { runCatching { setupSandbox(force) } }
+            true
+        }
         else -> {
             _state.value = InstallState.Installing("başlatılıyor", null)
-            scope.launch { runCatching { setupSandbox() } }
+            scope.launch { runCatching { setupSandbox(force) } }
             true
         }
     }
@@ -93,13 +101,13 @@ class SandboxManager @Inject constructor(
      * Sandbox kurulumu (idempotent, askı). Uygulama açılışı ve uçbirim
      * akışı bunu çağırır; sonuç [state]'e yazılır (fırlatmaz).
      */
-    suspend fun setupSandbox(): kotlin.Result<Unit> = mutex.withLock {
-        if (config.isInstalled()) {
+    suspend fun setupSandbox(force: Boolean = false): kotlin.Result<Unit> = mutex.withLock {
+        if (!force && config.isInstalled()) {
             _state.value = InstallState.Installed
             return@withLock kotlin.Result.success(Unit)
         }
         try {
-            doInstall()
+            doInstall(force)
             kotlin.Result.success(Unit)
         } catch (t: Throwable) {
             Log.e(TAG, "sandbox kurulumu başarısız", t)
@@ -115,15 +123,15 @@ class SandboxManager @Inject constructor(
 
     // ── Kurulum akışı ────────────────────────────────────────────────
 
-    private suspend fun doInstall() {
+    private suspend fun doInstall(force: Boolean) {
         val arch = mapAbi(Build.SUPPORTED_ABIS.firstOrNull())
             ?: throw IOException("Bu ABI için Alpine rootfs yok: ${Build.SUPPORTED_ABIS.firstOrNull()}")
 
         // Yarı-kalmış eski denemeleri temizle.
         val staging = File(config.rootfsDir.parentFile, "${config.rootfsDir.name}.staging")
         if (staging.exists()) staging.deleteRecursively()
-        if (config.rootfsDir.exists() && !File(config.rootfsDir, SandboxConfig.INSTALL_MARKER).isFile) {
-            // Markersız klasör = bozuk önceki kurulum → self-heal.
+        // Zorunlu yeniden kurulum veya bozuk/yarım kurulum → self-heal.
+        if (config.rootfsDir.exists() && (force || !config.isInstalled())) {
             config.rootfsDir.deleteRecursively()
         }
 
@@ -145,9 +153,16 @@ class SandboxManager @Inject constructor(
         Log.i(TAG, "rootfs açıldı: ${staging.path} (atlanan girdi=$skipped)")
 
         // 3) Marker + atomik yerleşim.
+        // Yapısal denetim: yerleşmeden önce staging geçerli olmalı.
         File(staging, SandboxConfig.INSTALL_MARKER).writeText(
-            "alpine=$ALPINE_VERSION arch=$arch\n", Charsets.UTF_8,
+            RootfsIntegrity.markerLine("alpine-$ALPINE_VERSION", arch, ALPINE_SHA256[arch]),
+            Charsets.UTF_8,
         )
+        val stagingCheck = RootfsIntegrity.check(staging)
+        if (!stagingCheck.ok) {
+            staging.deleteRecursively()
+            throw IOException("rootfs yapısı doğrulanamadı: ${stagingCheck.detail}")
+        }
         if (config.rootfsDir.exists()) config.rootfsDir.deleteRecursively()
         if (!staging.renameTo(config.rootfsDir)) {
             throw IOException("rootfs yerleşimi başarısız: ${staging.path}")
@@ -257,8 +272,14 @@ class SandboxManager @Inject constructor(
             Log.i(TAG, "özel rootfs açıldı (atlanan=$skipped)")
 
             File(staging, SandboxConfig.INSTALL_MARKER).writeText(
-                "custom=$label\n", Charsets.UTF_8,
+                RootfsIntegrity.markerLine("custom-$label", "custom", null),
+                Charsets.UTF_8,
             )
+            val customCheck = RootfsIntegrity.check(staging)
+            if (!customCheck.ok) {
+                staging.deleteRecursively()
+                throw IOException("dağıtım yapısı doğrulanamadı: ${customCheck.detail}")
+            }
             if (config.rootfsDir.exists()) config.rootfsDir.deleteRecursively()
             if (!staging.renameTo(config.rootfsDir)) {
                 throw IOException("rootfs yerleşimi başarısız: ${staging.path}")

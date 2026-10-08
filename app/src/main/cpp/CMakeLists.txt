@@ -28,9 +28,6 @@ option(XVAULT_USE_BORINGSSL
   ON)
 set(XVAULT_BORINGSSL_TAG "master" CACHE STRING
   "BoringSSL git etiketi/dalı (tekrarlanabilir derleme için sabitleyin)")
-option(XV_DESKTOP_X11
-  "X11 köprü stub'unu derle (gömülü sunucu dikiş noktası; fail-closed)."
-  ON)
 option(XV_TERMINAL_PTY
   "PTY sürücüsünü derle (uçbirim öykünücüsü için fork/exec + PTY)."
   ON)
@@ -63,12 +60,8 @@ set(XVAULT_SOURCES
   src/seccomp_policy.cpp
 )
 
-# X-Vault Masaüstü/GUI: X11 köprü stub'u (fail-closed; gömülü sunucu
-# dikiş noktası). Kapatmak için: -DXV_DESKTOP_X11=OFF
-if(XV_DESKTOP_X11)
-  message(STATUS "[xvault] desktop: x11_bridge stub compiled (fail-closed)")
-  list(APPEND XVAULT_SOURCES src/x11_bridge.cpp)
-endif()
+# X-Vault Masaüstü: X11 köprüsü YOKTUR. GUI, rootless VNC ile (guest'te
+# Xvnc ayrı süreç; APK'da Kotlin RFB istemcisi). Bkz. docs/VNC_LICENSING.md.
 
 # X-Vault Terminal: PTY sürücüsü (posix_openpt + fork/exec).
 # Kapatmak için: -DXV_TERMINAL_PTY=OFF

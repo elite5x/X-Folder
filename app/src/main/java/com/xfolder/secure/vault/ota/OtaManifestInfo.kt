@@ -37,7 +37,7 @@ data class OtaManifestInfo(
             packageVersion == other.packageVersion &&
             minAppVersion == other.minAppVersion &&
             payloadSize == other.payloadSize &&
-            payloadSha256.contentEquals(other.payloadSha256) &&
+            com.xfolder.secure.vault.crypto.ConstantTime.equals(payloadSha256, other.payloadSha256) &&
             issuedAt == other.issuedAt &&
             flags == other.flags
     }

@@ -31,6 +31,16 @@ as --32 -o "$WORK/i386.o" "$HERE/i386_socketcall.s" \
 
 fail=0
 
+# Derlenen BPF programının kural denetimi (yorumlayıcı; çekirdek gerekmez).
+g++ -std=c++17 -O1 -Wall -Wextra -Werror -I"$CPP/include" \
+  -o "$WORK/policy_test" "$HERE/policy_test.cpp" "$CPP/src/seccomp_policy.cpp"
+if "$WORK/policy_test"; then
+  echo "PASS  BPF politika denetimi (policy_test)"
+else
+  echo "FAIL  BPF politika denetimi (policy_test)"
+  fail=1
+fi
+
 # run <harness-args...> : harness çıkış kodunu stdout'a yazar (harness'in kendi çıktısı susturulur)
 run() {
   local rc=0

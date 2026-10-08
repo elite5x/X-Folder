@@ -48,21 +48,22 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xfolder.secure.vault.desktop.DesktopApp
 import com.xfolder.secure.vault.desktop.DesktopViewModel
-import com.xfolder.secure.vault.desktop.DisplayStatus
 import com.xfolder.secure.vault.desktop.GuiIconLoader
-import com.xfolder.secure.vault.desktop.StubX11Renderer
-import com.xfolder.secure.vault.desktop.X11SurfaceView
+import com.xfolder.secure.vault.vnc.Framebuffer
+import com.xfolder.secure.vault.vnc.VncGuest
+import com.xfolder.secure.vault.vnc.VncState
+import com.xfolder.secure.vault.vnc.VncView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * X-Vault — masaüstü ekranı: uygulama ızgarası + canlı X11 görünümü.
+ * X-Vault — masaüstü ekranı: uygulama ızgarası + canlı VNC görünümü.
  *
  * Durumlar ([DesktopViewModel.UiState]):
  *  - Sandbox yok → kurulum yönergesi ([SandboxMissingPane]).
  *  - Izgara → tıklanabilir simgeler ([AppGrid]); başlatma başarılıysa
  *    canlı görünüme otomatik geçilir.
- *  - Canlı görünüm → [X11SurfaceView] tam-ekran ([LiveDesktopPane]).
+ *  - Canlı görünüm → [VncView] tam-ekran ([LiveDesktopPane]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,6 +77,8 @@ fun DesktopScreen(vm: DesktopViewModel = hiltViewModel()) {
                     "${e.appName} başlatıldı (pid ${e.pid})"
                 is DesktopViewModel.Event.LaunchFailed ->
                     "Başlatılamadı: ${e.message}"
+                is DesktopViewModel.Event.DesktopInstallFailed ->
+                    "Masaüstü kurulumu başarısız: ${e.message}"
                 is DesktopViewModel.Event.NeedsTerminal ->
                     "“${e.app.name}” bir uçbirim uygulaması — Terminal ekranından çalıştırın"
             }
@@ -115,10 +118,13 @@ fun DesktopScreen(vm: DesktopViewModel = hiltViewModel()) {
                 }
                 !ui.installed -> SandboxMissingPane(onRetry = { vm.refresh() })
                 ui.liveView -> LiveDesktopPane(
-                    display = ui.display,
-                    backendName = ui.backendName,
+                    state = ui.vnc,
+                    frameTick = ui.frameTick,
+                    frameProvider = { vm.currentFrame() },
                     onClose = { vm.setLiveView(false) },
-                    onEnsure = { vm.ensureDisplay() },
+                    onConnect = { vm.ensureDisplay() },
+                    onPointer = { m, x, y -> vm.pointer(m, x, y) },
+                    onKey = { d, k -> vm.key(d, k) },
                 )
                 ui.apps.isEmpty() -> EmptyDesktopPane(
                     onOpenDisplay = {
@@ -126,7 +132,14 @@ fun DesktopScreen(vm: DesktopViewModel = hiltViewModel()) {
                         vm.setLiveView(true)
                     },
                 )
-                else -> AppGrid(apps = ui.apps, onLaunch = { vm.launch(it) })
+                else -> Column(Modifier.fillMaxSize()) {
+                    if (!ui.desktopReady) {
+                        DesktopSetupBanner(onInstall = { vm.installDesktop() })
+                    }
+                    Box(Modifier.weight(1f)) {
+                        AppGrid(apps = ui.apps, onLaunch = { vm.launch(it) })
+                    }
+                }
             }
         }
     }
@@ -201,19 +214,20 @@ private fun AppTile(app: DesktopApp, onLaunch: (DesktopApp) -> Unit) {
 }
 
 /**
- * Canlı X11 bölmesi: [X11SurfaceView] + durum şeridi.
- * Durum metni çiziciye durum-tutucuyla akar (yüzey yeniden
- * kurulmadan güncellenir).
+ * Canlı masaüstü bölmesi (rootless VNC): [VncView] + durum şeridi.
+ * Çerçeve, [frameTick] değiştikçe yeniden çizilir; girdi [onPointer]/[onKey]
+ * ile RFB'ye iletilir.
  */
 @Composable
 private fun LiveDesktopPane(
-    display: DisplayStatus,
-    backendName: String,
+    state: VncState,
+    frameTick: Long,
+    frameProvider: () -> Framebuffer?,
     onClose: () -> Unit,
-    onEnsure: () -> Unit,
+    onConnect: () -> Unit,
+    onPointer: (Int, Int, Int) -> Unit,
+    onKey: (Boolean, Int) -> Unit,
 ) {
-    val label = remember { mutableStateOf("") }
-    val renderer = remember { StubX11Renderer { label.value } }
     Column(Modifier.fillMaxSize()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -223,38 +237,57 @@ private fun LiveDesktopPane(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text(
-                text = displayLabel(display, backendName),
+                text = vncLabel(state),
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.weight(1f),
             )
-            if (display is DisplayStatus.Failed || display is DisplayStatus.Stopped) {
-                TextButton(onClick = onEnsure) { Text("Bağlan") }
+            if (state is VncState.Failed || state == VncState.Idle) {
+                TextButton(onClick = onConnect) { Text("Bağlan") }
             }
             TextButton(onClick = onClose) { Text("Izgara") }
         }
         AndroidView(
             factory = { ctx ->
-                X11SurfaceView(ctx).apply { setRenderer(renderer) }
+                VncView(ctx).also { view ->
+                    view.onPointer = onPointer
+                    view.onKey = onKey
+                }
             },
-            update = {
-                val s = displayLabel(display, backendName)
-                if (label.value != s) label.value = s
-                renderer.redraw()
+            update = { view ->
+                // frameTick okunarak yeniden çizim tetiklenir.
+                if (frameTick >= 0L) frameProvider()?.let { view.showFrame(it) }
             },
             modifier = Modifier.fillMaxSize(),
         )
     }
 }
 
-private fun displayLabel(display: DisplayStatus, backend: String): String =
-    when (display) {
-        is DisplayStatus.Stopped -> "Durduruldu ($backend)"
-        is DisplayStatus.Starting -> "X11 başlatılıyor… ($backend)"
-        is DisplayStatus.Ready ->
-            "DISPLAY=${display.endpoint.display} · ${display.endpoint.hostSocket.name} ($backend)"
-        is DisplayStatus.Failed ->
-            "Hata: ${display.error.message}${display.detail?.let { " — $it" } ?: ""}"
+private fun vncLabel(state: VncState): String = when (state) {
+    is VncState.Idle -> "Masaüstü kapalı (rootless VNC)"
+    is VncState.Preparing -> "Hazırlanıyor: ${state.phase}"
+    is VncState.Starting -> "Xvnc başlatılıyor… (DISPLAY=${VncGuest.DISPLAY})"
+    is VncState.Connected -> "Bağlı · ${state.width}×${state.height} · DISPLAY=${VncGuest.DISPLAY}"
+    is VncState.Failed -> "Hata: ${state.message}"
+}
+
+/** Masaüstü paketleri kurulu değilse açık kurulum şeridi (ağ gerekir). */
+@Composable
+private fun DesktopSetupBanner(onInstall: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = "Masaüstü bileşenleri (tigervnc) kurulu değil; kurulum internet gerektirir.",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+        )
+        Button(onClick = onInstall) { Text("Masaüstünü kur") }
     }
+}
 
 /** Sandbox kurulu değilse kurulum yönergesi. */
 @Composable

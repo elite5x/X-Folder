@@ -7,6 +7,7 @@
 
 #include "xvault/ota_crypto.h"
 #include "xvault/ota_trust.h"
+#include "xvault/ct_compare.h"
 
 namespace xvault {
 
@@ -67,7 +68,7 @@ OtaStatus OtaVerifyIndexSigWithKey(const uint8_t* index, size_t index_len,
   OtaStatus st = ParseSigFile(sig_file, sig_len, &kid, &klen, &sig);
   if (st != OtaStatus::kOk) return st;
   const size_t n = strlen(expected_key_id);
-  if (n != klen || memcmp(expected_key_id, kid, n) != 0) {
+  if (n != klen || !xvault::CtEqual(expected_key_id, kid, n)) {
     return OtaStatus::kKeyUnknown;
   }
   return OtaEd25519Verify(public_key, index, index_len, sig);

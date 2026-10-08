@@ -634,10 +634,105 @@ val fetchProot by tasks.registering {
     }
 }
 
+// ═══════════════════════════════════════════════════════════════════
+//  PROOT LOADER — konuk yükleyicisi (NDK clang ile derlenir)
+//  Kaynak: third_party/proot-loader (PRoot v5.3.0, GPL-2.0; VENDOR.md).
+//  Çıktı: jniLibs/<abi>/libproot-loader.so → nativeLibraryDir (yürütülebilir).
+//  PROOT_LOADER bu dosyayı gösterir; PRoot onu /tmp'ye yazmayı denemez.
+//  Hata → derleme KIRILIR (fail-closed; yükleyicisiz terminal çalışmaz).
+// ═══════════════════════════════════════════════════════════════════
+val prootLoaderSrcDir = File(projectDir, "src/main/cpp/third_party/proot-loader/src")
+val prootLoaderNdkApi = 26 // minSdk ile aynı
+val prootLoaderNdkVersion = "26.1.10909125" // ndkVersion ile aynı (build.gradle üstünde)
+// abi → (clang hedef öneki, PRoot arch.h LOADER_ADDRESS)
+val prootLoaderTargets = mapOf(
+    "arm64-v8a" to ("aarch64-linux-android" to "0x2000000000"),
+    "armeabi-v7a" to ("armv7a-linux-androideabi" to "0x10000000"),
+    "x86_64" to ("x86_64-linux-android" to "0x600000000000"),
+)
+
+fun resolveNdkRootForLoader(): File? {
+    System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotBlank() }?.let { p ->
+        val f = File(p)
+        if (File(f, "toolchains/llvm/prebuilt").isDirectory) return f
+    }
+    val localProps = Properties()
+    rootProject.file("local.properties").takeIf { it.exists() }?.let { lp ->
+        lp.inputStream().use { localProps.load(it) }
+    }
+    val sdk = System.getenv("ANDROID_HOME")
+        ?: System.getenv("ANDROID_SDK_ROOT")
+        ?: localProps.getProperty("sdk.dir")
+    if (sdk != null) {
+        val f = File(sdk, "ndk/$prootLoaderNdkVersion")
+        if (File(f, "toolchains/llvm/prebuilt").isDirectory) return f
+    }
+    return null
+}
+
+fun runLoaderTool(cmd: List<String>) {
+    val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+    val text = p.inputStream.bufferedReader().readText()
+    val rc = p.waitFor()
+    if (rc != 0) throw GradleException("komut başarısız (rc=$rc): ${cmd.first()}\n$text")
+}
+
+val buildProotLoader by tasks.registering {
+    inputs.dir(prootLoaderSrcDir)
+    outputs.files(prootLoaderTargets.keys.map { File(prootOutDir, "$it/libproot-loader.so") })
+    doLast {
+        val ndk = resolveNdkRootForLoader() ?: throw GradleException(
+            "PRoot loader için NDK bulunamadı (ANDROID_NDK_HOME veya SDK/ndk/$prootLoaderNdkVersion)",
+        )
+        val hostTag = if (System.getProperty("os.name").lowercase().contains("mac")) {
+            "darwin-x86_64"
+        } else {
+            "linux-x86_64"
+        }
+        val bin = File(ndk, "toolchains/llvm/prebuilt/$hostTag/bin")
+        val workDir = File(projectDir, "build/proot-loader").apply { mkdirs() }
+        val src = prootLoaderSrcDir.absolutePath
+        for ((abi, target) in prootLoaderTargets) {
+            val (triple, address) = target
+            val cc = File(bin, "$triple$prootLoaderNdkApi-clang").absolutePath
+            val objC = File(workDir, "$abi-loader.o").absolutePath
+            val objS = File(workDir, "$abi-assembly.o").absolutePath
+            val out = File(prootOutDir, "$abi/libproot-loader.so")
+            out.parentFile.mkdirs()
+            runLoaderTool(
+                listOf(
+                    cc, "-O2", "-fPIC", "-ffreestanding", "-fno-stack-protector",
+                    "-I", src, "-c", "$src/loader/loader.c", "-o", objC,
+                ),
+            )
+            runLoaderTool(listOf(cc, "-fPIC", "-I", src, "-c", "$src/loader/assembly.S", "-o", objS))
+            runLoaderTool(
+                listOf(
+                    cc, "-static", "-nostdlib",
+                    "-Wl,--build-id=none,-Ttext=$address,-z,noexecstack",
+                    "-o", out.absolutePath, objC, objS,
+                ),
+            )
+            val strip = File(bin, "llvm-strip")
+            if (strip.isFile) runLoaderTool(listOf(strip.absolutePath, "--strip-unneeded", out.absolutePath))
+            val bytes = out.readBytes()
+            val isElf = bytes.size > 4 && bytes[0] == 0x7f.toByte() &&
+                bytes[1] == 'E'.code.toByte() && bytes[2] == 'L'.code.toByte() &&
+                bytes[3] == 'F'.code.toByte()
+            if (!isElf || bytes.size !in 8_000..4_000_000) {
+                throw GradleException("proot-loader geçersiz çıktı: abi=$abi size=${bytes.size}")
+            }
+            val hex = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+            println("XVAULT_LOADER_EVIDENCE abi=$abi size=${bytes.size} sha256=$hex")
+        }
+    }
+}
+
 // jniLib birleştirme görevleri indirmeden önce ikiliyi bekler (tüm varyantlar).
 tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("JniLibFolders")) {
-        dependsOn(fetchProot)
+        dependsOn(fetchProot, buildProotLoader)
     }
 }
 

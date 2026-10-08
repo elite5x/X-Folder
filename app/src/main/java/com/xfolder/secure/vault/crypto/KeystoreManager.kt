@@ -43,6 +43,9 @@ class KeystoreManager @Inject constructor(
         const val GCM_IV_LEN = 12
         const val GCM_TAG_LEN = 16
 
+        /** API 26–29 zaman sınırlı kullanıcı doğrulama süresi (sn). */
+        const val USER_AUTH_VALIDITY_SECONDS = 30
+
         /** Sarmalanmış DEK boyutu: IV(12) || CT(32) || TAG(16) = 60. */
         const val WRAPPED_DEK_LEN = GCM_IV_LEN + DEK_LEN + GCM_TAG_LEN
 
@@ -70,30 +73,67 @@ class KeystoreManager @Inject constructor(
             }
         }
 
-        /** KEK StrongBox destekli mi? (Teşhis/bilgi amaçlı; hata=false.) */
+        /**
+         * KEK güvenlik seviyesi (teşhis; hata → [KekSecurityLevel.UNKNOWN]).
+         * API 31+: `KeyInfo.securityLevel` kesin bilgi verir. API 26–30'da
+         * StrongBox ile TEE ayrımı SORGULANAMAZ → UNKNOWN (önceki sürüm
+         * burada yanlışlıkla `true` döndürüyordu; artık iddia edilmez).
+         */
         @JvmStatic
-        fun isStrongBoxBacked(keyAlias: String): Boolean {
-            return try {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
-                // Belgelenmiş yol: KeyFactory + KeyInfo key-spec.
+        fun kekSecurityLevel(keyAlias: String): KekSecurityLevel = try {
+            val ks = loadKeyStore()
+            if (!ks.containsAlias(keyAlias)) {
+                KekSecurityLevel.MISSING
+            } else {
                 val key = loadKey(keyAlias)
                 val factory = java.security.KeyFactory.getInstance(key.algorithm, PROVIDER)
                 val info = factory.getKeySpec(
                     key,
                     android.security.keystore.KeyInfo::class.java,
                 ) as android.security.keystore.KeyInfo
-                if (!info.isInsideSecureHardware) return false
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
-                } else {
-                    // API 28–30: StrongBox/TEE ayrımı sorgulanamaz. Bu sınıf
-                    // anahtarı StrongBox tercihiyle üretir ve başarısızlıkta
-                    // TEE'ye düşer; üretim başarılıysa donanım-içi anahtar
-                    // StrongBox'tadır (aşağıdaki generateAesKey'e bakın).
-                    true
+                when {
+                    !info.isInsideSecureHardware -> KekSecurityLevel.SOFTWARE
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                        when (info.securityLevel) {
+                            KeyProperties.SECURITY_LEVEL_STRONGBOX -> KekSecurityLevel.STRONGBOX
+                            KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> KekSecurityLevel.TEE
+                            else -> KekSecurityLevel.UNKNOWN
+                        }
+                    else -> KekSecurityLevel.UNKNOWN
                 }
-            } catch (_: Exception) {
-                false
+            }
+        } catch (_: Exception) {
+            KekSecurityLevel.UNKNOWN
+        }
+
+        /** KEK StrongBox'ta mı? Yalnız kesin kanıtta true (API 31+). */
+        @JvmStatic
+        fun isStrongBoxBacked(keyAlias: String): Boolean =
+            kekSecurityLevel(keyAlias) == KekSecurityLevel.STRONGBOX
+
+        /**
+         * KULLANICI DOĞRULAMALI KEK (v2) — yalnız ALTYAPI. Bu anahtar bir kez
+         * üretilir ve asla yeniden türetilmez (`containsAlias` korumalı). Kasa
+         * akışı v2'yi HENÜZ kullanmaz: kademeli göç (docs/ANALIZ §14.4) için
+         * cihaz testi gerekir; o zamana kadar v1 KEK tek etkin anahtardır.
+         *
+         * Özellikler: StrongBox tercihi (API 28+), `setUserAuthenticationRequired(true)`,
+         * API 30+ → biyometrik-güçlü veya cihaz kimlik bilgisi, her kullanımda
+         * doğrulama; API 26–29 → 30 sn zaman sınırlı (per-use API'si yok).
+         * `setInvalidatedByBiometricEnrollment(true)`: yeni parmak izi kaydı
+         * anahtarı geçersizleştirir (yetkisiz parmak ekleme koruması).
+         */
+        @JvmStatic
+        @Throws(VaultException::class)
+        fun ensureUserAuthKek(keyAlias: String, preferStrongBox: Boolean) {
+            require(keyAlias.isNotEmpty()) { "alias boş olamaz" }
+            try {
+                if (loadKeyStore().containsAlias(keyAlias)) return
+                generateUserAuthAesKey(keyAlias, preferStrongBox)
+            } catch (e: VaultException) {
+                throw e
+            } catch (e: Exception) {
+                throw VaultException(VaultStatus.KEYSTORE, "ensureUserAuthKek: ${e.message}", e)
             }
         }
 
@@ -173,6 +213,46 @@ class KeystoreManager @Inject constructor(
             }
         }
 
+        private fun generateUserAuthAesKey(keyAlias: String, preferStrongBox: Boolean) {
+            val attempt = { strongBox: Boolean ->
+                val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
+                val builder = KeyGenParameterSpec.Builder(
+                    keyAlias,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .setRandomizedEncryptionRequired(true)
+                    .setUserAuthenticationRequired(true)
+                    .setInvalidatedByBiometricEnrollment(true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    builder.setUserAuthenticationParameters(
+                        0,
+                        KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
+                    )
+                } else {
+                    builder.setUserAuthenticationValidityDurationSeconds(USER_AUTH_VALIDITY_SECONDS)
+                }
+                if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    setStrongBoxBacked(builder)
+                }
+                keyGenerator.init(builder.build())
+                keyGenerator.generateKey()
+            }
+            if (preferStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    attempt(true)
+                    Log.i(TAG, "v2 KEK üretildi (StrongBox, kullanıcı doğrulamalı): $keyAlias")
+                    return
+                } catch (e: Exception) {
+                    Log.w(TAG, "StrongBox v2 KEK başarısız, TEE'ye düşülüyor: ${e.message}")
+                }
+            }
+            attempt(false)
+            Log.i(TAG, "v2 KEK üretildi (TEE, kullanıcı doğrulamalı): $keyAlias")
+        }
+
         // ── İç yardımcılar ──
 
         private fun loadKeyStore(): KeyStore =
@@ -242,6 +322,24 @@ class KeystoreManager @Inject constructor(
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
 
+    /**
+     * Cihazda güvenli kilit (PIN/desen/parola/biyometri) var mı?
+     * Kullanıcı doğrulamalı KEK'in ön koşulu (KeyguardManager.isDeviceSecure).
+     */
+    fun deviceHasSecureLock(): Boolean =
+        appContext.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
+
+    /**
+     * v2 (kullanıcı doğrulamalı) KEK'i hazırlar — YALNIZ güvenli kilit varsa.
+     * Kasa akışı henüz bunu kullanmaz (kademeli göç; bkz. ensureUserAuthKek).
+     */
+    @Throws(VaultException::class)
+    fun prepareUserAuthKek(keyAlias: String): Boolean {
+        if (!deviceHasSecureLock()) return false
+        ensureUserAuthKek(keyAlias, preferStrongBox = deviceHasStrongBox())
+        return true
+    }
+
     /** KEK mevcut mu? */
     fun hasKey(keyAlias: String): Boolean = try {
         loadKeyStore().containsAlias(keyAlias)
@@ -249,3 +347,6 @@ class KeystoreManager @Inject constructor(
         false
     }
 }
+
+/** KEK güvenlik seviyesi (teşhis; API 26–30'da STRONGBOX/TEE ayrımı yapılmaz). */
+enum class KekSecurityLevel { STRONGBOX, TEE, SOFTWARE, UNKNOWN, MISSING }

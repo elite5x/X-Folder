@@ -1,12 +1,7 @@
 package com.xfolder.secure.vault.desktop.di
 
 import android.content.Context
-import com.xfolder.secure.vault.desktop.EmbeddedX11Backend
-import com.xfolder.secure.vault.desktop.ExternalX11AppBackend
-import com.xfolder.secure.vault.desktop.GuiProcessRunner
-import com.xfolder.secure.vault.desktop.ProcessBuilderRunner
 import com.xfolder.secure.vault.desktop.SandboxConfig
-import com.xfolder.secure.vault.desktop.XServerBackend
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -16,11 +11,11 @@ import java.io.File
 import javax.inject.Singleton
 
 /**
- * X-Vault Masaüstü — Hilt bağlantıları.
+ * X-Vault Masaüstü — Hilt bağlantıları (rootless PRoot + VNC).
  *
- * Arka-uç seçimi [SandboxConfig.x11ProviderPackage]'e göre yapılır:
- * paket verilmişse harici X11 uygulaması, yoksa gömülü sunucu dikişi
- * ([EmbeddedX11Backend] — derlenmemiş sunucuda fail-closed).
+ * PRoot ikilisi ve yükleyicisi APK'dan gelir (jniLibs → nativeLibraryDir):
+ * targetSdk 29+ altında filesDir'den yürütme yasaktır. Geçici dizin
+ * (PROOT_TMP_DIR) uygulamanın kendi dizinidir; Android'de /tmp yoktur.
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -30,34 +25,9 @@ object DesktopModule {
     @Singleton
     fun provideSandboxConfig(
         @ApplicationContext context: Context,
-    ): SandboxConfig {
-        // PRoot ikilisi APK içinden gelir (jniLibs/<abi>/libproot.so →
-        // nativeLibraryDir). Neden: targetSdk 30+ filesDir'den execve
-        // çağıramaz (SELinux W^X); nativeLibraryDir yürütülebilir tek
-        // kullanıcı-alanı dizinidir. Rootfs ilk açılışta SandboxManager
-        // tarafından indirilir (Alpine 3.22, sha256-pinned).
-        val proot = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
-        return SandboxConfig.default(context.filesDir, "alpine").copy(
-            useDirectProot = true,
-            directProotBinary = proot,
-        )
-    }
-
-    @Provides
-    @Singleton
-    fun provideXServerBackend(
-        @ApplicationContext context: Context,
-        config: SandboxConfig,
-    ): XServerBackend {
-        val pkg = config.x11ProviderPackage
-        return if (pkg != null) {
-            ExternalX11AppBackend(context.applicationContext, pkg)
-        } else {
-            EmbeddedX11Backend()
-        }
-    }
-
-    @Provides
-    @Singleton
-    fun provideGuiProcessRunner(): GuiProcessRunner = ProcessBuilderRunner()
+    ): SandboxConfig = SandboxConfig.default(
+        filesDir = context.filesDir,
+        distroName = "alpine",
+        nativeLibDir = File(context.applicationInfo.nativeLibraryDir),
+    )
 }

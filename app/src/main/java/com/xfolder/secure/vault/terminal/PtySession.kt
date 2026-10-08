@@ -1,6 +1,8 @@
 package com.xfolder.secure.vault.terminal
 
+import com.xfolder.secure.vault.desktop.GuestCommand
 import com.xfolder.secure.vault.desktop.SandboxConfig
+import com.xfolder.secure.vault.desktop.SandboxRuntime
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -18,108 +20,18 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/**
- * Üretilecek kabuk tanımı (argv + ortam + çalışma dizini).
- * Kabuk YOKTUR: [argv] doğrudan `execve` edilir.
- */
-data class ShellSpec(
-    val argv: List<String>,
-    val env: Map<String, String>,
-    val cwd: String,
-)
+/** Terminal kabuk tanımı (argv + ortam + çalışma dizini); kabuk YOKTUR. */
+typealias ShellSpec = GuestCommand
 
 /**
- * Sandbox kabuk-kurucusu (saf mantık — JVM testiyle doğrulanır).
- *
- *  - proot-distro kipi: `login <dağıtım> --bind …` (komutsuz →
- *    etkileşimli kabuk).
- *  - Doğrudan kip: `proot -r … -w / -b … /bin/bash --login`.
- *
- * @param extraBinds X11 soketi gibi ek bağlamalar (varsa).
- * @return yanlış-yapılandırmada null (örn. proot ikilisi yok).
+ * Terminal kabuk kurucusu. Asıl sözleşme [SandboxRuntime] içindedir: tek
+ * PRoot kipi (`-0`, PROOT_LOADER, PROOT_TMP_DIR, seccomp bayrakları).
+ * @return ön koşul eksikse null (neden için [SandboxRuntime.preflight]).
  */
 fun defaultShellSpec(
     config: SandboxConfig,
-    display: String = ":0",
-    extraBinds: List<Pair<String, String>> = emptyList(),
     netShell: Boolean = false,
-): ShellSpec? {
-    val argv = ArrayList<String>(16)
-    if (config.useDirectProot) {
-        val proot = config.directProotBinary ?: return null
-        argv.add(proot.absolutePath)
-        argv.add("-r")
-        argv.add(config.rootfsDir.absolutePath)
-        // Sahte-root: Alpine apk/init root kimliği bekler (uid eşlemesi yok).
-        argv.add("-0")
-        // Oturum kapanınca iz konuk süreçlerini öldür (temiz yaşam-döngüsü).
-        argv.add("--kill-on-exit")
-        argv.add("-w")
-        argv.add(guestHome(config))
-        // Çekirdek dosya-sistemi bağları (asgari yüzey): /dev null/urandom/tty
-        // için; /proc ps/procfs için. /sys ve host kökleri ASLA bağlanmaz.
-        argv.add("-b")
-        argv.add("/dev")
-        argv.add("-b")
-        argv.add("/proc")
-        for ((h, g) in extraBinds) {
-            argv.add("-b")
-            argv.add("$h:$g")
-        }
-        for ((h, g) in config.extraBinds) {
-            argv.add("-b")
-            argv.add("$h:$g")
-        }
-        // Kabuk: bash varsa login-bash, yoksa busybox sh (Alpine varsayılanı).
-        val bash = try {
-            File(config.rootfsDir, "bin/bash").isFile
-        } catch (_: Exception) {
-            false
-        }
-        argv.add(if (bash) "/bin/bash" else "/bin/sh")
-        argv.add(if (bash) "--login" else "-l")
-    } else {
-        argv.addAll(config.loginPrefix)
-        for ((h, g) in extraBinds) {
-            argv.add("--bind")
-            argv.add("$h:$g")
-        }
-        for ((h, g) in config.extraBinds) {
-            argv.add("--bind")
-            argv.add("$h:$g")
-        }
-        // Komut YOK → proot-distro etkileşimli kabuk açar.
-    }
-    val env = mapOf(
-        "TERM" to "xterm-256color",
-        "LANG" to "C.UTF-8",
-        "HOME" to "/root",
-        "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "DISPLAY" to display,
-        // Çekirdek saldırı-yüzeyi daraltma: çocuk kabuk seccomp-BPF
-        // allowlist'i ile çalışır (ptrace/mount/bpf/process_vm… çekirdeğe
-        // ulaşamaz; bkz. cpp/src/seccomp_policy.cpp).
-        "XV_SECCOMP" to "1",
-        // İZOLE ALAN varsayılanı AĞSIZDIR: socket/connect çekirdek düzeyinde
-        // reddedilir (EPERM). Yalnızca kullanıcı opt-in'iyle (Sistem Durumu →
-        // Geliştirici Kabuğu) '1' olur; seccomp mount/bpf/process_vm'i
-        // YİNE engeller. ADR §yol-haritası: "ağlı geliştirici kabuğu".
-        "XV_SECCOMP_NET" to (if (netShell) "1" else "0"),
-        // PRoot izleyici istisnası: proot konuk süreçlerini ptrace ile
-        // yönetir; yalnızca ptrace izne açılır (gerisi engelli kalır).
-        "XV_SECCOMP_PTRACE" to "1",
-    )
-    return ShellSpec(argv, env, config.rootfsDir.absolutePath)
-}
-
-/** Konuk-içi HOME (guestHomeDir'in rootfs'e göreli hâli; yoksa /root). */
-private fun guestHome(config: SandboxConfig): String = try {
-    val root = config.rootfsDir.absolutePath.trimEnd('/')
-    val home = config.guestHomeDir.absolutePath
-    if (root.isNotEmpty() && home.startsWith("$root/")) home.substring(root.length) else "/root"
-} catch (_: Exception) {
-    "/root"
-}
+): ShellSpec? = SandboxRuntime.terminalShell(config, netShell)
 
 /**
  * X-Vault Terminal — tek PTY oturumu.

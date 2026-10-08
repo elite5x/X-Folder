@@ -2,6 +2,9 @@ package com.xfolder.secure.vault.desktop
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.xfolder.secure.vault.vnc.Framebuffer
+import com.xfolder.secure.vault.vnc.VncSession
+import com.xfolder.secure.vault.vnc.VncState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -17,48 +20,51 @@ import kotlinx.coroutines.launch
 /**
  * X-Vault Masaüstü — ana ekran ViewModel'i.
  *
- * [uiState]: kurulum durumu + uygulama ızgarası + ekran durumu + canlı
- * görünüm bayrağı. [events]: tek-seferlik arayüz olayları (snackbar /
- * terminal-yönlendirme). Depo bekçisi yaşam-döngüye bağlıdır
- * (`init` → başlat, `onCleared` → durdur).
+ * [uiState]: kurulum durumu + uygulama ızgarası + VNC durumu + canlı görünüm
+ * bayrağı. [events]: tek-seferlik arayüz olayları. Masaüstü görünümü ROOTLESS
+ * VNC'dir (guest Xvnc + APK RFB istemcisi); X11 köprüsü yoktur.
  */
 @HiltViewModel
 class DesktopViewModel @Inject constructor(
     private val repository: DesktopAppRepository,
     private val launcher: ProotGuiLauncher,
-    private val displayService: X11DisplayService,
+    private val vnc: VncSession,
     private val config: SandboxConfig,
 ) : ViewModel() {
 
     data class UiState(
         val installed: Boolean = false,
+        val desktopReady: Boolean = false,
         val loading: Boolean = true,
         val apps: List<DesktopApp> = emptyList(),
-        val display: DisplayStatus = DisplayStatus.Stopped,
+        val vnc: VncState = VncState.Idle,
+        val frameTick: Long = 0L,
         val liveView: Boolean = false,
-        val backendName: String = "",
     )
 
     sealed interface Event {
         data class AppStarted(val appName: String, val pid: Long) : Event
         data class LaunchFailed(val message: String) : Event
         data class NeedsTerminal(val app: DesktopApp) : Event
+        data class DesktopInstallFailed(val message: String) : Event
     }
 
     private val liveView = MutableStateFlow(false)
 
     val uiState: StateFlow<UiState> = combine(
         repository.apps,
-        displayService.status,
+        vnc.state,
+        vnc.frameTick,
         liveView,
-    ) { apps, display, live ->
+    ) { apps, st, tick, live ->
         UiState(
             installed = config.isInstalled(),
+            desktopReady = vnc.desktopInstalled(),
             loading = false,
             apps = apps,
-            display = display,
+            vnc = st,
+            frameTick = tick,
             liveView = live,
-            backendName = displayService.backendName,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), UiState())
 
@@ -80,17 +86,39 @@ class DesktopViewModel @Inject constructor(
         viewModelScope.launch { repository.refresh() }
     }
 
-    /** Canlı X11 görünümü ↔ ızgara geçişi. */
+    /** Canlı VNC görünümü ↔ ızgara geçişi. */
     fun setLiveView(visible: Boolean) {
         liveView.value = visible
     }
 
-    /** Ekranı istenirse önden ısıtır (soket beklemesi). */
+    /** Masaüstünü açar: Xvnc'yi başlatır ve RFB'ye bağlanır. */
     fun ensureDisplay() {
-        viewModelScope.launch { displayService.ensureReady() }
+        viewModelScope.launch { vnc.connect() }
     }
 
-    /** Izkona tıklama: başlat → başarılıysa canlı görünüme geç. */
+    /** Açık kullanıcı eylemi: masaüstü paketlerini kurar (ağ gerekir). */
+    fun installDesktop() {
+        viewModelScope.launch {
+            vnc.installDesktop().onFailure {
+                _events.emit(Event.DesktopInstallFailed(it.message ?: "bilinmeyen hata"))
+            }
+        }
+    }
+
+    /** Uzak fare olayı (RFB koordinatı). */
+    fun pointer(buttonMask: Int, x: Int, y: Int) {
+        vnc.pointer(buttonMask, x, y)
+    }
+
+    /** Uzak tuş olayı (X11 keysym). */
+    fun key(down: Boolean, keysym: Int) {
+        vnc.key(down, keysym)
+    }
+
+    /** Geçerli çerçeve (görünüm çizimi için). */
+    fun currentFrame(): Framebuffer? = vnc.currentFrame()
+
+    /** Izgara tıklaması: başlat → başarılıysa canlı görünüme geç. */
     fun launch(app: DesktopApp) {
         viewModelScope.launch {
             when (val r = launcher.launch(app)) {
@@ -104,8 +132,7 @@ class DesktopViewModel @Inject constructor(
                 is LaunchResult.Failed -> {
                     _events.emit(
                         Event.LaunchFailed(
-                            r.detail?.let { "${r.error.message}: $it" }
-                                ?: r.error.message,
+                            r.detail?.let { "${r.error.message}: $it" } ?: r.error.message,
                         ),
                     )
                 }

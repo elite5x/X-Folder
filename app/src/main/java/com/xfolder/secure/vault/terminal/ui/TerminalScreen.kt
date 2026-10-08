@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xfolder.secure.ui.theme.XPalette
+import com.xfolder.secure.vault.terminal.TerminalFault
 import com.xfolder.secure.vault.terminal.PtySession
 import com.xfolder.secure.vault.terminal.TerminalViewModel
 import com.xfolder.secure.vault.terminal.VtTheme
@@ -71,7 +72,7 @@ fun TerminalScreen(
     val title by vm.title.collectAsStateWithLifecycle()
     val status by vm.status.collectAsStateWithLifecycle()
     val installed by vm.installed.collectAsStateWithLifecycle()
-    val error by vm.error.collectAsStateWithLifecycle()
+    val fault by vm.fault.collectAsStateWithLifecycle()
     val install by vm.installState.collectAsStateWithLifecycle()
     val virt by vm.virtState.collectAsStateWithLifecycle()
 
@@ -115,14 +116,21 @@ fun TerminalScreen(
 
         val failed = status as? PtySession.Status.Failed
         val exited = status as? PtySession.Status.Exited
+        val currentFault = fault
         when {
             install is SandboxManager.InstallState.Installing -> TerminalInstallPane(
                 state = install as SandboxManager.InstallState.Installing,
                 onRetry = { vm.restart() },
             )
-            !installed || error != null -> TerminalErrorPane(
-                message = error ?: "sandbox kurulu değil",
+            currentFault != null -> TerminalFaultPane(
+                fault = currentFault,
                 onRetry = { vm.restart() },
+                onInstall = { vm.installRootfs() },
+            )
+            !installed -> TerminalFaultPane(
+                fault = TerminalFault.RootfsProblem("Sandbox kurulu değil."),
+                onRetry = { vm.restart() },
+                onInstall = { vm.installRootfs() },
             )
             failed != null -> TerminalErrorPane(
                 message = failed.message,
@@ -279,6 +287,53 @@ private fun statusLabel(status: PtySession.Status): String =
             else -> "kapandı"
         }
     }
+
+/**
+ * Açılış hatası paneli. Rootfs/kurulum sorunlarında "Rootfs İndir ve Kur"
+ * (sha256 pinli yeniden kurulum) sunulur; çalışma zamanı sorunlarında eksik
+ * bileşenler listelenir (yeniden kurulum bu durumda yardımcı olmaz).
+ */
+@Composable
+private fun TerminalFaultPane(
+    fault: TerminalFault,
+    onRetry: () -> Unit,
+    onInstall: () -> Unit,
+) {
+    val rootfsIssue = fault is TerminalFault.RootfsProblem || fault is TerminalFault.InstallFailed
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(24.dp),
+        ) {
+            Text(
+                "Terminal açılamadı",
+                style = MaterialTheme.typography.titleLarge,
+                color = Color(VtTheme.DEFAULT_FG),
+            )
+            Text(
+                fault.message,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = Color(VtTheme.DEFAULT_FG).copy(alpha = 0.7f),
+            )
+            if (fault is TerminalFault.RuntimeProblem && fault.problems.isNotEmpty()) {
+                Text(
+                    "Eksik bileşen: " + fault.problems.joinToString { it.name },
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    color = Color(VtTheme.DEFAULT_FG).copy(alpha = 0.6f),
+                )
+            }
+            if (rootfsIssue) {
+                Button(onClick = onInstall) { Text("Rootfs İndir ve Kur") }
+                TextButton(onClick = onRetry) { Text("Yeniden dene") }
+            } else {
+                Button(onClick = onRetry) { Text("Yeniden dene") }
+            }
+        }
+    }
+}
 
 @Composable
 private fun TerminalErrorPane(message: String, onRetry: () -> Unit) {

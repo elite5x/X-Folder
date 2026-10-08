@@ -7,6 +7,8 @@ package com.xfolder.secure.ui
  * Gerçek kriptografik doğrulama `RecoveryEnvelope`/`PassphraseKdfPolicy`
  * içinde yapılır; bu katman yalnızca kullanıcı-hatasını erken yakalar.
  */
+import com.xfolder.secure.vault.crypto.ConstantTime
+
 object RecoveryPolicy {
 
     /** Parola asgari uzunluğu (PassphraseKdfPolicy ile uyumlu). */
@@ -15,7 +17,7 @@ object RecoveryPolicy {
     /** null → geçerli; değilse kullanıcıya gösterilecek Türkçe neden. */
     fun validate(passphrase: CharArray, confirm: CharArray): String? = when {
         passphrase.size < MIN_CHARS -> "Parola en az $MIN_CHARS karakter olmalı"
-        !confirm.contentEquals(passphrase) -> "Parola ile onay uyuşmuyor"
+        !ConstantTime.equals(confirm, passphrase) -> "Parola ile onay uyuşmuyor"
         else -> null
     }
 }

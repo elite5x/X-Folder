@@ -33,6 +33,7 @@
 #include "xvault/keystore_bridge.h"
 #include "xvault/memfd_ramfile.h"
 #include "xvault/secure_mem.h"
+#include "xvault/ct_compare.h"
 #include "xvault/status.h"
 #include "xvault/xvf_format.h"
 
@@ -261,7 +262,7 @@ jint NativeDecryptToMemfd(JNIEnv* env, jobject /*thiz*/, jbyteArray j_blob,
   // 2) Alias confusion engelleme: istenen alias blob'dakiyle eşleşmeli.
   const size_t want_len = strlen(alias.get());
   if (want_len != layout.alias_len ||
-      memcmp(alias.get(), layout.alias, want_len) != 0) {
+      !xvault::CtEqual(alias.get(), layout.alias, want_len)) {
     return fail(XvStatus::kBadArg, "key alias mismatch");
   }
   if (layout.plain_len > kMaxPlainBytes) {

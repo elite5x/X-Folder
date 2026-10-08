@@ -2,8 +2,10 @@ package com.xfolder.secure.vault.terminal
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.xfolder.secure.vault.desktop.GuestCommand
+import com.xfolder.secure.vault.desktop.PreflightProblem
 import com.xfolder.secure.vault.desktop.SandboxConfig
-import com.xfolder.secure.vault.desktop.X11DisplayService
+import com.xfolder.secure.vault.desktop.SandboxRuntime
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
 import com.xfolder.secure.vault.virt.SandboxManager
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -19,32 +21,44 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
+ * Terminal açılamama nedeni (kullanıcıya somut ve eyleme dönük gösterilir).
+ *
+ *  - [RootfsProblem]: rootfs yok/bozuk → otomatik kurtarma başlatılır;
+ *    arayüz "Rootfs İndir ve Kur" eylemini sunar.
+ *  - [RuntimeProblem]: PRoot/yükleyici/geçici dizin eksik → yeniden kurulum
+ *    yardımcı OLMAZ; neden listelenir.
+ *  - [InstallFailed]: kurulum (ağ, sha256 uyuşmazlığı vb.) başarısız.
+ */
+sealed interface TerminalFault {
+    val message: String
+
+    data class RootfsProblem(override val message: String) : TerminalFault
+    data class RuntimeProblem(
+        override val message: String,
+        val problems: List<PreflightProblem>,
+    ) : TerminalFault
+    data class InstallFailed(override val message: String) : TerminalFault
+}
+
+/**
  * X-Vault Terminal — uçbirim ViewModel'i.
  *
- * Tek etkin [PtySession] barındırır; oturum akışları
- * ([frame]/[title]/[status]/[bellSeq]) arayüze yansıtılır.
- * [restart] eski oturumu kapatıp yenisini üretir.
- *
- * Kabuk, [SandboxConfig] ile kurulur; X11 soketi mevcutsa konukta
- * `/tmp/.X11-unix/X0` olarak bağlanır (uçbirimden GUI uygulaması
- * başlatma — örn. `firefox &` — çalışır).
+ * Tek etkin [PtySession] barındırır. Açılış sırası:
+ *  1. Rootfs bütünlüğü ([SandboxConfig.rootfsCheck]) — bozuksa otomatik
+ *     kurtarma (yeniden kurulum) başlar, oturum kurulum bitince açılır.
+ *  2. Ön koşullar ([SandboxRuntime.preflight]) — eksikse neden gösterilir.
+ *  3. Oturum: `proot -r … -0 …` (tek PRoot kipi, seccomp'lu).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class TerminalViewModel @Inject constructor(
     private val config: SandboxConfig,
-    private val displayService: X11DisplayService,
     private val virtEngine: HybridVirtualizationEngine,
     private val sandboxManager: SandboxManager,
     private val terminalPrefs: TerminalPrefs,
 ) : ViewModel() {
 
-    /**
-     * Sanallaştırma motoru durumu (UI rozeti).
-     *
-     * Uçbirim hangi motorda çalıştığını KULLANICIYA SÖYLER:
-     * "pKVM korumalı pVM" ya da "PRoot fallback" — sessiz fark YOK.
-     */
+    /** Sanallaştırma motoru durumu (UI rozeti). */
     val virtState: StateFlow<HybridVirtualizationEngine.State> = virtEngine.state
 
     private val session = MutableStateFlow<PtySession?>(null)
@@ -72,25 +86,25 @@ class TerminalViewModel @Inject constructor(
     private val _installed = MutableStateFlow(config.isInstalled())
     val installed: StateFlow<Boolean> = _installed.asStateFlow()
 
-    /** Sandbox kurulum durumu (İzole Alan ilk-açılış kurulumu). */
+    /** Sandbox kurulum durumu (ilk-açılış ve yeniden kurulum ilerlemesi). */
     val installState: StateFlow<SandboxManager.InstallState> = sandboxManager.state
 
-    private val _error = MutableStateFlow<String?>(null)
-    val error: StateFlow<String?> = _error.asStateFlow()
+    private val _fault = MutableStateFlow<TerminalFault?>(null)
+    val fault: StateFlow<TerminalFault?> = _fault.asStateFlow()
 
-    /** Kurulum bitince otomatik-başlatma isteği (kullanıcı denediyse true). */
+    /** Kurulum bitince otomatik-başlatma isteği. */
     private var wantStart = false
 
     init {
-        // Kurulum bittiğinde bekleyen başlatma isteğini yerine getir
-        // (kullanıcı "Yeniden dene"ye bastıysa oturum kendiliğinden açılır).
         viewModelScope.launch {
             sandboxManager.state.collect { st ->
                 when (st) {
                     is SandboxManager.InstallState.Failed ->
-                        _error.value = "sandbox kurulumu başarısız: ${st.reason}"
+                        _fault.value = TerminalFault.InstallFailed(
+                            "sandbox kurulumu başarısız: ${st.reason}",
+                        )
                     is SandboxManager.InstallState.Installed -> {
-                        _error.value = null
+                        _fault.value = null
                         _installed.value = config.isInstalled()
                         if (wantStart && session.value == null) {
                             wantStart = false
@@ -107,16 +121,28 @@ class TerminalViewModel @Inject constructor(
     fun start(cols: Int = 80, rows: Int = 24) {
         if (session.value != null) return
         _installed.value = config.isInstalled()
-        _error.value = null
 
-        // KAPI (fail-closed): rootfs yoksa uçbirim AÇILMAZ; ilk-açılış
-        // kurulumu tetiklenir ve UI ilerlemeyi [installState] üzerinden
-        // gösterir. Kurulum bitince init-blok oturumu kendiliğinden açar.
-        if (!_installed.value) {
+        // 1) Rootfs bütünlüğü. Bozuk/eksikse otomatik kurtarma (yeniden kurulum).
+        val check = config.rootfsCheck()
+        if (!check.ok) {
             wantStart = true
-            sandboxManager.startInstall()
+            _fault.value = TerminalFault.RootfsProblem(
+                "Sandbox kurulu değil veya bozuk (${check.detail}). Otomatik olarak yeniden kuruluyor.",
+            )
+            sandboxManager.startInstall(force = false)
             return
         }
+
+        // 2) Ön koşullar (PRoot, yükleyici, geçici dizin, rootfs).
+        val pre = SandboxRuntime.preflight(config)
+        if (!pre.ok) {
+            _fault.value = TerminalFault.RuntimeProblem(
+                message = pre.details.joinToString(" • "),
+                problems = pre.problems,
+            )
+            return
+        }
+        _fault.value = null
 
         viewModelScope.launch {
             // Motor seçimi: pKVM varsa pVM, yoksa PRoot. Hata düşse de
@@ -125,17 +151,26 @@ class TerminalViewModel @Inject constructor(
 
             val spec = buildSpec()
             if (spec == null) {
-                _error.value = if (!config.isInstalled()) {
-                    "sandbox kurulu değil"
-                } else {
-                    "kabuk yapılandırması eksik (proot ikilisi bulunamadı)"
-                }
+                _fault.value = TerminalFault.RuntimeProblem(
+                    "kabuk yapılandırması oluşturulamadı",
+                    emptyList(),
+                )
                 return@launch
             }
             val s = PtySession(cols, rows)
             session.value = s
             s.open(spec, cols, rows)
         }
+    }
+
+    /**
+     * "Rootfs İndir ve Kur": mevcut kurulumu siler ve sıfırdan indirip kurar
+     * (sha256 pinli). Kurulum bitince terminal kendiliğinden açılır.
+     */
+    fun installRootfs() {
+        wantStart = true
+        _fault.value = null
+        sandboxManager.startInstall(force = true)
     }
 
     /** Metin gönderir ([paste] → parantezli-yapıştırma sarılabilir). */
@@ -173,22 +208,6 @@ class TerminalViewModel @Inject constructor(
         super.onCleared()
     }
 
-    private fun buildSpec(): ShellSpec? {
-        if (!config.isInstalled()) return null
-        val binds = ArrayList<Pair<String, String>>(1)
-        try {
-            val socket = displayService.socketFile
-            if (socket.exists()) {
-                binds.add(socket.absolutePath to displayService.endpoint.guestSocketPath)
-            }
-        } catch (_: Exception) {
-            // Bağlamasız devam (uçbirim çalışır, konuk-GUI çalışmaz).
-        }
-        return defaultShellSpec(
-            config,
-            displayService.endpoint.display,
-            binds,
-            netShell = terminalPrefs.devNetShell.value,
-        )
-    }
+    private fun buildSpec(): GuestCommand? =
+        SandboxRuntime.terminalShell(config, netShell = terminalPrefs.devNetShell.value)
 }

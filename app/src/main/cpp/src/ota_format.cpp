@@ -3,6 +3,7 @@
 //  OTM1 zarf codec'i + kurulum yetkilendirme. Saf C++ (JNI/BoringSSL yok).
 // ═══════════════════════════════════════════════════════════════════════════
 #include "xvault/ota_format.h"
+#include "xvault/ct_compare.h"
 
 #include <string.h>
 
@@ -246,7 +247,7 @@ OtaStatus OtaAuthorizeInstall(const OtaManifestView& m,
   // 1) Hedef karışıklığı: beklenen hedef zorunluysa birebir eşleşmeli.
   if (p.expected_target != nullptr) {
     if (p.expected_target_len != m.target_len ||
-        memcmp(p.expected_target, m.target, m.target_len) != 0) {
+        !xvault::CtEqual(p.expected_target, m.target, m.target_len)) {
       return OtaStatus::kBadArg;
     }
   }
