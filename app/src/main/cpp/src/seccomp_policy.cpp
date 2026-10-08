@@ -26,8 +26,13 @@
 #include <unistd.h>  // syscall()
 #include <sys/types.h>
 
+#include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
+
+#ifndef SECCOMP_RET_KILL_PROCESS
+#define SECCOMP_RET_KILL_PROCESS 0x80000000U
+#endif
 
 namespace xvault {
 namespace {
@@ -231,6 +236,36 @@ int SeccompApply(bool allowNetwork, bool allowPtrace) noexcept {
   // Statik tampon: çocuk dalı malloc kullanamaz (bkz. pty_bridge kuralları).
   static struct sock_filter prog[kMaxProgInstrs];
   unsigned n = 0;
+
+  // MİMARİ DENETİMİ (rapor #7): compat (32-bit) çağrılar aynı nr değerini
+  // farklı anlamda kullanır (i386 socketcall=102 == x86_64 getuid=102;
+  // ARM socket=281 == arm64 execveat=281). Yerel olmayan mimari → süreci öldür.
+  prog[n++] = (struct sock_filter)BPF_STMT(
+      BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch));
+#if defined(__aarch64__)
+  prog[n++] = (struct sock_filter)BPF_JUMP(
+      BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 1, 0);
+#elif defined(__arm__)
+  prog[n++] = (struct sock_filter)BPF_JUMP(
+      BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_ARM, 1, 0);
+#elif defined(__x86_64__)
+  prog[n++] = (struct sock_filter)BPF_JUMP(
+      BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0);
+#elif defined(__i386__)
+  prog[n++] = (struct sock_filter)BPF_JUMP(
+      BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_I386, 1, 0);
+#else
+#error "seccomp: bu mimari için AUDIT_ARCH tanımlı değil"
+#endif
+  prog[n++] = (struct sock_filter)BPF_STMT(
+      BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+  // x32 ABI (x86_64'te nr'nin 0x40000000 biti): reddet.
+  prog[n++] = (struct sock_filter)BPF_STMT(
+      BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
+  prog[n++] = (struct sock_filter)BPF_JUMP(
+      BPF_JMP | BPF_JSET | BPF_K, 0x40000000u, 0, 1);
+  prog[n++] = (struct sock_filter)BPF_STMT(
+      BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
 
   prog[n++] = (struct sock_filter)BPF_STMT(
       BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));

@@ -117,6 +117,10 @@ object SafeTar {
                     skipFully(input, entry.size)
                     val dir = sanitizePath(root, entry.name)
                         ?: throw TarPolicyException("güvensiz dizin adı: ${entry.name}")
+                    requireNoSymlinkAncestor(root, dir)
+                    if (Files.isSymbolicLink(dir)) {
+                        throw TarPolicyException("dizin yerine bağ var: ${entry.name}")
+                    }
                     Files.createDirectories(dir)
                     setDirMode(dir)
                 }
@@ -126,6 +130,13 @@ object SafeTar {
                         ?: throw TarPolicyException("güvensiz bağ adı: ${entry.name}")
                     val target = entry.linkName
                         ?: throw TarPolicyException("bağ hedefi yok: ${entry.name}")
+                    // Bağ, mevcut bir sembolik bağın içine oluşturulamaz (zincir kaçışı).
+                    // Mutlak hedefler konuk-içi yollar için olağandır (Alpine: bin/sh → /bin/busybox);
+                    // güvenlik, YAZMANIN bağ üzerinden yapılmamasıyla sağlanır (copyFile).
+                    requireNoSymlinkAncestor(root, link)
+                    // Üst dizin yoksa oluştur (ata zinciri bağsız doğrulandı); aksi halde
+                    // createSymbolicLink sessizce başarısız olur.
+                    runCatching { link.parent?.let { Files.createDirectories(it) } }
                     runCatching { Files.deleteIfExists(link) }
                     runCatching { Files.createSymbolicLink(link, Paths.get(target)) }
                 }
@@ -134,6 +145,8 @@ object SafeTar {
                     val link = sanitizePath(root, entry.name)
                     val target = entry.linkName?.let { sanitizePath(root, it) }
                     if (link != null && target != null) {
+                        requireNoSymlinkAncestor(root, link)
+                        runCatching { link.parent?.let { Files.createDirectories(it) } }
                         runCatching { Files.deleteIfExists(link) }
                         runCatching { Files.createLink(link, target) }
                     } else skipped++
@@ -164,6 +177,22 @@ object SafeTar {
         return skipped
     }
 
+    /**
+     * [path]'in kök ile arasındaki hiçbir ata dizin sembolik bağ değilse
+     * geçer; aksi halde reddeder. Yazma ve dizin oluşturma böylece hiçbir
+     * zaman bir bağ üzerinden host dosya sistemine taşmaz (rapor #5).
+     */
+    private fun requireNoSymlinkAncestor(root: Path, path: Path) {
+        val rootNorm = root.toAbsolutePath().normalize()
+        var p: Path? = path.toAbsolutePath().normalize().parent
+        while (p != null && p != rootNorm && p.startsWith(rootNorm)) {
+            if (Files.isSymbolicLink(p)) {
+                throw TarPolicyException("sembolik bağ üzerinden erişim reddedildi: $p")
+            }
+            p = p.parent
+        }
+    }
+
     // ── Dahili: tar ikili biçimi ─────────────────────────────────────
 
     private fun copyFile(input: InputStream, root: Path, entry: Entry): Long {
@@ -172,9 +201,13 @@ object SafeTar {
         }
         val target = sanitizePath(root, entry.name)
             ?: throw TarPolicyException("güvensiz dosya adı: ${entry.name}")
+        // Yazma YALNIZCA gerçek dizinler üzerinden: ata veya hedef bir sembolik
+        // bağsa reddedilir; hedef bağ varsa üzerine değil, yerine yazılır.
+        requireNoSymlinkAncestor(root, target)
+        if (Files.isSymbolicLink(target)) Files.delete(target)
         val parent = target.parent
         if (parent != null) {
-            if (Files.isRegularFile(parent)) Files.delete(parent)
+            if (Files.isRegularFile(parent, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.delete(parent)
             Files.createDirectories(parent)
         }
         var remaining = entry.size
@@ -183,6 +216,7 @@ object SafeTar {
             target,
             StandardOpenOption.CREATE, StandardOpenOption.WRITE,
             StandardOpenOption.TRUNCATE_EXISTING,
+            java.nio.file.LinkOption.NOFOLLOW_LINKS,
         ).use { ch ->
             while (remaining > 0) {
                 val r = input.read(scratch, 0, minOf(scratch.size.toLong(), remaining).toInt())

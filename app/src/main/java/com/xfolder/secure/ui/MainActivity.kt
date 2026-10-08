@@ -54,6 +54,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Kasa içeriği ekran görüntüsüne/kayda ve son-uygulamalar önizlemesine kapalı.
+        window.setFlags(
+            android.view.WindowManager.LayoutParams.FLAG_SECURE,
+            android.view.WindowManager.LayoutParams.FLAG_SECURE,
+        )
         runCatching { setContent { XFolderTheme { MainShell() } } }
             .onFailure { safeFallback(it) }
     }

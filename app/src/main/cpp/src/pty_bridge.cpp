@@ -191,7 +191,8 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSpawn(
     // XV_SECCOMP=1 → izole-alan kabuğu YALNIZCA allowlist'teki syscall'lara
     // erişir (ptrace/mount/bpf/process_vm… ENGELLİ). XV_SECCOMP_NET=0 →
     // soket çağrıları da engelli (ağsız izole alan; varsayılan).
-    // Kurulamarsa devam (savunma-derinliği; tek-başına sınır DEĞİL).
+    // FAIL-CLOSED: izolasyon istendi (XV_SECCOMP=1) ama filtre kurulamadıysa
+    // kabuk ÇALIŞTIRILMAZ. Sessiz devam, "ağsız" sözleşmesini boşa çıkarırdı.
     {
       const char* sc = getenv("XV_SECCOMP");
       if (sc != nullptr && sc[0] == '1') {
@@ -200,8 +201,9 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSpawn(
         // süreçlerini ptrace ile yönetir; bu TEK ekstra izindir
         // (process_vm_*/mount/bpf… hâlâ engelli; ağ yine kapalı).
         const char* ptr = getenv("XV_SECCOMP_PTRACE");
-        (void)xvault::SeccompApply(net != nullptr && net[0] == '1',
-                                   ptr != nullptr && ptr[0] == '1');
+        const int scRc = xvault::SeccompApply(net != nullptr && net[0] == '1',
+                                              ptr != nullptr && ptr[0] == '1');
+        if (scRc != 0) _exit(126);
       }
     }
 

@@ -96,6 +96,9 @@ class OtaManager @Inject constructor(
         appVersionCode: Int = BuildConfig.VERSION_CODE,
     ): CheckResult = withContext(Dispatchers.IO) {
         require(appVersionCode >= 0) { "negatif sürüm" }
+        // check() de native OTA girişlerini kullanır; update() gibi başlatılmalı
+        // (aksi halde ilk çağrıda UnsatisfiedLinkError — rapor #1).
+        NativeOta.ensureInitialized()
         validateSpec(spec)
         val manifest = downloadBytes(
             spec.manifestUrl, MAX_MANIFEST_BYTES, spec, null, Stage.DOWNLOAD_MANIFEST,

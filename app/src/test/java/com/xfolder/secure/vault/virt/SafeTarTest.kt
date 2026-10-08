@@ -74,6 +74,40 @@ class SafeTarTest {
     }
 
     @Test
+    fun `sembolik-bag-uzerinden-dosya-yazma-reddedilir`() {
+        val r = root()
+        val outside = tmp.newFolder("outside-file").toPath()
+        val tar = tarEntry("etc", '2', ByteArray(0), link = outside.toString()) +
+            tarEntry("etc/pwned.txt", '0', "yazildi".toByteArray())
+        val baos = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(baos).use { it.write(tar) }
+        try {
+            SafeTar.extract(baos.toByteArray().inputStream(), r)
+            fail("sembolik bağ üzerinden yazma reddedilmeliydi")
+        } catch (_: TarPolicyException) {
+            // beklenen
+        }
+        assertTrue(!Files.exists(outside.resolve("pwned.txt")))
+    }
+
+    @Test
+    fun `sembolik-bag-altina-dizin-olusturma-reddedilir`() {
+        val r = root()
+        val outside = tmp.newFolder("outside-dir").toPath()
+        val tar = tarEntry("link", '2', ByteArray(0), link = outside.toString()) +
+            tarEntry("link/sub", '5', ByteArray(0), mode = 0o755)
+        val baos = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(baos).use { it.write(tar) }
+        try {
+            SafeTar.extract(baos.toByteArray().inputStream(), r)
+            fail("sembolik bağ altında dizin oluşturma reddedilmeliydi")
+        } catch (_: TarPolicyException) {
+            // beklenen
+        }
+        assertTrue(!Files.exists(outside.resolve("sub")))
+    }
+
+    @Test
     fun `dosya-dizin-sembolik-bag cikarimi`() {
         val r = root()
         val content = "#!/bin/sh\necho merhaba\n".toByteArray()
