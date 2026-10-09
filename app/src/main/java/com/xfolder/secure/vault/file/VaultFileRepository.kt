@@ -1,6 +1,7 @@
 package com.xfolder.secure.vault.file
 
 import android.content.Context
+import android.net.Uri
 import com.xfolder.secure.vault.crypto.VaultCrypto
 import com.xfolder.secure.vault.crypto.VaultException
 import com.xfolder.secure.vault.desktop.DesktopApp
@@ -9,6 +10,7 @@ import com.xfolder.secure.vault.desktop.GuiIconResolver
 import com.xfolder.secure.vault.desktop.SandboxConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -23,6 +25,7 @@ enum class VaultKind {
     SCRIPT,
     TEXT,
     IMAGE,
+    ARCHIVE,
     OTHER,
 }
 
@@ -39,6 +42,7 @@ fun kindOf(name: String, isDir: Boolean): VaultKind {
             lower.endsWith(".cfg") || lower.endsWith(".ini") || lower.endsWith(".list") -> VaultKind.TEXT
         lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
             lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".bmp") -> VaultKind.IMAGE
+        lower.endsWith(".zip") || lower.endsWith(".apk") -> VaultKind.ARCHIVE
         else -> VaultKind.OTHER
     }
 }
@@ -162,6 +166,13 @@ internal fun peekXvf1PlainLen(prefix: ByteArray): Long? {
     return if (v < 0) null else v
 }
 
+/** Kasadaki zaman damgalı adın kullanıcıya gösterilecek özgün dosya adı. */
+internal fun vaultDisplayName(storedName: String): String {
+    val wrappedName = storedName.removeSuffix(".xvf1")
+    val original = wrappedName.replace(Regex("-\\d{13}$"), "")
+    return original.ifBlank { wrappedName.ifBlank { "dosya" } }
+}
+
 /** Liste satırı (ölümsüz). */
 data class VaultEntry(
     val name: String,
@@ -206,6 +217,7 @@ class VaultFileRepository @Inject constructor(
 
     companion object {
         const val MAX_IMPORT_BYTES: Long = 64L * 1024L * 1024L
+        const val MAX_EXPORT_BYTES: Long = MAX_IMPORT_BYTES
         const val MAX_VIEWER_BYTES: Long = 8L * 1024L * 1024L
         private const val MAX_LIST_ENTRIES = 2_000
         private const val HEADER_PEEK_BYTES = 16 * 1024
@@ -276,6 +288,127 @@ class VaultFileRepository @Inject constructor(
                 kind = VaultKind.ENCRYPTED,
                 extra = "açık ${formatSize(bytes.size.toLong())}",
             )
+        }
+
+    /**
+     * Kasa girdisini, kullanıcının SAF ile seçtiği hedefe düz biçimde dışa
+     * aktarır. Açık veri yalnızca mühürlü memfd ve akış tamponlarında bulunur;
+     * uygulama kendi özel dizinine hiçbir zaman plaintext yazmaz.
+     */
+    suspend fun exportVaultFile(entry: VaultEntry, destination: Uri): String =
+        withContext(Dispatchers.IO) {
+            require(entry.location is BrowserLocation.Vault && !entry.isDir) {
+                "yalnızca kasa dosyaları dışa aktarılabilir"
+            }
+            requireValidStoredName(entry.name)
+            val source = vaultFileOf(entry)
+            if (!source.isFile || source.length() > MAX_EXPORT_BYTES + 8192L) {
+                throw IOException("kasa dosyası yok veya dışa aktarma sınırını aşıyor")
+            }
+            if (destination.scheme != "content") {
+                throw IOException("belge seçici geçerli bir hedef döndürmedi")
+            }
+
+            val blob = source.readBytes()
+            try {
+                crypto.decryptToRam(blob).use { ram ->
+                    if (ram.sizeBytes > MAX_EXPORT_BYTES) {
+                        throw IOException(
+                            "dışa aktarma sınırı aşıldı (${formatSize(MAX_EXPORT_BYTES)})",
+                        )
+                    }
+                    val output = context.contentResolver.openOutputStream(destination, "wt")
+                        ?: throw IOException("hedef dosya yazmaya açılamadı")
+                    try {
+                        output.use { out ->
+                            val buffer = ByteArray(64 * 1024)
+                            try {
+                                ram.openInputStream().use { input ->
+                                    var written = 0L
+                                    while (written < ram.sizeBytes) {
+                                        val n = input.read(
+                                            buffer,
+                                            0,
+                                            minOf(buffer.size.toLong(), ram.sizeBytes - written).toInt(),
+                                        )
+                                        if (n < 0) {
+                                            throw IOException("çözülmüş dosya eksik okundu")
+                                        }
+                                        out.write(buffer, 0, n)
+                                        written += n
+                                    }
+                                    if (input.read() != -1) {
+                                        throw IOException("çözülmüş dosya beklenenden uzun")
+                                    }
+                                }
+                            } finally {
+                                buffer.fill(0)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        runCatching { context.contentResolver.delete(destination, null, null) }
+                        throw t
+                    }
+                    vaultDisplayName(entry.name)
+                }
+            } finally {
+                blob.fill(0)
+            }
+        }
+
+    /**
+     * Dosya yöneticisindeki dışa aktarma eylemi: Kasa girdisi çözülür, Sandbox
+     * girdisi ise rootfs hapsedilmesini koruyarak ham dosyadan akıtılır.
+     */
+    suspend fun exportFile(entry: VaultEntry, destination: Uri): String =
+        when (entry.location) {
+            is BrowserLocation.Vault -> exportVaultFile(entry, destination)
+            is BrowserLocation.Sandbox -> exportSandboxFile(entry, destination)
+        }
+
+    private suspend fun exportSandboxFile(entry: VaultEntry, destination: Uri): String =
+        withContext(Dispatchers.IO) {
+            val location = entry.location as? BrowserLocation.Sandbox
+                ?: throw IOException("Sandbox konumu gerekli")
+            if (entry.isDir) throw IOException("dizin dışa aktarılamaz")
+            if (destination.scheme != "content") {
+                throw IOException("belge seçici geçerli bir hedef döndürmedi")
+            }
+            val source = confinedGuestFile(location.guestPath, entry.name)
+                ?: throw IOException("Sandbox dosyası yok veya güvenli yol dışında")
+            val expected = source.length()
+            if (expected < 0 || expected > MAX_EXPORT_BYTES) {
+                throw IOException("dışa aktarma sınırı aşıldı (${formatSize(MAX_EXPORT_BYTES)})")
+            }
+            val output = context.contentResolver.openOutputStream(destination, "wt")
+                ?: throw IOException("hedef dosya yazmaya açılamadı")
+            val buffer = ByteArray(64 * 1024)
+            try {
+                output.use { out ->
+                    source.inputStream().use { input ->
+                        var written = 0L
+                        while (written < expected) {
+                            val n = input.read(
+                                buffer,
+                                0,
+                                minOf(buffer.size.toLong(), expected - written).toInt(),
+                            )
+                            if (n < 0) throw IOException("Sandbox dosyası eksik okundu")
+                            out.write(buffer, 0, n)
+                            written += n
+                        }
+                        if (input.read() != -1) {
+                            throw IOException("Sandbox dosyası kopyalanırken değişti")
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                runCatching { context.contentResolver.delete(destination, null, null) }
+                throw t
+            } finally {
+                buffer.fill(0)
+            }
+            sanitizeFileName(entry.name).ifBlank { "dosya" }
         }
 
     /**
@@ -411,7 +544,7 @@ class VaultFileRepository @Inject constructor(
             }
             val blob = f.readBytes()
             crypto.decryptToRam(blob).use { ram ->
-                val display = entry.name.removeSuffix(".xvf1")
+                val display = vaultDisplayName(entry.name)
                 val kind = kindOf(display, false)
                 readRamCapped(ram, display, kind)
             }

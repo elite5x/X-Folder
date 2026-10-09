@@ -39,6 +39,7 @@ class ParserPolicyTest {
     fun `allowlist mime bazlıdır`() {
         assertTrue(ParserPolicy.isAllowed("image/png"))
         assertTrue(ParserPolicy.isAllowed("text/plain; charset=utf-8"))
+        assertTrue(ParserPolicy.isAllowed("application/zip"))
         assertFalse(ParserPolicy.isAllowed("application/octet-stream"))
         assertFalse(ParserPolicy.isAllowed("application/pdf"))
     }

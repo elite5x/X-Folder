@@ -223,13 +223,19 @@ class PtySession(
                 val f = fd
                 if (f < 0) break
                 val p = PtyNative.nativePoll(f, POLL_MS)
-                if (p < 0) break // FD kapandı.
+                if (p < 0) {
+                    if (!closed.get()) finishIoFailure(f, p)
+                    break
+                }
                 if (p == PtyNative.POLL_TIMEOUT) {
                     if (checkExited()) break
                     continue
                 }
                 val n = PtyNative.nativeRead(f, buf, 0, buf.size)
-                if (n < 0) break // Hata/kapanış.
+                if (n < 0) {
+                    if (!closed.get()) finishIoFailure(f, n)
+                    break
+                }
                 if (n == PtyNative.READ_EOF) {
                     finishEof()
                     break
@@ -269,6 +275,41 @@ class PtySession(
             delay(50)
         }
         _status.value = Status.Exited(-1, false)
+    }
+
+    /** PTY master HUP/EIO'daysa çalışan rozeti bırakma; önce waitpid ile çıkışı ölç. */
+    private suspend fun finishIoFailure(f: Int, ioError: Int) {
+        if (closed.get() || fd != f) return
+        val naturalExit = waitForExitCode(f, EXIT_WAIT_ROUNDS)
+        if (naturalExit != null) {
+            applyWaitCode(naturalExit)
+            return
+        }
+        if (closed.get() || fd != f) return
+
+        _status.value = Status.Failed(
+            "PTY bağlantısı koptu (errno ${-ioError}); çocuk süreç sonlandırıldı",
+        )
+        runCatching { PtyNative.nativeKill(f, PtyNative.SIGHUP) }
+        if (waitForExitCode(f, 5) == null && !closed.get() && fd == f) {
+            runCatching { PtyNative.nativeKill(f, PtyNative.SIGKILL) }
+            waitForExitCode(f, 5)
+        }
+        if (fd == f) {
+            runCatching { PtyNative.nativeClose(f) }
+            fd = -1
+        }
+    }
+
+    private suspend fun waitForExitCode(f: Int, rounds: Int): Int? {
+        repeat(rounds) {
+            if (closed.get() || fd != f) return null
+            val code = runCatching { PtyNative.nativeWait(f) }
+                .getOrDefault(PtyNative.WAIT_RUNNING)
+            if (code != PtyNative.WAIT_RUNNING) return code
+            delay(50)
+        }
+        return null
     }
 
     private fun finishFailed() {

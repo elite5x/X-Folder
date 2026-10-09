@@ -46,6 +46,7 @@ import com.xfolder.secure.ui.theme.XPalette
 import com.xfolder.secure.vault.terminal.TerminalFault
 import com.xfolder.secure.vault.terminal.PtySession
 import com.xfolder.secure.vault.terminal.TerminalViewModel
+import com.xfolder.secure.vault.terminal.VtFrame
 import com.xfolder.secure.vault.terminal.VtTheme
 import com.xfolder.secure.vault.virt.EngineKind
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
@@ -138,6 +139,7 @@ fun TerminalScreen(
             )
             exited != null -> TerminalExitedPane(
                 status = exited,
+                frame = frame,
                 onRestart = { vm.restart() },
             )
             else -> Box(Modifier.weight(1f)) {
@@ -398,28 +400,44 @@ private fun TerminalInstallPane(
 }
 
 @Composable
-private fun TerminalExitedPane(status: PtySession.Status.Exited, onRestart: () -> Unit) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+private fun TerminalExitedPane(
+    status: PtySession.Status.Exited,
+    frame: VtFrame?,
+    onRestart: () -> Unit,
+) {
+    val prootSignal11Warning = frame?.rows?.any { row ->
+        row.joinToString(separator = "") { it.text }
+            .contains("proot warning: signal 11 received from process", ignoreCase = true)
+    } == true
+    Column(Modifier.fillMaxSize()) {
+        // Süreç kapansa da son terminal çıktısını koru; PRoot uyarısı kaybolmasın.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            TerminalGrid(frame = frame, onResize = { _, _ -> }, onTap = {})
+        }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
         ) {
             Text(
-                "Kabuk sonlandı",
-                style = MaterialTheme.typography.titleLarge,
+                "Kabuk sonlandı — ${statusLabel(status)}",
+                style = MaterialTheme.typography.titleMedium,
                 color = Color(VtTheme.DEFAULT_FG),
-            )
-            Text(
-                statusLabel(status),
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color(VtTheme.DEFAULT_FG).copy(alpha = 0.7f),
+                textAlign = TextAlign.Center,
             )
             if (status.bySignal && status.code == 11) {
                 Text(
-                    "Bu, chroot izin hatası değil: PRoot yerel süreci çöktü. " +
-                        "Rootfs'i tekrar indirmek tek başına çözmeyebilir; cihaz/çekirdek " +
-                        "uyumluluğunu incelemek için Sistem Durumu ve tam hata günlüğü gerekir.",
+                    "PRoot yerel süreci sinyal 11 ile sonlandı. Rootfs'i tekrar indirmek " +
+                        "tek başına çözmeyebilir; cihaz/çekirdek uyumluluğu için son " +
+                        "terminal çıktısını paylaşın.",
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    color = XPalette.Warning,
+                )
+            } else if (prootSignal11Warning) {
+                Text(
+                    "PRoot signal 11 uyarısının ardından çıkış ${status.code} verdi. " +
+                        "Son çıktı korunuyor; kök neden için rootfs ve çekirdek bilgisi gerekir.",
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
                     color = XPalette.Warning,

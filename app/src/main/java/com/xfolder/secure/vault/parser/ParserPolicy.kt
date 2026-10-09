@@ -21,7 +21,7 @@ object ParserPolicy {
     /** İzole-ayrıştırıcıya KABUL edilen MIME'lar (her şey else → red). */
     val ALLOWED_MIMES: Set<String> = setOf(
         "image/png", "image/jpeg", "image/gif", "image/bmp", "image/webp",
-        "text/plain; charset=utf-8",
+        "text/plain; charset=utf-8", "application/zip",
     )
 
     /** null → kabul; değilse kullanıcıya gidebilir Türkçe neden. */
@@ -40,6 +40,6 @@ object ParserPolicy {
     fun checkName(name: String?): String? =
         if (name != null && name.length > MAX_NAME_CHARS) "ad çok uzun" else null
 
-    /** MIME allowlist'i (UNKNOWN/octet-stream/pdf/zip v1'de ayrıştırılmaz). */
+    /** MIME allowlist'i (ZIP yalnızca sınırlı ad listesi olarak gösterilir). */
     fun isAllowed(mime: String): Boolean = mime in ALLOWED_MIMES
 }

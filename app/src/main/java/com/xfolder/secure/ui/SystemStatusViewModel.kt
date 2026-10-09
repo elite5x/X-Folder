@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.xfolder.secure.boot.BootDiagnostics
 import com.xfolder.secure.boot.BootState
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
+import com.xfolder.secure.vault.virt.installFailureMessage
 import com.xfolder.secure.vault.terminal.TerminalPrefs
 import com.xfolder.secure.vault.file.BrowserLocation
 import com.xfolder.secure.vault.file.VaultFileRepository
@@ -281,7 +282,7 @@ class SystemStatusViewModel @Inject constructor(
             _distro.value = DistroUi(
                 busy = false,
                 message = if (r.isSuccess) "dağıtım kuruldu: ${label.trim()} — Terminal'i açın"
-                else "kurulum başarısız: ${r.exceptionOrNull()?.message}",
+                else "kurulum başarısız: ${installFailureMessage(r.exceptionOrNull())}",
             )
         }
     }
@@ -305,7 +306,7 @@ class SystemStatusViewModel @Inject constructor(
             _distro.value = DistroUi(
                 busy = false,
                 message = if (r.isSuccess) "dağıtım kuruldu: $label — Terminal'i açın"
-                else "kurulum başarısız: ${r.exceptionOrNull()?.message}",
+                else "kurulum başarısız: ${installFailureMessage(r.exceptionOrNull())}",
             )
         }
     }

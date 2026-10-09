@@ -111,7 +111,7 @@ class SandboxManager @Inject constructor(
             kotlin.Result.success(Unit)
         } catch (t: Throwable) {
             Log.e(TAG, "sandbox kurulumu başarısız", t)
-            _state.value = InstallState.Failed(t.message ?: t.javaClass.simpleName)
+            _state.value = InstallState.Failed(installFailureMessage(t))
             kotlin.Result.failure(t)
         }
     }
@@ -180,12 +180,20 @@ class SandboxManager @Inject constructor(
         onProgress: (Int?) -> Unit,
     ) {
         val conn = URL(url).openConnection() as HttpURLConnection
+        var completed = false
         try {
             conn.connectTimeout = 15_000
             conn.readTimeout = 30_000
             conn.instanceFollowRedirects = true
+            val responseCode = conn.responseCode
+            if (responseCode !in 200..299) {
+                throw IOException(
+                    "rootfs HTTP indirme hatası: $responseCode " +
+                        (conn.responseMessage ?: "yanıt metni yok"),
+                )
+            }
             val total = conn.contentLengthLong.takeIf { it > 0 }
-            var digest = MessageDigest.getInstance("SHA-256")
+            val digest = MessageDigest.getInstance("SHA-256")
             var written = 0L
             conn.inputStream.use { input ->
                 dest.outputStream().use { out ->
@@ -213,14 +221,15 @@ class SandboxManager @Inject constructor(
                 // uyarı günlüğü — sessiz güven YOK.
                 Log.w(TAG, "sha256 pini yok — doğrulama atlandı (url=$url)")
             } else if (!actual.equals(expectedSha256, ignoreCase = true)) {
-                dest.delete()
                 throw IOException(
                     "rootfs sha256 uyuşmazlığı (kurulum REDDEDİLDİ): $actual",
                 )
             }
             onProgress(100)
+            completed = true
         } finally {
             conn.disconnect()
+            if (!completed) dest.delete()
         }
     }
 
@@ -290,7 +299,7 @@ class SandboxManager @Inject constructor(
             kotlin.Result.success(Unit)
         } catch (t: Throwable) {
             Log.e(TAG, "dağıtım kurulumu başarısız", t)
-            _state.value = InstallState.Failed(t.message ?: t.javaClass.simpleName)
+            _state.value = InstallState.Failed(installFailureMessage(t))
             kotlin.Result.failure(t)
         }
     }
