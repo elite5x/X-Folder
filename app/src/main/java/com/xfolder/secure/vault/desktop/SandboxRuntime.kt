@@ -202,6 +202,14 @@ object SandboxRuntime {
                 details += check.detail
             }
         }
+        // Çalışma dizinleri: PRoot -w (/root) ve soket dizini (/tmp) olmadan
+        // başlatma başarısız olur; eksikse oluştur (yalnız rootfs OK iken).
+        if (problems.isEmpty()) {
+            runCatching {
+                File(config.rootfsDir, "root").let { if (!it.isDirectory) it.mkdirs() }
+                File(config.rootfsDir, "tmp").let { if (!it.isDirectory) it.mkdirs() }
+            }
+        }
         return PreflightResult(problems, details)
     }
 

@@ -148,18 +148,28 @@ class TerminalViewModel @Inject constructor(
             // Motor seçimi: pKVM varsa pVM, yoksa PRoot. Hata düşse de
             // uçbirim akışı kesilmez (fallback zaten politika içinde).
             runCatching { virtEngine.ensureStarted() }
-
-            val spec = buildSpec()
-            if (spec == null) {
+            try {
+                val spec = buildSpec()
+                if (spec == null) {
+                    _fault.value = TerminalFault.RuntimeProblem(
+                        "kabuk yapılandırması oluşturulamadı",
+                        emptyList(),
+                    )
+                    return@launch
+                }
+                val s = PtySession(cols, rows)
+                session.value = s
+                s.open(spec, cols, rows)
+            } catch (e: Exception) {
+                // Başlatma yolundaki her istisna kullanıcıya nedeniyle gösterilir
+                // (uygulama çökmez). CancellationException yukarı iletilir.
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                session.value = null
                 _fault.value = TerminalFault.RuntimeProblem(
-                    "kabuk yapılandırması oluşturulamadı",
+                    "terminal açılamadı: ${e.javaClass.simpleName}: ${e.message ?: "ayrıntı yok"}",
                     emptyList(),
                 )
-                return@launch
             }
-            val s = PtySession(cols, rows)
-            session.value = s
-            s.open(spec, cols, rows)
         }
     }
 
