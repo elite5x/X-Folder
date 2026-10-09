@@ -10,7 +10,18 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.xfolder.secure.boot.BootDiagnostics
+import com.xfolder.secure.ui.ScreenCapturePolicy
 import com.xfolder.secure.ui.MainActivity
 import com.xfolder.secure.ui.theme.XFolderTheme
 import com.xfolder.secure.vault.desktop.ui.VaultWindowManager
@@ -39,15 +50,30 @@ class GuiDesktopActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setFlags(
-            android.view.WindowManager.LayoutParams.FLAG_SECURE,
-            android.view.WindowManager.LayoutParams.FLAG_SECURE,
-        )
+        ScreenCapturePolicy.apply(window)
         runCatching {
             setContent {
                 // Tasarım sistemi kökte bir kez uygulanır (tek noktadan tema).
                 XFolderTheme {
-                    VaultWindowManager()
+                    if (ScreenCapturePolicy.screenshotsAllowed) {
+                        Column(Modifier.fillMaxSize()) {
+                            Text(
+                                "EKRAN YAKALAMA AÇIK — kasa içeriği ekran görüntüsüne ve kayda açıktır.",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        androidx.compose.ui.graphics.Color(0xFFFFC857)
+                                            .copy(alpha = 0.18f),
+                                    )
+                                    .padding(8.dp),
+                                color = androidx.compose.ui.graphics.Color(0xFFFFC857),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Box(Modifier.weight(1f)) { VaultWindowManager() }
+                        }
+                    } else {
+                        VaultWindowManager()
+                    }
                 }
             }
         }.onFailure { t -> safeFallback(t) }

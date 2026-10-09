@@ -67,6 +67,8 @@ import kotlinx.coroutines.launch
 fun SystemStatusScreen(
     vm: SystemStatusViewModel = hiltViewModel(),
     onOpenTerminal: () -> Unit = {},
+    screenshotsAllowed: Boolean = false,
+    onScreenshotsAllowedChange: (Boolean) -> Unit = {},
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -93,6 +95,31 @@ fun SystemStatusScreen(
             style = MaterialTheme.typography.labelSmall,
             color = XPalette.TextDim,
         )
+
+        StatusCard(title = "Ekran Görüntüsü (Deneysel)") {
+            Text(
+                "Hata ekranlarını paylaşmak için geçici olarak ekran yakalamaya izin ver. " +
+                    "Açıkken Terminal ve kasa içeriği de ekran görüntüsü/kaydına açıktır. " +
+                    "Uygulama süreci kapanınca koruma yeniden etkinleşir.",
+                style = MaterialTheme.typography.bodySmall,
+                color = XPalette.TextDim,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(XSpace.s),
+            ) {
+                Text(
+                    if (screenshotsAllowed) "Ekran yakalama izni açık" else "İzin kapalı (güvenli)",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (screenshotsAllowed) XPalette.Warning else XPalette.Text,
+                )
+                Switch(
+                    checked = screenshotsAllowed,
+                    onCheckedChange = onScreenshotsAllowedChange,
+                )
+            }
+        }
 
         // ── GÜVENLİ MOD bandı: son çökme ya da başlatma arızası varsa ──
         if (state.boot.lastCrash != null || state.boot.failed > 0) {
@@ -574,6 +601,9 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
     var url by remember { mutableStateOf(savedDistro.second) }
     var sha by remember { mutableStateOf(savedDistro.third) }
     var presetNote by remember { mutableStateOf<String?>(null) }
+    var selectedPreset by remember {
+        mutableStateOf<SystemStatusViewModel.DistroPreset?>(null)
+    }
 
     val tarPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -605,53 +635,82 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
         Spacer(Modifier.height(XSpace.s))
         OutlinedTextField(
             value = label,
-            onValueChange = { label = it },
+            onValueChange = {
+                label = it
+                selectedPreset = null
+                presetNote = null
+            },
             label = { Text("Dağıtım adı") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
             value = url,
-            onValueChange = { url = it },
+            onValueChange = {
+                url = it
+                selectedPreset = null
+                presetNote = null
+            },
             label = { Text("rootfs tar.gz URL'si") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
             value = sha,
-            onValueChange = { sha = it },
-            label = { Text("sha256 (önerilen; boş = atla)") },
+            onValueChange = {
+                sha = it
+                selectedPreset = null
+                presetNote = null
+            },
+            label = { Text("SHA-256 bütünlük pini (boş = doğrulama yok)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
-            // Hazır dağıtım kısayolları: dokun → alanları doldur.
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
-                items(presets) { pr ->
-                    TextButton(onClick = {
-                        label = pr.label.lowercase().replace(" ", "-")
-                        url = pr.url
-                        sha = pr.sha256 ?: ""
-                        presetNote = pr.note
-                    }) { Text(pr.label) }
+        // Preset listesi ayrı satırda tutulur. LazyRow'u indirme düğmesiyle
+        // aynı Row'a koymak, küçük ekranlarda LazyRow'un kalan genişliği
+        // tüketip eylem düğmesini ekran dışına itiyordu.
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(XSpace.s),
+        ) {
+            items(presets) { pr ->
+                TextButton(onClick = {
+                    label = pr.label.lowercase().replace(" ", "-")
+                    url = pr.url
+                    sha = pr.sha256 ?: ""
+                    presetNote = pr.note
+                    selectedPreset = pr
+                }) {
+                    Text(if (selectedPreset?.label == pr.label) "✓ ${pr.label}" else pr.label)
                 }
             }
-            TextButton(
-                onClick = {
-                    vm.saveDistro(label, url, sha)
-                    vm.installDistro(label, url, sha)
-                },
-                enabled = !distro.busy,
-            ) { Text("İndir ve Kur") }
-            TextButton(
-                onClick = {
-                    kotlin.runCatching {
-                        tarPicker.launch(arrayOf("*/*"))
-                    }
-                },
-                enabled = !distro.busy,
-            ) { Text("Cihazdan tar seç") }
         }
+        Button(
+            onClick = {
+                vm.saveDistro(label, url, sha)
+                vm.installDistro(label, url, sha)
+            },
+            enabled = !distro.busy && label.isNotBlank() && url.isNotBlank() &&
+                selectedPreset?.networkDownloadEnabled != false,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                if (selectedPreset?.networkDownloadEnabled == false) {
+                    "Arch için imza doğrulaması gerekli"
+                } else {
+                    "İndir ve Kur: ${selectedPreset?.label ?: label.ifBlank { "dağıtım" }}"
+                },
+            )
+        }
+        OutlinedButton(
+            onClick = {
+                kotlin.runCatching {
+                    tarPicker.launch(arrayOf("*/*"))
+                }
+            },
+            enabled = !distro.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Cihazdan tar seç") }
         presetNote?.let {
             Text(
                 "kaynak: $it",

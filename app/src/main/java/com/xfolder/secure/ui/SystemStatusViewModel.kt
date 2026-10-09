@@ -181,39 +181,87 @@ class SystemStatusViewModel @Inject constructor(
         val url: String,
         val sha256: String? = null,
         val note: String = "",
+        /** False when the preset has no safe in-app integrity verification. */
+        val networkDownloadEnabled: Boolean = true,
     )
 
-    /** Resmî rootfs kısayolları (arm64/armhf ABI-duyarlı; pin önerilir). */
+    /**
+     * Resmî rootfs kısayolları. Debian OCI rootfs commit + SHA-256 ile
+     * sabitlenmiştir; Arch ARM ise detached PGP imzası doğrulanana kadar
+     * ağdan kuruluma kapalıdır. Yalnızca PRoot'un desteklediği ABI'ler listelenir.
+     */
     fun distroPresets(): List<DistroPreset> {
-        val armhf = android.os.Build.SUPPORTED_ABIS.firstOrNull() == "armeabi-v7a"
-        val ub = if (armhf) "armhf" else "arm64"
-        val kali = if (armhf) "armhf" else "arm64"
-        val archArm = if (armhf) "armv7" else "aarch64"
-        return listOf(
-            DistroPreset(
-                label = "Ubuntu 24.04",
-                url = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/" +
-                    "ubuntu-base-24.04.3-base-$ub.tar.gz",
-                note = "resmî ubuntu-base; SHA256SUMS aynı dizinde",
-            ),
-            DistroPreset(
-                label = "Debian stable",
-                url = "https://github.com/debuerreotype/docker-debian-artifacts/raw/" +
-                    "dist-arm64v8/stable/oci/blobs/rootfs.tar.gz",
-                note = "resmî Debian docker-kökü (debuerreotype, sha256 docker.debian.net)",
-            ),
-            DistroPreset(
-                label = "Arch ARM",
-                url = "https://os.archlinuxarm.org/os/ArchLinuxARM-$archArm-latest.tar.gz",
-                note = "resmî Arch Linux ARM 'latest' (pin değişken)",
-            ),
-            DistroPreset(
-                label = "Kali minimal",
-                url = "https://kali.download/nethunter-images/current/rootfs/" +
-                    "kali-nethunter-rootfs-minimal-$kali.tar.xz",
-                note = "resmî kali.download (.tar.xz destekli); SHA256SUMS aynı dizinde",
-            ),
-        )
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull()
+        val ubuntuArch: String
+        val debianRef: String
+        val debianSha256: String
+        val archArm: String?
+        val kaliArch: String?
+        when (abi) {
+            "arm64-v8a" -> {
+                ubuntuArch = "arm64"
+                debianRef = "cf1f4a45447842b45e9952e0f018ae734a7341c7"
+                debianSha256 = "fb5abc37f968ff58d11879cf84b3d0a77af64524961d36ea1973275352ca57a1"
+                archArm = "aarch64"
+                kaliArch = "arm64"
+            }
+            "armeabi-v7a" -> {
+                ubuntuArch = "armhf"
+                debianRef = "62096a8808bd3567c579799c3844c593559ec0ff"
+                debianSha256 = "7b2a6440cdd94d908064bd7e7d9adc8c46eb29bb8e18433a0ab85e5a4fe4dcd4"
+                archArm = "armv7"
+                kaliArch = "armhf"
+            }
+            "x86_64" -> {
+                ubuntuArch = "amd64"
+                debianRef = "a3751996111ce2c1c904050c84440184535e23b1"
+                debianSha256 = "cb5a9a3759a429515bffd67fa30dcd8e7fc1b456019f59e11b850401862b4567"
+                archArm = null
+                kaliArch = null
+            }
+            else -> return emptyList()
+        }
+        return buildList {
+            add(
+                DistroPreset(
+                    label = "Ubuntu 24.04",
+                    url = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/" +
+                        "ubuntu-base-24.04.3-base-$ubuntuArch.tar.gz",
+                    note = "resmî ubuntu-base; uygulamada SHA-256 pini yok (indirme doğrulanmaz)",
+                ),
+            )
+            add(
+                DistroPreset(
+                    label = "Debian stable",
+                    url = "https://raw.githubusercontent.com/debuerreotype/docker-debian-artifacts/" +
+                        "$debianRef/stable/oci/blobs/rootfs.tar.gz",
+                    sha256 = debianSha256,
+                    note = "Debian stable OCI rootfs · sabit commit + SHA-256 pini",
+                ),
+            )
+            archArm?.let { arch ->
+                add(
+                    DistroPreset(
+                        label = "Arch ARM",
+                        url = "https://os.archlinuxarm.org/os/ArchLinuxARM-$arch-latest.tar.gz",
+                        note = "resmî Arch Linux ARM; detached PGP imzası uygulamada doğrulanmadığı " +
+                            "için güvenli indirme şu an kapalıdır",
+                        networkDownloadEnabled = false,
+                    ),
+                )
+            }
+            kaliArch?.let { arch ->
+                add(
+                    DistroPreset(
+                        label = "Kali minimal",
+                        url = "https://kali.download/nethunter-images/current/rootfs/" +
+                            "kali-nethunter-rootfs-minimal-$arch.tar.xz",
+                        note = "resmî kali.download (.tar.xz); uygulamada SHA-256 pini yok " +
+                            "(indirme doğrulanmaz)",
+                    ),
+                )
+            }
+        }
     }
 
     fun installDistro(label: String, url: String, sha256Hex: String) {

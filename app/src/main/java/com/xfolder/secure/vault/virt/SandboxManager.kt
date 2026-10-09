@@ -215,7 +215,7 @@ class SandboxManager @Inject constructor(
             } else if (!actual.equals(expectedSha256, ignoreCase = true)) {
                 dest.delete()
                 throw IOException(
-                    "Alpine rootfs sha256 uyuşmazlığı (kurulum REDDEDİLDİ): $actual",
+                    "rootfs sha256 uyuşmazlığı (kurulum REDDEDİLDİ): $actual",
                 )
             }
             onProgress(100)

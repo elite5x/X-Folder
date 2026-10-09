@@ -282,6 +282,7 @@ private fun statusLabel(status: PtySession.Status): String =
         is PtySession.Status.Running -> "çalışıyor"
         is PtySession.Status.Failed -> "hata"
         is PtySession.Status.Exited -> when {
+            status.bySignal && status.code == 11 -> "PRoot SIGSEGV (sinyal 11)"
             status.bySignal -> "sinyal ${status.code}"
             status.code >= 0 -> "çıkış ${status.code}"
             else -> "kapandı"
@@ -414,6 +415,16 @@ private fun TerminalExitedPane(status: PtySession.Status.Exited, onRestart: () -
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color(VtTheme.DEFAULT_FG).copy(alpha = 0.7f),
             )
+            if (status.bySignal && status.code == 11) {
+                Text(
+                    "Bu, chroot izin hatası değil: PRoot yerel süreci çöktü. " +
+                        "Rootfs'i tekrar indirmek tek başına çözmeyebilir; cihaz/çekirdek " +
+                        "uyumluluğunu incelemek için Sistem Durumu ve tam hata günlüğü gerekir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    color = XPalette.Warning,
+                )
+            }
             Button(onClick = onRestart) { Text("Yeniden başlat") }
         }
     }
