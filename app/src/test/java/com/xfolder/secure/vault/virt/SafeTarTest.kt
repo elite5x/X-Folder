@@ -1,8 +1,11 @@
 package com.xfolder.secure.vault.virt
 
 import com.xfolder.secure.vault.virt.SafeTar.TarPolicyException
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import org.tukaani.xz.LZMA2Options
+import org.tukaani.xz.XZOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -13,7 +16,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * SafeTar birim testleri: yol-sağlamalaştırmayı ve tar.gz çıkarımını
+ * SafeTar birim testleri: yol-sağlamalaştırmayı ve tar/gzip/XZ çıkarımını
  * Android'siz doğrular (CI `-x test` olduğu için yerel/isteğe bağlı çalışır;
  * derlenebilirliği CI güvence altına alır).
  */
@@ -43,7 +46,7 @@ class SafeTarTest {
         assertEquals(r.resolve("etc/os-release").toString(), SafeTar.sanitizePath(r, "./etc/os-release")!!.toString())
     }
 
-    // ── tar.gz çıkarımı ──────────────────────────────────────────────
+    // ── tar/gzip/XZ çıkarımı ─────────────────────────────────────────
 
     /** Minimal tar bayt-dizisi üretici (yalnızca test amaçlı). */
     private fun tarEntry(name: String, type: Char, content: ByteArray, link: String? = null, mode: Int = "644".toInt(8)): ByteArray {
@@ -138,6 +141,41 @@ class SafeTarTest {
             fail("TarPolicyException beklenirdi")
         } catch (e: TarPolicyException) {
             assertNotNull(e.message)
+        }
+    }
+
+    @Test
+    fun `xz tar rootfs magic ile taninir ve acilir`() {
+        val r = root()
+        val content = "PRETTY_NAME=Kali GNU/Linux".toByteArray()
+        val tar = tarEntry("./etc/os-release", '0', content)
+        val compressed = ByteArrayOutputStream()
+        XZOutputStream(compressed, LZMA2Options(1)).use { it.write(tar) }
+
+        val xzBytes = compressed.toByteArray()
+        assertEquals(0xFD.toByte(), xzBytes[0])
+        SafeTar.extract(xzBytes.inputStream(), r)
+
+        assertTrue(Files.isRegularFile(r.resolve("etc/os-release")))
+        assertEquals(content.toList(), Files.readAllBytes(r.resolve("etc/os-release")).toList())
+    }
+
+    @Test
+    fun `sikistirilmamis tar da kabul edilir`() {
+        val r = root()
+        val content = "rootfs".toByteArray()
+        SafeTar.extract(tarEntry("etc/issue", '0', content).inputStream(), r)
+        assertEquals(content.toList(), Files.readAllBytes(r.resolve("etc/issue")).toList())
+    }
+
+    @Test
+    fun `html hata yaniti gzip diye denenmez ve acik hata verir`() {
+        val r = root()
+        try {
+            SafeTar.extract("<html>404 not found</html>".byteInputStream(), r)
+            fail("bozuk arşiv reddedilmeliydi")
+        } catch (e: TarPolicyException) {
+            assertTrue(e.message.orEmpty().contains("HTML/hata sayfası"))
         }
     }
 

@@ -610,7 +610,7 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         kotlin.runCatching {
-            val out = java.io.File(context.cacheDir, "picked-rootfs.tar.gz")
+            val out = java.io.File(context.cacheDir, "picked-rootfs.archive")
             context.contentResolver.openInputStream(uri)?.use { input ->
                 out.outputStream().use { output -> input.copyTo(output) }
             } ?: error("okunamadı")
@@ -623,8 +623,8 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
     StatusCard(title = "Dağıtım Merkezi (Güvenli PRoot)") {
         Text(
             "Aktif rootfs'i değiştirir (atomik; Alpine otomatik-kurulumunu " +
-                "geçersiz kılar). gzip ve XZ (.tar.xz — Kali) desteklenir; " +
-                "toplam açma sınırı 2 GiB. Resmî arm64 rootfs'i OLMAYAN " +
+                "geçersiz kılar). gzip (.tar.gz), XZ (.tar.xz — Kali) ve düz tar " +
+                "desteklenir; toplam açma sınırı 2 GiB. Resmî arm64 rootfs'i OLMAYAN " +
                 "dağıtımlar (Linux Mint, Pardus, CachyOS) bu cihazda " +
                 "kullanılamaz — Debian/Ubuntu tabanı önerilir. Andronix vb. " +
                 "indirdiğin rootfs'i 'Cihazdan tar seç' ile kur; URL'yi " +
@@ -651,7 +651,7 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
                 selectedPreset = null
                 presetNote = null
             },
-            label = { Text("rootfs tar.gz URL'si") },
+            label = { Text("rootfs arşiv URL'si (.tar.gz/.tar.xz/.tar)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -710,7 +710,7 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
             },
             enabled = !distro.busy,
             modifier = Modifier.fillMaxWidth(),
-        ) { Text("Cihazdan tar seç") }
+        ) { Text("Cihazdan rootfs arşivi seç") }
         presetNote?.let {
             Text(
                 "kaynak: $it",

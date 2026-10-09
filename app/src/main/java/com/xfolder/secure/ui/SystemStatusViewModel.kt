@@ -187,9 +187,10 @@ class SystemStatusViewModel @Inject constructor(
     )
 
     /**
-     * Resmî rootfs kısayolları. Debian OCI rootfs commit + SHA-256 ile
-     * sabitlenmiştir; Arch ARM ise detached PGP imzası doğrulanana kadar
-     * ağdan kuruluma kapalıdır. Yalnızca PRoot'un desteklediği ABI'ler listelenir.
+     * Resmî rootfs kısayolları. Debian OCI ve Kali NetHunter rootfs'leri
+     * SHA-256 ile sabitlenir; Kali `current` dosyası pin değiştirirse fail-closed
+     * reddedilir. Arch ARM ise detached PGP imzası doğrulanana kadar ağdan
+     * kuruluma kapalıdır. Yalnızca desteklenen ABI'ler listelenir.
      */
     fun distroPresets(): List<DistroPreset> {
         val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull()
@@ -198,6 +199,7 @@ class SystemStatusViewModel @Inject constructor(
         val debianSha256: String
         val archArm: String?
         val kaliArch: String?
+        val kaliSha256: String?
         when (abi) {
             "arm64-v8a" -> {
                 ubuntuArch = "arm64"
@@ -205,6 +207,8 @@ class SystemStatusViewModel @Inject constructor(
                 debianSha256 = "fb5abc37f968ff58d11879cf84b3d0a77af64524961d36ea1973275352ca57a1"
                 archArm = "aarch64"
                 kaliArch = "arm64"
+                // kali.download/nethunter-images/current/rootfs/SHA256SUMS (2026-07-10).
+                kaliSha256 = "d6403a5da175df325611d23af4b92330856059c45454eced7f4cdf3ca6df2e4e"
             }
             "armeabi-v7a" -> {
                 ubuntuArch = "armhf"
@@ -212,6 +216,7 @@ class SystemStatusViewModel @Inject constructor(
                 debianSha256 = "7b2a6440cdd94d908064bd7e7d9adc8c46eb29bb8e18433a0ab85e5a4fe4dcd4"
                 archArm = "armv7"
                 kaliArch = "armhf"
+                kaliSha256 = "19e3fbf28228257a2d9ec8e0bd05f0c931168941c006a313722084859dd11d1b"
             }
             "x86_64" -> {
                 ubuntuArch = "amd64"
@@ -219,6 +224,7 @@ class SystemStatusViewModel @Inject constructor(
                 debianSha256 = "cb5a9a3759a429515bffd67fa30dcd8e7fc1b456019f59e11b850401862b4567"
                 archArm = null
                 kaliArch = null
+                kaliSha256 = null
             }
             else -> return emptyList()
         }
@@ -257,8 +263,9 @@ class SystemStatusViewModel @Inject constructor(
                         label = "Kali minimal",
                         url = "https://kali.download/nethunter-images/current/rootfs/" +
                             "kali-nethunter-rootfs-minimal-$arch.tar.xz",
-                        note = "resmî kali.download (.tar.xz); uygulamada SHA-256 pini yok " +
-                            "(indirme doğrulanmaz)",
+                        sha256 = kaliSha256,
+                        note = "resmî kali.download (.tar.xz); 2026-07-10 SHA256SUMS pini " +
+                            "kullanılır (current dosyası değişirse indirme fail-closed reddedilir)",
                     ),
                 )
             }

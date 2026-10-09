@@ -153,7 +153,9 @@ class SandboxManager @Inject constructor(
         // 2) Güvenli çıkarım (staging).
         _state.value = InstallState.Installing("açılıyor", null)
         staging.mkdirs()
-        val skipped = SafeTar.extract(tarball.inputStream().buffered(), staging.toPath())
+        val skipped = tarball.inputStream().buffered().use { archive ->
+            SafeTar.extract(archive, staging.toPath())
+        }
         Log.i(TAG, "rootfs açıldı: ${staging.path} (atlanan girdi=$skipped)")
 
         // 3) Marker + atomik yerleşim.
@@ -252,6 +254,8 @@ class SandboxManager @Inject constructor(
         localTar: File?,
     ): kotlin.Result<Unit> = withContext(Dispatchers.IO) {
         mutex.withLock {
+            var stagingToClean: File? = null
+            var downloadedTar: File? = null
             try {
                 require(label.isNotBlank() && label.length <= 64) { "geçersiz dağıtım adı" }
                 require(!url.isNullOrBlank() || localTar != null) { "URL ya da yerel tar gerekli" }
@@ -261,6 +265,7 @@ class SandboxManager @Inject constructor(
                 _state.value = InstallState.Installing("hazırlanıyor ($label)", null)
 
                 val staging = File(config.rootfsDir.parentFile, "${config.rootfsDir.name}.staging")
+                stagingToClean = staging
                 if (staging.exists()) staging.deleteRecursively()
 
                 val tarball: File = if (localTar != null) {
@@ -270,21 +275,24 @@ class SandboxManager @Inject constructor(
                     }
                     localTar
                 } else {
-                    File(context.cacheDir, "custom-rootfs.tar.gz").apply { delete() }.also {
-                        downloadVerified(
-                            url = url!!,
-                            expectedSha256 = sha256Hex?.takeIf { it.isNotBlank() },
-                            dest = it,
-                            maxBytes = MAX_CUSTOM_DOWNLOAD_BYTES,
-                        ) { pct ->
-                            _state.value = InstallState.Installing("indiriliyor ($label)", pct)
-                        }
+                    val downloadFile = File(context.cacheDir, "custom-rootfs.archive").apply { delete() }
+                    downloadedTar = downloadFile
+                    downloadVerified(
+                        url = url!!,
+                        expectedSha256 = sha256Hex?.takeIf { it.isNotBlank() },
+                        dest = downloadFile,
+                        maxBytes = MAX_CUSTOM_DOWNLOAD_BYTES,
+                    ) { pct ->
+                        _state.value = InstallState.Installing("indiriliyor ($label)", pct)
                     }
+                    downloadFile
                 }
 
                 _state.value = InstallState.Installing("açılıyor ($label)", null)
                 staging.mkdirs()
-                val skipped = SafeTar.extract(tarball.inputStream().buffered(), staging.toPath())
+                val skipped = tarball.inputStream().buffered().use { archive ->
+                    SafeTar.extract(archive, staging.toPath())
+                }
                 Log.i(TAG, "özel rootfs açıldı (atlanan=$skipped)")
 
                 File(staging, SandboxConfig.INSTALL_MARKER).writeText(
@@ -300,11 +308,16 @@ class SandboxManager @Inject constructor(
                 if (!staging.renameTo(config.rootfsDir)) {
                     throw IOException("rootfs yerleşimi başarısız: ${staging.path}")
                 }
-                if (localTar == null) tarball.delete()
+                if (localTar == null) {
+                    tarball.delete()
+                    downloadedTar = null
+                }
                 _state.value = InstallState.Installed
                 Log.i(TAG, "dağıtım kuruldu: $label")
                 kotlin.Result.success(Unit)
             } catch (t: Throwable) {
+                stagingToClean?.let { runCatching { it.deleteRecursively() } }
+                downloadedTar?.let { runCatching { it.delete() } }
                 Log.e(TAG, "dağıtım kurulumu başarısız", t)
                 _state.value = InstallState.Failed(installFailureMessage(t))
                 kotlin.Result.failure(t)
