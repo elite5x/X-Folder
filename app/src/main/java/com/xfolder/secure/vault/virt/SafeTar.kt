@@ -53,9 +53,11 @@ object SafeTar {
      * Güvensizse null döner — kötücül ad asla dosya-sistemine dokunmaz.
      */
     fun sanitizePath(root: Path, rawName: String): Path? {
-        // Boş ad geçersizdir. Ters eğik çizgi (Windows yolu hilesi) ve NUL reddedilir.
-        if (rawName.isEmpty()) return null
-        if (rawName.contains('\\') || rawName.contains('\u0000')) return null
+        // NUL her platformda geçersizdir. Android/POSIX'te `\` dosya adı
+        // karakteridir (systemd `\x2d` adları kullanır); yalnızca Windows'ta
+        // yol ayıracı olduğundan orada reddet.
+        if (rawName.isEmpty() || rawName.contains('\u0000')) return null
+        if (root.fileSystem.separator == "\\" && rawName.contains('\\')) return null
         var name = rawName
         while (name.startsWith("./")) name = name.substring(2)
         if (name == ".") name = ""

@@ -48,6 +48,22 @@ class SafeTarTest {
 
     // ── tar/gzip/XZ çıkarımı ─────────────────────────────────────────
 
+    @Test
+    fun `systemd escape karakterli dosya adlari posix uzerinde cikarilir`() {
+        val r = root()
+        val name = "kali-arm64/usr/lib/systemd/system/systemd-systemd\\x2dmute\\x2dconsole.slice"
+        if (r.fileSystem.separator == "\\") {
+            assertNull(SafeTar.sanitizePath(r, name))
+            return
+        }
+
+        val content = "unit".toByteArray()
+        SafeTar.extract(tarEntry(name, '0', content).inputStream(), r)
+        val extracted = r.resolve(name)
+        assertTrue(Files.isRegularFile(extracted))
+        assertEquals(content.toList(), Files.readAllBytes(extracted).toList())
+    }
+
     /** Minimal tar bayt-dizisi üretici (yalnızca test amaçlı). */
     private fun tarEntry(name: String, type: Char, content: ByteArray, link: String? = null, mode: Int = "644".toInt(8)): ByteArray {
         val header = ByteArray(512)
