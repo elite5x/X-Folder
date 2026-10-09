@@ -48,7 +48,18 @@ jobs:
 
       - name: Debug APK derle
         # Debug derlemesi anahtar gerektirmez; yayın kapısı (gradle) dışındadır.
-        run: ./gradlew --no-daemon assembleDebug
+        # Günlük annotation için kaydedilir (NDK/CMake/loader hataları görünür olsun).
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon assembleDebug 2>&1 | tee gradle-apk.log
+
+      - name: APK derleme hatalarını annotation olarak yayınla
+        if: always()
+        run: >-
+          python3 scripts/ci_annotate.py
+          --results app/build/test-results/testDebugUnitTest
+          --log gradle-apk.log
 
       - name: Debug APK artefaktı
         uses: actions/upload-artifact@v4

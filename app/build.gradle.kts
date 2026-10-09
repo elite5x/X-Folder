@@ -719,7 +719,9 @@ val buildProotLoader by tasks.registering {
             val isElf = bytes.size > 4 && bytes[0] == 0x7f.toByte() &&
                 bytes[1] == 'E'.code.toByte() && bytes[2] == 'L'.code.toByte() &&
                 bytes[3] == 'F'.code.toByte()
-            if (!isElf || bytes.size !in 8_000..4_000_000) {
+            // Alt sınır yalnız "boş/bozuk" çıktıyı yakalar: ayıklanmış 32-bit ARM
+            // yükleyicisi 8 KB'nin altında olabilir (x86_64 ana makine: 8872 B).
+            if (!isElf || bytes.size !in 2_000..4_000_000) {
                 throw GradleException("proot-loader geçersiz çıktı: abi=$abi size=${bytes.size}")
             }
             val hex = MessageDigest.getInstance("SHA-256").digest(bytes)
