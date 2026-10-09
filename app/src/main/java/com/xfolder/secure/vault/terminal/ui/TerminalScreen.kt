@@ -191,7 +191,7 @@ fun TerminalScreen(
             }
         }
 
-        if (failed == null && exited == null && installed && error == null) {
+        if (failed == null && exited == null && installed && fault == null) {
             QuickKeyBar(
                 ctrlActive = ctrl,
                 altActive = alt,
