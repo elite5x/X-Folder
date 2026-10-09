@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * X-Vault İzole Alan — SANDBOX KURULUM YÖNETİCİSİ (SandboxManager).
@@ -101,20 +102,23 @@ class SandboxManager @Inject constructor(
      * Sandbox kurulumu (idempotent, askı). Uygulama açılışı ve uçbirim
      * akışı bunu çağırır; sonuç [state]'e yazılır (fırlatmaz).
      */
-    suspend fun setupSandbox(force: Boolean = false): kotlin.Result<Unit> = mutex.withLock {
-        if (!force && config.isInstalled()) {
-            _state.value = InstallState.Installed
-            return@withLock kotlin.Result.success(Unit)
+    suspend fun setupSandbox(force: Boolean = false): kotlin.Result<Unit> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                if (!force && config.isInstalled()) {
+                    _state.value = InstallState.Installed
+                    return@withLock kotlin.Result.success(Unit)
+                }
+                try {
+                    doInstall(force)
+                    kotlin.Result.success(Unit)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "sandbox kurulumu başarısız", t)
+                    _state.value = InstallState.Failed(installFailureMessage(t))
+                    kotlin.Result.failure(t)
+                }
+            }
         }
-        try {
-            doInstall(force)
-            kotlin.Result.success(Unit)
-        } catch (t: Throwable) {
-            Log.e(TAG, "sandbox kurulumu başarısız", t)
-            _state.value = InstallState.Failed(installFailureMessage(t))
-            kotlin.Result.failure(t)
-        }
-    }
 
     /** Application.onCreate otomatik kurulumu: kuruluysa hiçbir şey yapmaz. */
     suspend fun autoInstallIfNeeded() {
@@ -246,61 +250,65 @@ class SandboxManager @Inject constructor(
         url: String?,
         sha256Hex: String?,
         localTar: File?,
-    ): kotlin.Result<Unit> = mutex.withLock {
-        try {
-            require(label.isNotBlank() && label.length <= 64) { "geçersiz dağıtım adı" }
-            require(!url.isNullOrBlank() || localTar != null) { "URL ya da yerel tar gerekli" }
-            require(localTar == null || url.isNullOrBlank()) { "URL ve yerel tar AYNI ANDA verilemez" }
-            _state.value = InstallState.Installing("hazırlanıyor ($label)", null)
-
-            val staging = File(config.rootfsDir.parentFile, "${config.rootfsDir.name}.staging")
-            if (staging.exists()) staging.deleteRecursively()
-
-            val tarball: File = if (localTar != null) {
-                require(localTar.isFile && localTar.length() > 0) { "yerel tar okunamıyor" }
-                if (localTar.length() > MAX_CUSTOM_DOWNLOAD_BYTES) {
-                    throw IOException("tar çok büyük (tavan $MAX_CUSTOM_DOWNLOAD_BYTES B)")
+    ): kotlin.Result<Unit> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            try {
+                require(label.isNotBlank() && label.length <= 64) { "geçersiz dağıtım adı" }
+                require(!url.isNullOrBlank() || localTar != null) { "URL ya da yerel tar gerekli" }
+                require(localTar == null || url.isNullOrBlank()) {
+                    "URL ve yerel tar AYNI ANDA verilemez"
                 }
-                localTar
-            } else {
-                File(context.cacheDir, "custom-rootfs.tar.gz").apply { delete() }.also {
-                    downloadVerified(
-                        url = url!!,
-                        expectedSha256 = sha256Hex?.takeIf { it.isNotBlank() },
-                        dest = it,
-                        maxBytes = MAX_CUSTOM_DOWNLOAD_BYTES,
-                    ) { pct ->
-                        _state.value = InstallState.Installing("indiriliyor ($label)", pct)
+                _state.value = InstallState.Installing("hazırlanıyor ($label)", null)
+
+                val staging = File(config.rootfsDir.parentFile, "${config.rootfsDir.name}.staging")
+                if (staging.exists()) staging.deleteRecursively()
+
+                val tarball: File = if (localTar != null) {
+                    require(localTar.isFile && localTar.length() > 0) { "yerel tar okunamıyor" }
+                    if (localTar.length() > MAX_CUSTOM_DOWNLOAD_BYTES) {
+                        throw IOException("tar çok büyük (tavan $MAX_CUSTOM_DOWNLOAD_BYTES B)")
+                    }
+                    localTar
+                } else {
+                    File(context.cacheDir, "custom-rootfs.tar.gz").apply { delete() }.also {
+                        downloadVerified(
+                            url = url!!,
+                            expectedSha256 = sha256Hex?.takeIf { it.isNotBlank() },
+                            dest = it,
+                            maxBytes = MAX_CUSTOM_DOWNLOAD_BYTES,
+                        ) { pct ->
+                            _state.value = InstallState.Installing("indiriliyor ($label)", pct)
+                        }
                     }
                 }
-            }
 
-            _state.value = InstallState.Installing("açılıyor ($label)", null)
-            staging.mkdirs()
-            val skipped = SafeTar.extract(tarball.inputStream().buffered(), staging.toPath())
-            Log.i(TAG, "özel rootfs açıldı (atlanan=$skipped)")
+                _state.value = InstallState.Installing("açılıyor ($label)", null)
+                staging.mkdirs()
+                val skipped = SafeTar.extract(tarball.inputStream().buffered(), staging.toPath())
+                Log.i(TAG, "özel rootfs açıldı (atlanan=$skipped)")
 
-            File(staging, SandboxConfig.INSTALL_MARKER).writeText(
-                RootfsIntegrity.markerLine("custom-$label", "custom", null),
-                Charsets.UTF_8,
-            )
-            val customCheck = RootfsIntegrity.check(staging)
-            if (!customCheck.ok) {
-                staging.deleteRecursively()
-                throw IOException("dağıtım yapısı doğrulanamadı: ${customCheck.detail}")
+                File(staging, SandboxConfig.INSTALL_MARKER).writeText(
+                    RootfsIntegrity.markerLine("custom-$label", "custom", null),
+                    Charsets.UTF_8,
+                )
+                val customCheck = RootfsIntegrity.check(staging)
+                if (!customCheck.ok) {
+                    staging.deleteRecursively()
+                    throw IOException("dağıtım yapısı doğrulanamadı: ${customCheck.detail}")
+                }
+                if (config.rootfsDir.exists()) config.rootfsDir.deleteRecursively()
+                if (!staging.renameTo(config.rootfsDir)) {
+                    throw IOException("rootfs yerleşimi başarısız: ${staging.path}")
+                }
+                if (localTar == null) tarball.delete()
+                _state.value = InstallState.Installed
+                Log.i(TAG, "dağıtım kuruldu: $label")
+                kotlin.Result.success(Unit)
+            } catch (t: Throwable) {
+                Log.e(TAG, "dağıtım kurulumu başarısız", t)
+                _state.value = InstallState.Failed(installFailureMessage(t))
+                kotlin.Result.failure(t)
             }
-            if (config.rootfsDir.exists()) config.rootfsDir.deleteRecursively()
-            if (!staging.renameTo(config.rootfsDir)) {
-                throw IOException("rootfs yerleşimi başarısız: ${staging.path}")
-            }
-            if (localTar == null) tarball.delete()
-            _state.value = InstallState.Installed
-            Log.i(TAG, "dağıtım kuruldu: $label")
-            kotlin.Result.success(Unit)
-        } catch (t: Throwable) {
-            Log.e(TAG, "dağıtım kurulumu başarısız", t)
-            _state.value = InstallState.Failed(installFailureMessage(t))
-            kotlin.Result.failure(t)
         }
     }
 
