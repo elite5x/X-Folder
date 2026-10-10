@@ -78,7 +78,12 @@ internal class TerminalDiagnosticScanner(
 
     private fun isRuntimeDiagnostic(line: String): Boolean {
         val lower = line.lowercase(Locale.ROOT)
-        return lower.contains("proot warning:") ||
+        val safeProotTrace = lower.startsWith("proot info: verbose level = ") ||
+            lower.contains("proot info: ptrace acceleration") ||
+            (lower.startsWith("proot info: vpid ") &&
+                (lower.contains(": exited with status ") || lower.contains(": terminated with signal ")))
+        return safeProotTrace ||
+            lower.contains("proot warning:") ||
             lower.contains("proot error:") ||
             lower.contains("signal 11 received") ||
             lower.contains("segmentation fault") ||

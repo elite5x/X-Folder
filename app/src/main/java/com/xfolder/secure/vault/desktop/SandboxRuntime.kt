@@ -1,5 +1,6 @@
 package com.xfolder.secure.vault.desktop
 
+import com.xfolder.secure.BuildConfig
 import com.xfolder.secure.vault.virt.GuestPath
 import com.xfolder.secure.vault.virt.RootfsStatus
 import java.io.File
@@ -72,12 +73,14 @@ object SandboxRuntime {
         guestArgv: List<String>,
         guestCwd: String = GUEST_HOME,
         extraBinds: List<Pair<String, String>> = emptyList(),
+        verboseLevel: Int? = null,
     ): List<String> {
         val proot = requireNotNull(config.prootBinary) { "proot ikilisi tanımlı değil" }
         require(guestArgv.isNotEmpty()) { "boş konuk komutu" }
         require(config.isSafeGuestPath(guestCwd)) { "geçersiz konuk çalışma dizini" }
-        val out = ArrayList<String>(guestArgv.size + 16)
+        val out = ArrayList<String>(guestArgv.size + 18)
         out.add(proot.absolutePath)
+        verboseLevel?.let { out.addAll(listOf("-v", it.coerceIn(0, 9).toString())) }
         out.add("-r")
         out.add(config.rootfsDir.absolutePath)
         out.add("-0")                // fake-root: guest chroot()/chown öykünmesi
@@ -142,8 +145,9 @@ object SandboxRuntime {
         display: String? = null,
         extraBinds: List<Pair<String, String>> = emptyList(),
         extraEnv: Map<String, String> = emptyMap(),
+        verboseLevel: Int? = null,
     ): GuestCommand = GuestCommand(
-        argv = prootArgv(config, guestArgv, guestCwd, extraBinds),
+        argv = prootArgv(config, guestArgv, guestCwd, extraBinds, verboseLevel),
         env = prootEnv(config, net, display, extraEnv),
         cwd = config.rootfsDir.absolutePath,
     )
@@ -160,6 +164,8 @@ object SandboxRuntime {
             config,
             shell,
             net = if (netShell) GuestNet.FULL else GuestNet.NONE,
+            // Debug APK'da yalnız PRoot başlatma izi; release kipinde kapalı.
+            verboseLevel = if (BuildConfig.DEBUG) 1 else null,
         )
     }
 

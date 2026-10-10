@@ -33,6 +33,26 @@ class TerminalDiagnosticScannerTest {
     }
 
     @Test
+    fun debugModeKeepsOnlySafeProotLifecycleTraceLines() {
+        val found = mutableListOf<String>()
+        val scanner = TerminalDiagnosticScanner(found::add)
+        val output = (
+            "proot info: verbose level = 1\n" +
+                "proot info: exe = /data/user/0/private/rootfs\n" +
+                "proot info: vpid 1: terminated with signal 11\n"
+            ).toByteArray()
+        scanner.feed(output, 0, output.size)
+
+        assertEquals(
+            listOf(
+                "proot info: verbose level = 1",
+                "proot info: vpid 1: terminated with signal 11",
+            ),
+            found,
+        )
+    }
+
+    @Test
     fun flushCapturesACompleteErrorWithoutNewlineAndCapsEventsPerSession() {
         val found = mutableListOf<String>()
         val scanner = TerminalDiagnosticScanner(found::add, maxDiagnostics = 1)

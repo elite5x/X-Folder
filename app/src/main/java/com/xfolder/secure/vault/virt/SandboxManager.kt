@@ -91,6 +91,20 @@ class SandboxManager @Inject constructor(
     fun startInstall(force: Boolean = false): Boolean = when (_state.value) {
         is InstallState.Installing -> false
         is InstallState.Installed -> if (!force && config.isInstalled()) {
+            liveLogs.info("sandbox", "Etkin rootfs mevcut; yeniden indirme atlandı")
+            scope.launch {
+                mutex.withLock {
+                    runCatching { RootfsInstallTransaction.recover(config.rootfsDir) }
+                        .onSuccess(::logRecovery)
+                        .onFailure { failure ->
+                            Log.w(TAG, "rootfs artıkları denetlenemedi", failure)
+                            liveLogs.warning(
+                                "sandbox",
+                                "Rootfs kurtarma/artık denetimi başarısız: ${installFailureMessage(failure)}",
+                            )
+                        }
+                }
+            }
             false
         } else {
             _state.value = InstallState.Installing("başlatılıyor", null)
@@ -111,12 +125,15 @@ class SandboxManager @Inject constructor(
     suspend fun setupSandbox(force: Boolean = false): kotlin.Result<Unit> =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                if (!force && config.isInstalled()) {
-                    _state.value = InstallState.Installed
-                    return@withLock kotlin.Result.success(Unit)
-                }
                 try {
-                    doInstall(force)
+                    logRecovery(RootfsInstallTransaction.recover(config.rootfsDir))
+                    val rootfsCheck = config.rootfsCheck()
+                    liveLogs.info("sandbox", "Rootfs kurulum öncesi denetim: ${rootfsCheck.status} — ${rootfsCheck.detail}")
+                    if (!force && rootfsCheck.ok) {
+                        _state.value = InstallState.Installed
+                        return@withLock kotlin.Result.success(Unit)
+                    }
+                    doInstall()
                     kotlin.Result.success(Unit)
                 } catch (t: Throwable) {
                     if (t is CancellationException) {
@@ -142,16 +159,15 @@ class SandboxManager @Inject constructor(
 
     // ── Kurulum akışı ────────────────────────────────────────────────
 
-    private suspend fun doInstall(force: Boolean) {
+    private suspend fun doInstall() {
         val arch = mapAbi(Build.SUPPORTED_ABIS.firstOrNull())
             ?: throw IOException("Bu ABI için Alpine rootfs yok: ${Build.SUPPORTED_ABIS.firstOrNull()}")
 
-        // Yarı-kalmış eski denemeleri temizle.
-        val staging = File(config.rootfsDir.parentFile, "${config.rootfsDir.name}.staging")
-        if (staging.exists()) staging.deleteRecursively()
-        // Zorunlu yeniden kurulum veya bozuk/yarım kurulum → self-heal.
-        if (config.rootfsDir.exists() && (force || !config.isInstalled())) {
-            config.rootfsDir.deleteRecursively()
+        // Yarı-kalmış staging'i temizle; etkin rootfs indirme ve doğrulama
+        // başarıyla bitene dek korunur.
+        val staging = RootfsInstallTransaction.stagingPath(config.rootfsDir)
+        if (!RootfsInstallTransaction.clearStaging(config.rootfsDir)) {
+            throw IOException("eski staging rootfs temizlenemedi: ${staging.path}")
         }
 
         // 1) İndir + sha256 doğrula.
@@ -184,9 +200,9 @@ class SandboxManager @Inject constructor(
             staging.deleteRecursively()
             throw IOException("rootfs yapısı doğrulanamadı: ${stagingCheck.detail}")
         }
-        if (config.rootfsDir.exists()) config.rootfsDir.deleteRecursively()
-        if (!staging.renameTo(config.rootfsDir)) {
-            throw IOException("rootfs yerleşimi başarısız: ${staging.path}")
+        val previousCleaned = RootfsInstallTransaction.promote(config.rootfsDir, staging)
+        if (!previousCleaned) {
+            liveLogs.warning("sandbox", "Yeni rootfs kuruldu; önceki rootfs yedeği temizlenemedi")
         }
         tarball.delete()
         _state.value = InstallState.Installed
@@ -284,11 +300,14 @@ class SandboxManager @Inject constructor(
                 require(localTar == null || url.isNullOrBlank()) {
                     "URL ve yerel tar AYNI ANDA verilemez"
                 }
+                logRecovery(RootfsInstallTransaction.recover(config.rootfsDir))
                 _state.value = InstallState.Installing("hazırlanıyor ($label)", null)
 
-                val staging = File(config.rootfsDir.parentFile, "${config.rootfsDir.name}.staging")
+                val staging = RootfsInstallTransaction.stagingPath(config.rootfsDir)
                 stagingToClean = staging
-                if (staging.exists()) staging.deleteRecursively()
+                if (!RootfsInstallTransaction.clearStaging(config.rootfsDir)) {
+                    throw IOException("eski staging rootfs temizlenemedi: ${staging.path}")
+                }
 
                 val tarball: File = if (localTar != null) {
                     require(localTar.isFile && localTar.length() > 0) { "yerel tar okunamıyor" }
@@ -347,9 +366,9 @@ class SandboxManager @Inject constructor(
                     staging.deleteRecursively()
                     throw IOException("dağıtım yapısı doğrulanamadı: ${customCheck.detail}")
                 }
-                if (config.rootfsDir.exists()) config.rootfsDir.deleteRecursively()
-                if (!staging.renameTo(config.rootfsDir)) {
-                    throw IOException("rootfs yerleşimi başarısız: ${staging.path}")
+                val previousCleaned = RootfsInstallTransaction.promote(config.rootfsDir, staging)
+                if (!previousCleaned) {
+                    liveLogs.warning("distro", "Yeni rootfs kuruldu; önceki rootfs yedeği temizlenemedi")
                 }
                 if (localTar == null) {
                     tarball.delete()
@@ -375,6 +394,20 @@ class SandboxManager @Inject constructor(
                 _state.value = InstallState.Failed(installFailureMessage(t))
                 kotlin.Result.failure(t)
             }
+        }
+    }
+
+    private fun logRecovery(action: RootfsInstallTransaction.RecoveryAction) {
+        when (action) {
+            RootfsInstallTransaction.RecoveryAction.NONE -> Unit
+            RootfsInstallTransaction.RecoveryAction.RESTORED_PREVIOUS ->
+                liveLogs.warning("sandbox", "Kesilen rootfs değişimi kurtarıldı; önceki kurulum geri yüklendi")
+            RootfsInstallTransaction.RecoveryAction.PROMOTED_STAGING ->
+                liveLogs.warning("sandbox", "Yarım kalmış kurulumun doğrulanmış rootfs'i tamamlandı")
+            RootfsInstallTransaction.RecoveryAction.STALE_FILES_CLEANED ->
+                liveLogs.info("sandbox", "Yarım kalmış rootfs kurulum artıkları temizlendi")
+            RootfsInstallTransaction.RecoveryAction.CLEANUP_PENDING ->
+                liveLogs.warning("sandbox", "Rootfs kurulum artıkları tamamen temizlenemedi")
         }
     }
 

@@ -225,8 +225,12 @@ class TerminalViewModel @Inject constructor(
                         line.contains("segmentation fault", ignoreCase = true) ||
                         line.contains("cannot link executable", ignoreCase = true) ||
                         line.contains("proot error:", ignoreCase = true)
-                    if (severe) liveLogs.error("terminal-runtime", line)
-                    else liveLogs.warning("terminal-runtime", line)
+                    when {
+                        severe -> liveLogs.error("terminal-runtime", line)
+                        line.startsWith("proot info:", ignoreCase = true) ->
+                            liveLogs.info("terminal-runtime", line)
+                        else -> liveLogs.warning("terminal-runtime", line)
+                    }
                 }
                 session.value = s
                 liveLogs.info("terminal", "PTY/PRoot süreci başlatılıyor")

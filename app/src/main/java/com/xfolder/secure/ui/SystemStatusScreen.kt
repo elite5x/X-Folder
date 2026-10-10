@@ -644,13 +644,15 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
 
     StatusCard(title = "Dağıtım Merkezi (Güvenli PRoot)") {
         Text(
-            "Aktif rootfs'i değiştirir (atomik; Alpine otomatik-kurulumunu " +
-                "geçersiz kılar). gzip (.tar.gz), XZ (.tar.xz — Kali) ve düz tar " +
-                "desteklenir; toplam açma sınırı 2 GiB. Resmî arm64 rootfs'i OLMAYAN " +
-                "dağıtımlar (Linux Mint, Pardus, CachyOS) bu cihazda " +
-                "kullanılamaz — Debian/Ubuntu tabanı önerilir. Andronix vb. " +
-                "indirdiğin rootfs'i 'Cihazdan tar seç' ile kur; URL'yi " +
-                "Terminal'de wget ile indirip de seçebilirsin.",
+            "Aktif rootfs'i değiştirir. Kurulu rootfs, uygulamanın özel files/sandbox " +
+                "alanında kalıcıdır ve uygulamayı normal kapatmakla silinmez; ancak " +
+                "X-Vault AES-256 şifreli kasasının içinde değildir. Uygulama verisini " +
+                "temizlemek veya uygulamayı kaldırmak rootfs'i siler. gzip (.tar.gz), " +
+                "XZ (.tar.xz — Kali) ve düz tar desteklenir; toplam açma sınırı 2 GiB. " +
+                "Resmî arm64 rootfs'i OLMAYAN dağıtımlar (Linux Mint, Pardus, CachyOS) " +
+                "bu cihazda kullanılamaz — Debian/Ubuntu tabanı önerilir. Andronix vb. " +
+                "indirdiğin rootfs'i 'Cihazdan tar seç' ile kur; URL'yi Terminal'de " +
+                "wget ile indirip de seçebilirsin.",
             style = MaterialTheme.typography.bodySmall,
             color = XPalette.TextDim,
         )

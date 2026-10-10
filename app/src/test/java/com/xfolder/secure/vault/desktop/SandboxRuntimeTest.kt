@@ -81,6 +81,23 @@ class SandboxRuntimeTest {
     }
 
     @Test
+    fun verboseTraceIsOptInAndDoesNotChangeGuestArgv() {
+        val cfg = installed()
+        val plain = SandboxRuntime.prootArgv(cfg, listOf("/bin/sh", "-l"))
+        val traced = SandboxRuntime.prootArgv(
+            cfg,
+            listOf("/bin/sh", "-l"),
+            verboseLevel = 1,
+        )
+
+        assertFalse(plain.contains("-v"))
+        val verbose = traced.indexOf("-v")
+        assertTrue(verbose > 0)
+        assertEquals("1", traced[verbose + 1])
+        assertEquals(listOf("/bin/sh", "-l"), traced.takeLast(2))
+    }
+
+    @Test
     fun sysBaglanmaz() {
         val cfg = installed()
         val argv = SandboxRuntime.prootArgv(cfg, listOf("/bin/sh"))
