@@ -41,7 +41,6 @@ apt-get install -y \
   build-essential \
   crossbuild-essential-arm64 \
   crossbuild-essential-armhf \
-  gcc-multilib \
   libtalloc-dev \
   libtalloc-dev:arm64 \
   libtalloc-dev:armhf \
