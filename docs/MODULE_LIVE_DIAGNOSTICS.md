@@ -27,7 +27,7 @@ Gerçek logcat akışı cihazda kalır, X-Folder tarafından dosyaya yazılmaz v
 - Uygulama açılışı, Android API/ABI bilgisi ve önyükleme adımlarının sonucu.
 - Anti-tamper uyarıları, OTA/dağıtım işlemlerinin başarı veya hata özeti.
 - Terminal başlangıç/önkoşul hataları, PTY çıkış kodları ve bilinen PRoot/loader tanı satırları (özellikle `proot warning: signal 11 ...`).
-- Sistem Durumu'ndan açıkça etkinleştirilen tek oturumluk PRoot izi: yalnız son sekiz `sysenter` kaydı bellekte tutulur ve süreç sonlanınca seçilmiş olaylara eklenir. PRoot `-v 5` terminalde ek çıktı üretebilir; istek bir oturum sonra otomatik sıfırlanır. X-Folder seccomp/ağ politikası değişmez; iz otomatik gönderilmez.
+- Sistem Durumu'ndan açıkça etkinleştirilen tek oturumluk PRoot izi: yalnız son sekiz `sysenter` kaydı bellekte tutulur ve süreç hata/sinyalle sonlanınca seçilmiş olaylara eklenir. PRoot `-v 5` terminalde ek çıktı üretebilir; istek bir oturum sonra otomatik sıfırlanır. X-Folder seccomp/ağ politikası değişmez; iz otomatik gönderilmez.
 - Terminal açılırken `sysconf(_SC_PAGESIZE)` ile okunan gerçek kernel bellek sayfa boyutu ve `libproot.so`/`libproot-loader.so` ELF `PT_LOAD` hizalama denetimi.
 - Rootfs indiriminin HTTP durumu, bayt sayısı, varsa `Content-Length` ve SHA-256 pin sonucu (URL'nin kendisi kayda yazılmaz); yerel arşivler için bayt sayısı ve pin uygulanmadığı bilgisi.
 - Rootfs yapısı bozuksa `/bin/sh` denetimiyle birlikte üst düzey dosya/dizinler ve olası shell sembolik bağ hedefleri.

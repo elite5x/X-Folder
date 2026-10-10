@@ -646,7 +646,7 @@ private fun ProotTraceCard(vm: SystemStatusViewModel) {
         Text(
             "Açıkken yalnızca bir sonraki Terminal oturumunda PRoot ayrıntılı izleme " +
                 "(-v 5) kullanılır ve istek oturum başlarken otomatik kapanır. PRoot'un " +
-                "son syscall girişleri, süreç sonlanırsa X-Folder seçilmiş olaylarına " +
+                "son syscall girişleri, süreç hata/sinyalle sonlanırsa X-Folder seçilmiş olaylarına " +
                 "eklenir; ayrıntı terminalde de görünebilir. Sayısal syscall argümanları " +
                 "bellek adresleri içerebilir. Kayıt cihazda kalır, otomatik gönderilmez. " +
                 "X-Folder seccomp filtresi ve ağ kısıtları değişmez.",
