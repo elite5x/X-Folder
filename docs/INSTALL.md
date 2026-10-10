@@ -5,6 +5,10 @@
 > `sharedUserId="android.uid.system"` bulunmasıydı. İkisi de düzeltildi
 > (bkz. §1). Artık indirdiğiniz APK doğrudan kurulabilir.
 
+## ADB'siz tanılama
+
+Uygulama açılışı, başlatma hataları ve Terminal/PRoot olaylarını **Sistem Durumu → Canlı X-Folder Kayıtları** kartından okuyup kopyalayabilirsiniz. Kapsam ve gizlilik sınırları için [`MODULE_LIVE_DIAGNOSTICS.md`](MODULE_LIVE_DIAGNOSTICS.md) belgesine bakın.
+
 ---
 
 ## 1. Neden "Uygulama yüklenmedi"?
@@ -133,8 +137,7 @@ CharArray bellekte sıfırlanır.
    kayıt sonrası önceki handler'a devredilir → tombstone bozulmaz).
 2. **Launcher→Kasa yolu fail-safe:** `GuiDesktopActivity` çökerse süreç
    ÖLMEZ; düz-View güvenli moda düşer + kayıt yazar + "Sistem Durumunu aç".
-3. **Paylaş düğmesi:** Sistem Durumu → Son Çökme Kaydı → **Paylaş**
-   (Java + native kayıtları birleşik metin olarak iletir).
+3. Açılış ve Terminal/PRoot kanıtları için **Sistem Durumu → Canlı X-Folder Kayıtları → Kayıtları Kopyala**'yı kullanın. Bu, seçilmiş uygulama olaylarını ve varsa önceki çökme raporunu içerir; genel Android `logcat` değildir.
 4. Önce **en son APK'yı kurduğunuzdan** emin olun: run `35637783432`
    (`BUILD SUCCESSFUL in 6m 21s`; APK 2.472.420 B; sha256 `017a7efd…`;
    `apksigner Verifies (v2)`; launcher ✓; `sharedUserId=yok`). Eski
@@ -367,7 +370,7 @@ Frida/Xposed, imzalayan-pin uyuşmazlığı, `ro.debuggable=1`.
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | Farklı anahtarla imzalı eski sürüm | `adb uninstall com.xfolder.secure` |
 | `INSTALL_FAILED_OLDER_SDK` | Cihaz < Android 8.0 (minSdk 26) | Desteklenmiyor |
 | Kuruluyor ama simge yok | `system` varyantı (gölge mod) ya da `xVaultLauncherEnabled=false` | §3; normal varyantı (`assembleRelease`) kurun |
-| Uygulama açılıp hemen kapanıyor | Eski davranış: strict anti-tamper süreç-sonlandırması | **Düzeltildi** (B-2): uygulama artık açılır; **Sistem Durumu** sekmesinde kilit-nedeni ve son çökme kaydı görünür |
+| Uygulama açılıp hemen kapanıyor | Eski davranış: strict anti-tamper süreç-sonlandırması | **Düzeltildi** (B-2): uygulama artık açılır; **Sistem Durumu** sekmesindeki canlı kayıtlar kilit-nedenini, başlatma ve Terminal/PRoot olaylarını gösterir |
 
 ---
 

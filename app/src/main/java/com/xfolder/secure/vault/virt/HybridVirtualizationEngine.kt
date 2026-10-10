@@ -1,6 +1,7 @@
 package com.xfolder.secure.vault.virt
 
 import android.util.Log
+import com.xfolder.secure.boot.LiveLogRepository
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +40,7 @@ class HybridVirtualizationEngine @Inject constructor(
     private val probe: VirtProbe,
     private val avfEngine: AvfEngine,
     private val prootEngine: ProotEngine,
+    private val liveLogs: LiveLogRepository,
 ) {
 
     /** Motor yaşam döngüsü aşaması. */
@@ -102,7 +104,10 @@ class HybridVirtualizationEngine @Inject constructor(
             _state.value = _state.value.copy(phase = Phase.PROBING, detail = "yetenek ölçülüyor")
 
             val capability = runCatching { probe.capability() }
-                .getOrElse { VirtCapability.unknown(apiLevel = 0, note = "ölçüm hatası") }
+                .getOrElse {
+                    liveLogs.warning("virtualization", "Cihaz yetenekleri ölçülemedi; fallback denenecek", it)
+                    VirtCapability.unknown(apiLevel = 0, note = "ölçüm hatası")
+                }
 
             val payloadAvailable = runCatching { avfEngine.payloadReady() }.getOrDefault(false)
             val prootAvailable = runCatching { prootEngine.isAvailable() }.getOrDefault(false)
@@ -140,6 +145,7 @@ class HybridVirtualizationEngine @Inject constructor(
 
                 is EngineStartResult.Failed -> {
                     Log.e(TAG, "motor başlatma hatası: ${primary.reason}", primary.cause)
+                    liveLogs.error("virtualization", "Motor başlatma hatası: ${primary.reason}", primary.cause)
                     return fallbackOrUnavailable(
                         from = decision.kind,
                         reason = primary.reason,
@@ -209,6 +215,7 @@ class HybridVirtualizationEngine @Inject constructor(
     private fun ready(kind: EngineKind, detail: String): State {
         emit(Event.Started(kind))
         Log.i(TAG, "motor hazır: ${kind.displayName} — $detail")
+        liveLogs.info("virtualization", "Motor hazır: ${kind.displayName} — $detail")
         val state = _state.value.copy(
             phase = Phase.READY,
             activeKind = kind,
@@ -221,6 +228,7 @@ class HybridVirtualizationEngine @Inject constructor(
     private fun unavailable(reason: String): State {
         emit(Event.Unavailable(reason))
         Log.w(TAG, "motor kullanılamıyor: $reason")
+        liveLogs.error("virtualization", "Motor kullanılamıyor: $reason")
         val state = _state.value.copy(
             phase = Phase.UNAVAILABLE,
             activeKind = null,

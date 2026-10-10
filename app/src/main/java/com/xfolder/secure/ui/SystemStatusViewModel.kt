@@ -4,12 +4,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xfolder.secure.boot.BootDiagnostics
 import com.xfolder.secure.boot.BootState
+import com.xfolder.secure.boot.LiveLogRepository
+import com.xfolder.secure.boot.LiveLogState
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
 import com.xfolder.secure.vault.virt.installFailureMessage
 import com.xfolder.secure.vault.terminal.TerminalPrefs
 import com.xfolder.secure.vault.file.BrowserLocation
 import com.xfolder.secure.vault.file.VaultFileRepository
 import com.xfolder.secure.vault.crypto.PassphraseKdf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -38,6 +41,7 @@ class SystemStatusViewModel @Inject constructor(
     private val otaManager: com.xfolder.secure.vault.ota.OtaManager,
     private val apkInstaller: com.xfolder.secure.vault.ota.ApkInstaller,
     private val sandboxManager: com.xfolder.secure.vault.virt.SandboxManager,
+    private val liveLogs: LiveLogRepository,
 ) : ViewModel() {
 
     data class UiState(
@@ -49,6 +53,19 @@ class SystemStatusViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
+
+    /** Canlı X-Folder günlük akışı; dosya okuma/yazma arka plandadır. */
+    val liveLogState: StateFlow<LiveLogState> = liveLogs.state
+
+    fun displayLiveLogs(): String = liveLogs.displayText()
+
+    fun exportLiveLogs(): String = liveLogs.exportText()
+
+    fun clearLiveLogs() {
+        liveLogs.clear()
+        liveLogs.info("diagnostics", "Kullanıcı tanılama kayıtlarını temizledi")
+        viewModelScope.launch(Dispatchers.IO) { boot.clearCrash() }
+    }
 
     // ── Geliştirici kabuğu (ağ) opt-in'i ────────────────────────────
 
@@ -100,17 +117,24 @@ class SystemStatusViewModel @Inject constructor(
     /** "Güncellemeleri Denetle": imzalı indeks doğrulanır; hiçbir şey uygulanmaz. */
     fun checkOta() {
         if (_ota.value.busy) return
+        liveLogs.info("ota", "Güncelleme denetimi başlatıldı")
         _ota.value = OtaUi(busy = true)
         viewModelScope.launch {
             _ota.value = try {
                 val r = otaManager.checkUpdates()
+                val description = describeReport(r)
+                liveLogs.info("ota", description)
                 OtaUi(
-                    message = describeReport(r),
+                    message = description,
                     report = if (r.hasUpdates) r else null,
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (t: com.xfolder.secure.vault.ota.OtaException) {
+                liveLogs.error("ota", "Güncelleme denetimi başarısız: ${t.message ?: "bilinmeyen hata"}", t)
                 OtaUi(message = "denetim başarısız: ${t.message ?: "bilinmeyen hata"}", isError = true)
             } catch (t: Throwable) {
+                liveLogs.error("ota", "Güncelleme denetimi başarısız", t)
                 OtaUi(message = "denetim başarısız: ${t.message ?: t.javaClass.simpleName}", isError = true)
             }
         }
@@ -123,6 +147,7 @@ class SystemStatusViewModel @Inject constructor(
     fun applyOta() {
         val report = _ota.value.report ?: return
         if (_ota.value.busy) return
+        liveLogs.info("ota", "Doğrulanmış güncellemeler uygulanıyor")
         _ota.value = OtaUi(busy = true, message = "güncelleme uygulanıyor…")
         viewModelScope.launch {
             _ota.value = try {
@@ -132,17 +157,22 @@ class SystemStatusViewModel @Inject constructor(
                     payloadCount++
                 }
                 val app = report.appUpdate
-                if (app != null) {
+                val resultMessage = if (app != null) {
                     val apk = otaManager.downloadApk(app)
                     apkInstaller.install(apk)
-                    OtaUi(message = "rootfs güncellendi ($payloadCount). Uygulama güncellemesi için " +
-                        "sistem onay ekranı açıldı.")
+                    "rootfs güncellendi ($payloadCount). Uygulama güncellemesi için sistem onay ekranı açıldı."
                 } else {
-                    OtaUi(message = "rootfs güncellendi ($payloadCount).")
+                    "rootfs güncellendi ($payloadCount)."
                 }
+                liveLogs.info("ota", resultMessage)
+                OtaUi(message = resultMessage)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (t: com.xfolder.secure.vault.ota.OtaException) {
+                liveLogs.error("ota", "Güncelleme uygulanamadı: ${t.message ?: "bilinmeyen hata"}", t)
                 OtaUi(message = "uygulama başarısız: ${t.message ?: "bilinmeyen hata"}", isError = true)
             } catch (t: Throwable) {
+                liveLogs.error("ota", "Güncelleme uygulanamadı", t)
                 OtaUi(message = "uygulama başarısız: ${t.message ?: t.javaClass.simpleName}", isError = true)
             }
         }
@@ -278,6 +308,7 @@ class SystemStatusViewModel @Inject constructor(
             _distro.value = DistroUi(message = "ad ve URL gerekli")
             return
         }
+        liveLogs.info("distro", "Dağıtım kurulumu başlatıldı: ${label.trim()}")
         _distro.value = DistroUi(busy = true, message = "kurulum başlıyor…")
         viewModelScope.launch {
             val r = sandboxManager.installCustomDistro(
@@ -296,12 +327,14 @@ class SystemStatusViewModel @Inject constructor(
 
     /** Picker/kopyalama hataları için kullanıcı-görünür mesaj. */
     fun distroError(msg: String) {
+        liveLogs.error("distro", msg)
         _distro.value = DistroUi(busy = false, message = msg)
     }
 
     /** Andronix tarzı: cihazdan seçilen rootfs tar.gz'i kurar. */
     fun installDistroFromLocal(label: String, tar: java.io.File) {
         if (_distro.value.busy) return
+        liveLogs.info("distro", "Yerel rootfs kurulumu başlatıldı: ${label.trim().ifBlank { "yerel-dagitim" }}")
         _distro.value = DistroUi(busy = true, message = "yerel tar kuruluyor…")
         viewModelScope.launch {
             val r = sandboxManager.installCustomDistro(
@@ -322,6 +355,7 @@ class SystemStatusViewModel @Inject constructor(
     fun refresh() {
         viewModelScope.launch {
             runCatching { virtEngine.ensureStarted() }
+                .onFailure { liveLogs.warning("virtualization", "Motor başlatılamadı", it) }
             _uiState.value = _uiState.value.copy(
                 payloadAvailable = runCatching { payloads.payload() != null }.getOrDefault(false),
                 battery = runCatching { battery.report() }.getOrNull(),
@@ -332,7 +366,9 @@ class SystemStatusViewModel @Inject constructor(
     /** Yetenekleri yeniden ölçer ve motoru yeniden seçer. */
     fun rerescanVirt() {
         viewModelScope.launch {
+            liveLogs.info("virtualization", "Cihaz yetenekleri yeniden taranıyor")
             runCatching { virtEngine.refresh() }
+                .onFailure { liveLogs.error("virtualization", "Yetenek taraması başarısız", it) }
             _uiState.value = _uiState.value.copy(
                 payloadAvailable = runCatching { payloads.payload() != null }.getOrDefault(false),
                 battery = runCatching { battery.report() }.getOrNull(),

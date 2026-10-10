@@ -8,7 +8,7 @@
 ## 0) Güncel yayın akışı (Faz 3, bağlayıcı)
 
 - **Tetik:** yalnız `v*` etiketi. Etiket, `app/build.gradle.kts` içindeki
-  `xfVersionMajor/Minor/Patch` ile birebir eşleşmeli (`v1.0.0` ↔ 1.0.0 → versionCode 10000).
+  `xfVersionMajor/Minor/Patch` ile birebir eşleşmeli. Bu geliştirme sürümü `v1.1.0` → versionCode `10100` kullanır.
 - **Ortam:** `release` (Settings → Environments). Gözden geçirme onayı önerilir.
   `contents: write` yalnızca bu job'dadır.
 - **Secrets:** `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_PASSWORD`,

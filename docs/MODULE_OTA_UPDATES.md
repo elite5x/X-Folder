@@ -213,7 +213,7 @@ app/src/androidTest/assets/ota/    test zarfı + yükü (TEST anahtarı)
 **İndeks şeması** (`format = xfolder-ota-index/1`; anahtarlar sıralı, boşluksuz, ASCII):
 `seq`, `issued_at`, `key_id`, `app{version_code, version_name, min_sdk, apk_url, apk_sha256, apk_size}`,
 `payloads[{target, package_version, min_app_version, critical, payload_size, payload_sha256, payload_url, envelope_url}]`.
-`version_code = major*10000 + minor*100 + patch` (1.0.0 = 10000).
+`version_code = major*10000 + minor*100 + patch` (ör. 1.0.0 = 10000; 1.1.0 = 10100).
 İmza dosyası: `[u8 key_id_len][key_id][64 B Ed25519]`.
 
 **Doğrulama (yerelde):**

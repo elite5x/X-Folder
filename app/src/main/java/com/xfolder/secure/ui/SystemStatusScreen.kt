@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -48,7 +49,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xfolder.secure.ui.theme.XPalette
 import com.xfolder.secure.ui.theme.XSpace
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * X-Vault — SİSTEM DURUMU ekranı.
@@ -58,7 +61,7 @@ import kotlinx.coroutines.launch
  *  1. Sanallaştırma motoru: seçilen motor (pVM/pKVM veya PRoot), gerekçe,
  *     cihaz yetenekleri, "yeniden tara" eylemi.
  *  2. Önyükleme adımları: hangi adım düştü (anti-tamper, servis, …).
- *  3. Son çökme kaydı (varsa) — ham metin, kopyalanabilir.
+ *  3. Canlı X-Folder kayıtları — açılış, hata ve Terminal/PRoot olayları; ADB'siz kopyalanabilir.
  *
  * Erişilebilirlik: durum renkleri TEK başına anlam taşımaz; her satırda
  * metin etiketi vardır.
@@ -71,9 +74,19 @@ fun SystemStatusScreen(
     onScreenshotsAllowedChange: (Boolean) -> Unit = {},
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val liveLogState by vm.liveLogState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val clipboardManager = remember(context) {
+        context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    }
+    var liveLogText by remember { mutableStateOf("") }
+    var copiedLogs by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.refresh() }
+    LaunchedEffect(liveLogState.entries) {
+        liveLogText = withContext(Dispatchers.Default) { vm.displayLiveLogs() }
+    }
 
     Column(
         modifier = Modifier
@@ -139,7 +152,7 @@ fun SystemStatusScreen(
                     Text(
                         "Önceki çalıştırmada arıza kaydedildi (çıkmalar=${state.boot.failed}). " +
                             "Uygulama kasa-kapısıyla korunarak AÇIK: sırlar kilitli, " +
-                            "teşhis aşağıda. 'Kaydı temizle' ile sıfırlayabilirsiniz.",
+                            "teşhis aşağıda. Canlı kayıt kartındaki 'Temizle' ile sıfırlayabilirsiniz.",
                         style = MaterialTheme.typography.bodySmall,
                         color = XPalette.Text,
                     )
@@ -234,7 +247,70 @@ fun SystemStatusScreen(
             )
         }
 
-        // ── 3) Son çökme ─────────────────────────────────────────────
+        StatusCard(title = "Canlı X-Folder Kayıtları") {
+            Text(
+                "Açılış, güvenlik, güncelleme/dağıtım ve Terminal/PRoot olayları burada görünür. " +
+                    "Komutların ve normal terminal çıktısının tamamı kaydedilmez; kayıtlar cihazda kalır ve otomatik gönderilmez.",
+                style = MaterialTheme.typography.bodySmall,
+                color = XPalette.TextDim,
+            )
+            Text(
+                "${liveLogState.entries.size} kayıt · " +
+                    "${liveLogState.entries.count { it.level == com.xfolder.secure.boot.LiveLogLevel.ERROR }} hata · " +
+                    "en yeni üstte",
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
+            if (liveLogState.loading && liveLogState.entries.isEmpty()) {
+                Text("Önceki kayıtlar yükleniyor…", color = XPalette.TextDim)
+            } else if (liveLogText.isBlank()) {
+                Text("Henüz kayıt yok", color = XPalette.TextDim)
+            } else {
+                Text(
+                    liveLogText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = XPalette.Text,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 72.dp, max = 360.dp)
+                        .background(XPalette.Void)
+                        .verticalScroll(rememberScrollState())
+                        .padding(XSpace.s),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
+                OutlinedButton(
+                    enabled = liveLogState.entries.isNotEmpty(),
+                    onClick = {
+                        copiedLogs = false
+                        scope.launch {
+                            val text = withContext(Dispatchers.Default) { vm.exportLiveLogs() }
+                            copiedLogs = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    clipboardManager.setPrimaryClip(
+                                        android.content.ClipData.newPlainText("X-Folder tanılama kayıtları", text),
+                                    )
+                                }.isSuccess
+                            }
+                        }
+                    },
+                ) { Text(if (copiedLogs) "Kopyalandı" else "Kayıtları Kopyala") }
+                OutlinedButton(
+                    enabled = liveLogState.entries.isNotEmpty(),
+                    onClick = {
+                        vm.clearLiveLogs()
+                        copiedLogs = false
+                    },
+                ) { Text("Temizle") }
+            }
+            Text(
+                "Kopyalama için en fazla son 200 kayıt kullanılır; arayüz ve dosya boyutu sınırlıdır.",
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
+        }
+
+        // ── Geliştirici kabuğu ───────────────────────────────────────
         DevShellCard(vm)
 
         OtaCard(vm)
@@ -242,60 +318,6 @@ fun SystemStatusScreen(
         DistroCenterCard(vm)
 
         RecoveryCard(vm)
-
-        StatusCard(title = "Son Çökme Kaydı") {
-            val crash = state.boot.lastCrash
-            if (crash.isNullOrBlank()) {
-                Text(
-                    "kayıtlı çökme yok",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = XPalette.TextDim,
-                )
-            } else {
-                Text(
-                    crash,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = XPalette.Text,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
-                )
-                // Compose kuralı: LocalContext yalnızca @Composable bağlamında
-                // okunur; onClick lambda'sı composable DEĞİLDİR → buraya çıkar.
-                val shareCtx = androidx.compose.ui.platform.LocalContext.current
-                Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
-                    OutlinedButton(onClick = { vm.clearCrash() }) { Text("Kaydı temizle") }
-                    // Kullanıcı çökme kanıtını geliştiriciye iletebilsin
-                    // ("hâlâ çöküyor" teşhisi için kritik kanıt yolu).
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                val send = android.content.Intent(
-                                    android.content.Intent.ACTION_SEND,
-                                ).apply {
-                                    type = "text/plain"
-                                    putExtra(
-                                        android.content.Intent.EXTRA_SUBJECT,
-                                        "X-Vault çökme kaydı",
-                                    )
-                                    putExtra(
-                                        android.content.Intent.EXTRA_TEXT,
-                                        crash,
-                                    )
-                                }
-                                shareCtx.startActivity(
-                                    android.content.Intent.createChooser(
-                                        send,
-                                        "Çökme kaydını paylaş",
-                                    ),
-                                )
-                            }
-                        },
-                    ) { Text("Paylaş") }
-                }
-            }
-        }
     }
 }
 

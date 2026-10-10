@@ -2,6 +2,7 @@ package com.xfolder.secure.vault.terminal
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.xfolder.secure.boot.LiveLogRepository
 import com.xfolder.secure.vault.desktop.GuestCommand
 import com.xfolder.secure.vault.desktop.PreflightProblem
 import com.xfolder.secure.vault.desktop.SandboxConfig
@@ -56,6 +57,7 @@ class TerminalViewModel @Inject constructor(
     private val virtEngine: HybridVirtualizationEngine,
     private val sandboxManager: SandboxManager,
     private val terminalPrefs: TerminalPrefs,
+    private val liveLogs: LiveLogRepository,
 ) : ViewModel() {
 
     /** Sanallaştırma motoru durumu (UI rozeti). */
@@ -97,12 +99,31 @@ class TerminalViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
+            status.collect { current ->
+                when (current) {
+                    is PtySession.Status.Failed -> liveLogs.error("terminal", current.message)
+                    is PtySession.Status.Exited -> {
+                        if (current.bySignal || current.code > 0) {
+                            val detail = if (current.bySignal) {
+                                "Terminal süreci sinyal ${current.code} ile sonlandı"
+                            } else {
+                                "Terminal süreci çıkış kodu ${current.code} ile sonlandı"
+                            }
+                            liveLogs.error("terminal", detail)
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        viewModelScope.launch {
             sandboxManager.state.collect { st ->
                 when (st) {
-                    is SandboxManager.InstallState.Failed ->
+                    is SandboxManager.InstallState.Failed -> {
                         _fault.value = TerminalFault.InstallFailed(
                             "sandbox kurulumu başarısız: ${st.reason}",
                         )
+                    }
                     is SandboxManager.InstallState.Installed -> {
                         _fault.value = null
                         _installed.value = config.isInstalled()
@@ -120,24 +141,44 @@ class TerminalViewModel @Inject constructor(
     /** Oturumu başlatır (idempotent — çalışırken çağrı yoksayılır). */
     fun start(cols: Int = 80, rows: Int = 24) {
         if (session.value != null) return
+        liveLogs.info("terminal", "Terminal oturumu başlatılıyor")
         _installed.value = config.isInstalled()
 
         // 1) Rootfs bütünlüğü. Bozuk/eksikse otomatik kurtarma (yeniden kurulum).
-        val check = config.rootfsCheck()
+        val check = try {
+            config.rootfsCheck()
+        } catch (t: Throwable) {
+            liveLogs.error("terminal", "Rootfs doğrulaması başarısız", t)
+            _fault.value = TerminalFault.RootfsProblem(
+                "Rootfs doğrulanamadı: ${t.message ?: t.javaClass.simpleName}",
+            )
+            return
+        }
         if (!check.ok) {
             wantStart = true
-            _fault.value = TerminalFault.RootfsProblem(
-                "Sandbox kurulu değil veya bozuk (${check.detail}). Otomatik olarak yeniden kuruluyor.",
-            )
+            val message = "Sandbox kurulu değil veya bozuk (${check.detail}). Otomatik olarak yeniden kuruluyor."
+            liveLogs.warning("terminal", message)
+            _fault.value = TerminalFault.RootfsProblem(message)
             sandboxManager.startInstall(force = false)
             return
         }
 
         // 2) Ön koşullar (PRoot, yükleyici, geçici dizin, rootfs).
-        val pre = SandboxRuntime.preflight(config)
-        if (!pre.ok) {
+        val pre = try {
+            SandboxRuntime.preflight(config)
+        } catch (t: Throwable) {
+            liveLogs.error("terminal", "PRoot ön koşul denetimi çalışmadı", t)
             _fault.value = TerminalFault.RuntimeProblem(
-                message = pre.details.joinToString(" • "),
+                message = t.message ?: t.javaClass.simpleName,
+                problems = emptyList(),
+            )
+            return
+        }
+        if (!pre.ok) {
+            val details = pre.details.joinToString(" • ")
+            liveLogs.error("terminal", "PRoot ön koşulu sağlanmadı: $details")
+            _fault.value = TerminalFault.RuntimeProblem(
+                message = details,
                 problems = pre.problems,
             )
             return
@@ -148,22 +189,33 @@ class TerminalViewModel @Inject constructor(
             // Motor seçimi: pKVM varsa pVM, yoksa PRoot. Hata düşse de
             // uçbirim akışı kesilmez (fallback zaten politika içinde).
             runCatching { virtEngine.ensureStarted() }
+                .onFailure { liveLogs.warning("terminal", "Sanallaştırma motoru seçilemedi; fallback denenecek", it) }
             try {
                 val spec = buildSpec()
                 if (spec == null) {
+                    liveLogs.error("terminal", "Kabuk yapılandırması oluşturulamadı")
                     _fault.value = TerminalFault.RuntimeProblem(
                         "kabuk yapılandırması oluşturulamadı",
                         emptyList(),
                     )
                     return@launch
                 }
-                val s = PtySession(cols, rows)
+                val s = PtySession(cols, rows) { line ->
+                    val severe = line.contains("signal 11", ignoreCase = true) ||
+                        line.contains("segmentation fault", ignoreCase = true) ||
+                        line.contains("cannot link executable", ignoreCase = true) ||
+                        line.contains("proot error:", ignoreCase = true)
+                    if (severe) liveLogs.error("terminal-runtime", line)
+                    else liveLogs.warning("terminal-runtime", line)
+                }
                 session.value = s
+                liveLogs.info("terminal", "PTY/PRoot süreci başlatılıyor")
                 s.open(spec, cols, rows)
             } catch (e: Exception) {
                 // Başlatma yolundaki her istisna kullanıcıya nedeniyle gösterilir
                 // (uygulama çökmez). CancellationException yukarı iletilir.
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                liveLogs.error("terminal", "Terminal başlatılamadı", e)
                 session.value = null
                 _fault.value = TerminalFault.RuntimeProblem(
                     "terminal açılamadı: ${e.javaClass.simpleName}: ${e.message ?: "ayrıntı yok"}",
@@ -178,6 +230,7 @@ class TerminalViewModel @Inject constructor(
      * (sha256 pinli). Kurulum bitince terminal kendiliğinden açılır.
      */
     fun installRootfs() {
+        liveLogs.info("sandbox", "Rootfs kurulumu kullanıcı tarafından başlatıldı")
         wantStart = true
         _fault.value = null
         sandboxManager.startInstall(force = true)

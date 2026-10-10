@@ -47,6 +47,7 @@ fun defaultShellSpec(
 class PtySession(
     initialCols: Int = 80,
     initialRows: Int = 24,
+    private val onDiagnostic: ((String) -> Unit)? = null,
 ) {
 
     sealed interface Status {
@@ -64,6 +65,9 @@ class PtySession(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val diagnosticScanner = onDiagnostic?.let { callback ->
+        TerminalDiagnosticScanner { line -> runCatching { callback(line) } }
+    }
     private val screenLock = Any()
     private var screen: VtScreen? = null
 
@@ -195,6 +199,8 @@ class PtySession(
                 if (f >= 0) {
                     runCatching { PtyNative.nativeKill(f, PtyNative.SIGHUP) }
                     delay(250)
+                    readerJob?.join()
+                    diagnosticScanner?.flush()
                     val w = runCatching { PtyNative.nativeWait(f) }
                         .getOrDefault(PtyNative.WAIT_RUNNING)
                     if (w == PtyNative.WAIT_RUNNING) {
@@ -237,9 +243,11 @@ class PtySession(
                     break
                 }
                 if (n == PtyNative.READ_EOF) {
+                    diagnosticScanner?.flush()
                     finishEof()
                     break
                 }
+                diagnosticScanner?.feed(buf, 0, n)
                 synchronized(screenLock) { screen?.feed(buf, 0, n) }
                 emitThrottled()
             }
@@ -280,6 +288,7 @@ class PtySession(
     /** PTY master HUP/EIO'daysa çalışan rozeti bırakma; önce waitpid ile çıkışı ölç. */
     private suspend fun finishIoFailure(f: Int, ioError: Int) {
         if (closed.get() || fd != f) return
+        diagnosticScanner?.flush()
         val naturalExit = waitForExitCode(f, EXIT_WAIT_ROUNDS)
         if (naturalExit != null) {
             applyWaitCode(naturalExit)
@@ -313,12 +322,14 @@ class PtySession(
     }
 
     private fun finishFailed() {
+        diagnosticScanner?.flush()
         if (_status.value is Status.Running) {
             _status.value = Status.Failed("okuma arızası")
         }
     }
 
     private fun applyWaitCode(w: Int) {
+        diagnosticScanner?.flush()
         _status.value = if (w >= PtyNative.EXIT_SIGNAL_BASE) {
             Status.Exited(w - PtyNative.EXIT_SIGNAL_BASE, true)
         } else if (w >= 0) {

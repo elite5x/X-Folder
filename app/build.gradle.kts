@@ -97,7 +97,7 @@ gradle.taskGraph.whenReady {
  * versionCode monoton artmak ZORUNDADIR: OTA anti-rollback buna dayanır.
  */
 val xfVersionMajor = 1
-val xfVersionMinor = 0
+val xfVersionMinor = 1
 val xfVersionPatch = 0
 require(xfVersionMinor in 0..99 && xfVersionPatch in 0..99) {
     "versionCode şeması: MINOR ve PATCH 0..99 aralığında olmalı"

@@ -39,8 +39,8 @@ import javax.inject.Inject
  * buradaki her yakalanmayan istisna SÜRECİ öldürür ve kullanıcı "uygulama
  * açılıyor-sonra kapanıyor" görür. Bu yüzden Compose kurulumu runCatching
  * ile sarılır; düşerse aktivite ÇÖKMEZ: düz-View güvenli moda düşer, hata
- * `files/diag/last_crash.txt`'e yazılır ve kullanıcı Sistem Durumu'na
- * (MainActivity) tek-düğme ile gider.
+ * canlı tanı günlüğüne ve `files/diag/last_crash.txt`'e yazılır; kullanıcı
+ * Sistem Durumu'na (MainActivity) tek-düğme ile gider.
  */
 @AndroidEntryPoint
 class GuiDesktopActivity : ComponentActivity() {
@@ -101,7 +101,7 @@ class GuiDesktopActivity : ComponentActivity() {
         val detail = TextView(ctx).apply {
             text = "Kasa kabuğu (Terminal/Masaüstü) başlatılamadı; uygulama " +
                 "ÇÖKMEDİ.\n\n${t.javaClass.simpleName}: ${t.message ?: "-"}\n\n" +
-                "Ayrıntı ve çökme kaydı: Sistem Durumu ekranı."
+                "Ayrıntı: Sistem Durumu → Canlı X-Folder Kayıtları."
             setTextColor(Color.parseColor("#E6EAF2"))
             textSize = 14f
             setPadding(0, 32, 0, 48)

@@ -3,6 +3,7 @@ package com.xfolder.secure.vault.virt
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import com.xfolder.secure.boot.LiveLogRepository
 import com.xfolder.secure.vault.desktop.SandboxConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -12,6 +13,7 @@ import java.net.URL
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,6 +51,7 @@ import kotlinx.coroutines.withContext
 class SandboxManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val config: SandboxConfig,
+    private val liveLogs: LiveLogRepository,
 ) {
 
     sealed interface InstallState {
@@ -113,7 +116,16 @@ class SandboxManager @Inject constructor(
                     doInstall(force)
                     kotlin.Result.success(Unit)
                 } catch (t: Throwable) {
+                    if (t is CancellationException) {
+                        _state.value = if (runCatching { config.isInstalled() }.getOrDefault(false)) {
+                            InstallState.Installed
+                        } else {
+                            InstallState.NotInstalled
+                        }
+                        throw t
+                    }
                     Log.e(TAG, "sandbox kurulumu başarısız", t)
+                    liveLogs.error("sandbox", "Alpine rootfs kurulumu başarısız: ${installFailureMessage(t)}", t)
                     _state.value = InstallState.Failed(installFailureMessage(t))
                     kotlin.Result.failure(t)
                 }
@@ -176,6 +188,7 @@ class SandboxManager @Inject constructor(
         tarball.delete()
         _state.value = InstallState.Installed
         Log.i(TAG, "sandbox kuruldu: ${config.rootfsDir.path}")
+        liveLogs.info("sandbox", "Alpine $ALPINE_VERSION rootfs kuruldu")
     }
 
     private fun downloadVerified(
@@ -226,6 +239,7 @@ class SandboxManager @Inject constructor(
                 // Pin verilmemiş (kullanıcı URL'i): TLS + kullanıcı sorumluluğu;
                 // uyarı günlüğü — sessiz güven YOK.
                 Log.w(TAG, "sha256 pini yok — doğrulama atlandı (url=$url)")
+                liveLogs.warning("distro", "SHA-256 pini yok; indirilen arşiv bütünlüğü doğrulanmadan kabul ediliyor")
             } else if (!actual.equals(expectedSha256, ignoreCase = true)) {
                 throw IOException(
                     "rootfs sha256 uyuşmazlığı (kurulum REDDEDİLDİ): $actual",
@@ -314,11 +328,21 @@ class SandboxManager @Inject constructor(
                 }
                 _state.value = InstallState.Installed
                 Log.i(TAG, "dağıtım kuruldu: $label")
+                liveLogs.info("distro", "Dağıtım kuruldu: $label")
                 kotlin.Result.success(Unit)
             } catch (t: Throwable) {
                 stagingToClean?.let { runCatching { it.deleteRecursively() } }
                 downloadedTar?.let { runCatching { it.delete() } }
+                if (t is CancellationException) {
+                    _state.value = if (runCatching { config.isInstalled() }.getOrDefault(false)) {
+                        InstallState.Installed
+                    } else {
+                        InstallState.NotInstalled
+                    }
+                    throw t
+                }
                 Log.e(TAG, "dağıtım kurulumu başarısız", t)
+                liveLogs.error("distro", "Dağıtım kurulumu başarısız: ${installFailureMessage(t)}", t)
                 _state.value = InstallState.Failed(installFailureMessage(t))
                 kotlin.Result.failure(t)
             }

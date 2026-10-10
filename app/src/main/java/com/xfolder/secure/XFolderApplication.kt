@@ -6,6 +6,7 @@ import android.os.Build
 import android.util.Log
 import com.xfolder.secure.boot.BootDiagnostics
 import com.xfolder.secure.boot.BootScope
+import com.xfolder.secure.boot.LiveLogRepository
 import com.xfolder.secure.service.XFolderCoreService
 import com.xfolder.secure.vault.tamper.AntiTamperManager
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
@@ -20,6 +21,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -51,6 +53,9 @@ class XFolderApplication : Application() {
     lateinit var boot: BootDiagnostics
 
     @Inject
+    lateinit var liveLogs: LiveLogRepository
+
+    @Inject
     lateinit var antiTamper: AntiTamperManager
 
     @Inject
@@ -61,6 +66,11 @@ class XFolderApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        liveLogs.info(
+            "app",
+            "Uygulama süreci açıldı · sürüm ${BuildConfig.VERSION_NAME} " +
+                "· API ${Build.VERSION.SDK_INT} · ABI ${Build.SUPPORTED_ABIS.firstOrNull() ?: "?"}",
+        )
         Log.i(TAG, "XFolderApplication started — UID=${android.os.Process.myUid()}")
 
         // 1) Çökme yakalayıcı: TÜM süreçlerde, her şeyden ÖNCE (ucuz).
@@ -76,6 +86,20 @@ class XFolderApplication : Application() {
             // burada startForegroundService çağrilmaz (yeniden-başlatma döngüsü).
             Log.i(TAG, "ikincil süreç ($scope): ağır başlatma atlandı")
             return
+        }
+
+        // Önceki Java/native çökme raporu da sonraki açılışta uygulama içi
+        // canlı kayıt akışına alınır (ADB gerektirmez).
+        appScope.launch(Dispatchers.IO) {
+            val report = runCatching { boot.lastCrash() }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: return@launch
+            liveLogs.state.first { !it.loading }
+            val message = "Önceki çalışma çökme raporu:\n${report.takeLast(3_500)}"
+            if (!liveLogs.contains("previous-crash", message)) {
+                liveLogs.error("previous-crash", message)
+            }
         }
 
         // 3) Anti-tamper — ARKA PLANDA (native tarama main thread'i bloklamaz).
@@ -139,6 +163,7 @@ class XFolderApplication : Application() {
                 val state = virtEngine.ensureStarted()
                 Log.i(TAG, "VirtEngine: kind=${state.activeKind} neden=${state.detail}")
             } catch (t: Throwable) {
+                liveLogs.error("startup", "VirtEngine başlatılamadı; fallback korunuyor", t)
                 Log.e(TAG, "VirtEngine başlatılamadı (fallback korunuyor)", t)
             }
         }
@@ -150,6 +175,7 @@ class XFolderApplication : Application() {
             Log.i(TAG, "XFolderCoreService start requested")
         } catch (e: Exception) {
             // Android 12+ FGS kısıtları / izin eksikliği: uygulama yine açılır.
+            liveLogs.warning("startup", "XFolderCoreService başlatılamadı", e)
             Log.e(TAG, "Failed to start XFolderCoreService", e)
         }
     }

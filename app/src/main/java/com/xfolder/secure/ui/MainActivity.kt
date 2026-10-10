@@ -40,8 +40,8 @@ import javax.inject.Inject
  *
  * İki sekme:
  *  • **Sistem Durumu** — sanallaştırma motoru (pKVM pVM ↔ PRoot), batarya
- *    kısıtı, önyükleme adımları, son çökme kaydı. Açılış sorunlarının TEK
- *    ekrandan teşhisi; çökme varsa **Güvenli Mod** bandı görünür.
+ *    kısıtı, önyükleme adımları ve ADB'siz canlı X-Folder kayıtları. Açılış
+ *    sorunlarının TEK ekrandan teşhisi; çökme varsa **Güvenli Mod** bandı görünür.
  *  • **Kasa** — gerçek Terminal/Masaüstü/Dosyalar/Web kabuğuna geçiş.
  *
  * FAIL-SAFE: Compose kurulumu herhangi bir sebeple düşerse (tema/Hilt/
