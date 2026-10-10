@@ -22,8 +22,9 @@ import kotlinx.coroutines.flow.asStateFlow
  * Bu sınıf:
  *  1. [step] ile her başlatma adımını ayrı ayrı çalıştırır; hata olsa bile
  *     uygulama AÇILIR (kasa-kapısı ayrıca fail-closed kalır).
- *  2. Yakalanmayan istisnaları (UncaughtExceptionHandler) diske yazar →
- *     kullanıcı "Sistem Durumu" ekranından son çökmeyi okuyabilir.
+ *  2. Yakalanmayan istisnaları (UncaughtExceptionHandler) diske ve canlı
+ *     X-Folder günlüğüne yazar; önceki çalıştırmanın raporu sonraki açılışta
+ *     Sistem Durumu akışına aktarılır.
  *  3. Durumu [StateFlow] ile yayınlar (Compose UI).
  *
  * Kaynak yönetimi: yalnızca `filesDir/diag/last_crash.txt` yazılır; dosya
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 @Singleton
 class BootDiagnostics @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val liveLogs: LiveLogRepository,
 ) {
 
     /** Saf çekirdek: birim testleriyle doğrulanır. */
@@ -58,12 +60,12 @@ class BootDiagnostics @Inject constructor(
         // (önyükleme dayanıklılığı); ayrıntı loglanır ve UI'a taşınır.
         val detail = "${t.javaClass.simpleName}: ${t.message ?: ""}".take(200)
         Log.e(TAG, "önyükleme adımı düştü: $name → $detail", t)
-        record(name, ok = false, detail = detail)
+        record(name, ok = false, detail = detail, error = t)
         null
     }
 
     /** Adımı kaydeder ve durumu yayınlar. */
-    fun record(name: String, ok: Boolean, detail: String = "") {
+    fun record(name: String, ok: Boolean, detail: String = "", error: Throwable? = null) {
         val snapshot = try {
             log.record(name, ok, detail, SystemClock.elapsedRealtime())
         } catch (_: Throwable) {
@@ -74,6 +76,13 @@ class BootDiagnostics @Inject constructor(
             failed = snapshot.count { !it.ok },
             lastCrash = _state.value.lastCrash,
         )
+        runCatching {
+            if (ok) {
+                liveLogs.info("startup", "$name: tamam${detail.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()}")
+            } else {
+                liveLogs.error("startup", "$name: başarısız · $detail", error)
+            }
+        }
     }
 
     /**
@@ -128,6 +137,10 @@ class BootDiagnostics @Inject constructor(
             }
         }.take(MAX_CRASH_BYTES)
 
+        // Süreç sonlanmadan önce canlı günlükte de kalıcı bir hata kaydı bırak.
+        runCatching {
+            liveLogs.errorAndFlush("crash", "Yakalanmamış uygulama istisnası", error)
+        }
         runCatching {
             val dir = File(context.filesDir, "diag").apply { mkdirs() }
             File(dir, "last_crash.txt").writeText(text)
@@ -152,7 +165,9 @@ class BootDiagnostics @Inject constructor(
 
     /** Kaydı temizler (UI "temizle" eylemi). */
     fun clearCrash() {
-        runCatching { File(File(context.filesDir, "diag"), "last_crash.txt").delete() }
+        val dir = File(context.filesDir, "diag")
+        runCatching { File(dir, "last_crash.txt").delete() }
+        runCatching { File(dir, "last_native_crash.txt").delete() }
         _state.value = _state.value.copy(lastCrash = null)
     }
 

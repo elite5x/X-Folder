@@ -1,0 +1,125 @@
+name: Release XFolder
+
+# Yalnızca sürüm etiketi (v*) ile çalışır. Gizli anahtarlar yalnızca bu
+# iş akışında ve KORUMALI "release" ortamında (gözden geçiren onayı) bulunur.
+# Yayın, GitHub Releases'a yazılır; release immutability açık olmalıdır.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      contents: write          # YALNIZCA bu job; diğer job'lar salt okunur.
+    env:
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      RELEASE_KEY_ALIAS: ${{ vars.RELEASE_KEY_ALIAS }}
+      XV_RELEASE_KEYSTORE_B64: ${{ secrets.XV_RELEASE_KEYSTORE_B64 }}
+      XV_OTA_SEED_HEX: ${{ secrets.XV_OTA_SEED_HEX }}
+      XV_SIGNER_SPKI_SHA256: ${{ vars.XV_SIGNER_SPKI_SHA256 }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Sürüm ve etiket tutarlılığı
+        shell: bash
+        run: python3 scripts/ci_release.py check-version --tag "$GITHUB_REF_NAME"
+
+      - name: PRoot çapraz-derleme araçları (amd64, arm64, armhf)
+        run: sudo bash scripts/install_proot_build_deps.sh
+
+      - name: Yayın öncesi testler (host + birim)
+        shell: bash
+        run: |
+          set -o pipefail
+          bash scripts/seccomp_host/run.sh
+          bash scripts/ota_host_test/run.sh
+          ./gradlew --no-daemon testDebugUnitTest 2>&1 | tee gradle-unit.log
+
+      - name: Test sonuçlarını annotation olarak yayınla
+        if: always()
+        run: >-
+          python3 scripts/ci_annotate.py
+          --results app/build/test-results/testDebugUnitTest
+          --log gradle-unit.log
+
+      - name: Gizli materyali geçici dosyalara yaz (0600, iş sonunda silinir)
+        shell: bash
+        run: |
+          umask 077
+          python3 scripts/ci_release.py stage --dir "$RUNNER_TEMP/xv-secrets"
+          echo "RELEASE_STORE_FILE=$RUNNER_TEMP/xv-secrets/release.jks" >> "$GITHUB_ENV"
+          echo "XV_OTA_SEED_FILE=$RUNNER_TEMP/xv-secrets/ota_seed.hex" >> "$GITHUB_ENV"
+
+      - name: OTA anahtarı ↔ uygulamaya gömülü anchor eşleşmesi
+        # Yanlış seed ile imzalanan güncelleme, cihazlarda REDDEDİLİR (kilit).
+        shell: bash
+        run: python3 scripts/ci_release.py check-anchor --seed-file "$XV_OTA_SEED_FILE"
+
+      - name: Sertifika SPKI pini (keystore ↔ vars.XV_SIGNER_SPKI_SHA256)
+        shell: bash
+        run: |
+          PIN="$(python3 scripts/ci_release.py signer-pin --keystore "$RUNNER_TEMP/xv-secrets/release.jks" --alias "$RELEASE_KEY_ALIAS")"
+          echo "XV_SIGNER_PIN=$PIN" >> "$GITHUB_ENV"
+
+      - name: Yayın APK'sı (imzalı, üretim anchor'ı)
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon assembleRelease -PxvaultSignerPin="$XV_SIGNER_PIN" 2>&1 | tee gradle-release.log
+
+      - name: APK imza doğrulaması (apksigner + sertifika eşleşmesi)
+        shell: bash
+        run: |
+          python3 scripts/ci_release.py check-apk \
+            --apk app/build/outputs/apk/release/app-release.apk \
+            --keystore "$RUNNER_TEMP/xv-secrets/release.jks" --alias "$RELEASE_KEY_ALIAS"
+
+      - name: Payload'ları resmî kaynaktan indir ve sha256 pinleriyle doğrula
+        shell: bash
+        run: python3 scripts/ci_release.py fetch-payloads --out dist/payloads
+
+      - name: Yayın spec'i ve OTA indeksi (imzalı)
+        shell: bash
+        run: |
+          python3 scripts/ci_release.py make-spec \
+            --tag "$GITHUB_REF_NAME" \
+            --apk app/build/outputs/apk/release/app-release.apk \
+            --payloads dist/payloads --out dist/spec.json
+          python3 scripts/ota_tool.py release \
+            --seed-file "$XV_OTA_SEED_FILE" \
+            --key-id "$(python3 scripts/ci_release.py key-id)" \
+            --spec dist/spec.json --out-dir dist/ota
+          python3 scripts/ci_release.py verify-release --dir dist/ota
+
+      - name: GitHub Release oluştur (immutable)
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${GITHUB_REF_NAME#v}"
+          cp app/build/outputs/apk/release/app-release.apk "dist/ota/XFolder-${VER}.apk"
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag --title "X-Folder ${VER}" \
+            --notes "Sürüm ${VER}. Uygulama içi \"Güncellemeleri Denetle\" bu yayını index.json + index.sig üzerinden doğrular." \
+            dist/ota/*.apk dist/ota/*.otm1 dist/ota/*.bin dist/ota/index.json dist/ota/index.sig
+
+      - name: Geçici gizli materyali sil
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/xv-secrets" dist/ota/*.jks || true

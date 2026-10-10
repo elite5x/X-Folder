@@ -3,15 +3,20 @@ package com.xfolder.secure.vault.virt
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import com.xfolder.secure.boot.LiveLogRepository
 import com.xfolder.secure.vault.desktop.SandboxConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * X-Vault İzole Alan — SANDBOX KURULUM YÖNETİCİSİ (SandboxManager).
@@ -48,6 +54,7 @@ import kotlinx.coroutines.sync.withLock
 class SandboxManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val config: SandboxConfig,
+    private val liveLogs: LiveLogRepository,
 ) {
 
     sealed interface InstallState {
@@ -70,6 +77,8 @@ class SandboxManager @Inject constructor(
     private val _state = MutableStateFlow<InstallState>(
         if (config.isInstalled()) InstallState.Installed else InstallState.NotInstalled
     )
+    /** Son bütünlük denetimi (UI ayrıntısı için). */
+    fun rootfsCheck(): RootfsCheck = config.rootfsCheck()
     val state: StateFlow<InstallState> = _state.asStateFlow()
 
     /** Rootfs hazır mı? ([state] anlık-kesit yardımcısı.) */
@@ -79,12 +88,32 @@ class SandboxManager @Inject constructor(
      * Kurulumu (gerekliyse) arka planda BAŞLATIR — bloklamaz, idempotent.
      * @return kurulum gerçekten başlatıldıysa true.
      */
-    fun startInstall(): Boolean = when (_state.value) {
-        is InstallState.Installed -> false
+    fun startInstall(force: Boolean = false): Boolean = when (_state.value) {
         is InstallState.Installing -> false
+        is InstallState.Installed -> if (!force && config.isInstalled()) {
+            liveLogs.info("sandbox", "Etkin rootfs mevcut; yeniden indirme atlandı")
+            scope.launch {
+                mutex.withLock {
+                    runCatching { RootfsInstallTransaction.recover(config.rootfsDir) }
+                        .onSuccess(::logRecovery)
+                        .onFailure { failure ->
+                            Log.w(TAG, "rootfs artıkları denetlenemedi", failure)
+                            liveLogs.warning(
+                                "sandbox",
+                                "Rootfs kurtarma/artık denetimi başarısız: ${installFailureMessage(failure)}",
+                            )
+                        }
+                }
+            }
+            false
+        } else {
+            _state.value = InstallState.Installing("başlatılıyor", null)
+            scope.launch { runCatching { setupSandbox(force) } }
+            true
+        }
         else -> {
             _state.value = InstallState.Installing("başlatılıyor", null)
-            scope.launch { runCatching { setupSandbox() } }
+            scope.launch { runCatching { setupSandbox(force) } }
             true
         }
     }
@@ -93,20 +122,35 @@ class SandboxManager @Inject constructor(
      * Sandbox kurulumu (idempotent, askı). Uygulama açılışı ve uçbirim
      * akışı bunu çağırır; sonuç [state]'e yazılır (fırlatmaz).
      */
-    suspend fun setupSandbox(): kotlin.Result<Unit> = mutex.withLock {
-        if (config.isInstalled()) {
-            _state.value = InstallState.Installed
-            return@withLock kotlin.Result.success(Unit)
+    suspend fun setupSandbox(force: Boolean = false): kotlin.Result<Unit> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                try {
+                    logRecovery(RootfsInstallTransaction.recover(config.rootfsDir))
+                    val rootfsCheck = config.rootfsCheck()
+                    liveLogs.info("sandbox", "Rootfs kurulum öncesi denetim: ${rootfsCheck.status} — ${rootfsCheck.detail}")
+                    if (!force && rootfsCheck.ok) {
+                        _state.value = InstallState.Installed
+                        return@withLock kotlin.Result.success(Unit)
+                    }
+                    doInstall()
+                    kotlin.Result.success(Unit)
+                } catch (t: Throwable) {
+                    if (t is CancellationException) {
+                        _state.value = if (runCatching { config.isInstalled() }.getOrDefault(false)) {
+                            InstallState.Installed
+                        } else {
+                            InstallState.NotInstalled
+                        }
+                        throw t
+                    }
+                    Log.e(TAG, "sandbox kurulumu başarısız", t)
+                    liveLogs.error("sandbox", "Alpine rootfs kurulumu başarısız: ${installFailureMessage(t)}", t)
+                    _state.value = InstallState.Failed(installFailureMessage(t))
+                    kotlin.Result.failure(t)
+                }
+            }
         }
-        try {
-            doInstall()
-            kotlin.Result.success(Unit)
-        } catch (t: Throwable) {
-            Log.e(TAG, "sandbox kurulumu başarısız", t)
-            _state.value = InstallState.Failed(t.message ?: t.javaClass.simpleName)
-            kotlin.Result.failure(t)
-        }
-    }
 
     /** Application.onCreate otomatik kurulumu: kuruluysa hiçbir şey yapmaz. */
     suspend fun autoInstallIfNeeded() {
@@ -119,12 +163,11 @@ class SandboxManager @Inject constructor(
         val arch = mapAbi(Build.SUPPORTED_ABIS.firstOrNull())
             ?: throw IOException("Bu ABI için Alpine rootfs yok: ${Build.SUPPORTED_ABIS.firstOrNull()}")
 
-        // Yarı-kalmış eski denemeleri temizle.
-        val staging = File(config.rootfsDir.parentFile, "${config.rootfsDir.name}.staging")
-        if (staging.exists()) staging.deleteRecursively()
-        if (config.rootfsDir.exists() && !File(config.rootfsDir, SandboxConfig.INSTALL_MARKER).isFile) {
-            // Markersız klasör = bozuk önceki kurulum → self-heal.
-            config.rootfsDir.deleteRecursively()
+        // Yarı-kalmış staging'i temizle; etkin rootfs indirme ve doğrulama
+        // başarıyla bitene dek korunur.
+        val staging = RootfsInstallTransaction.stagingPath(config.rootfsDir)
+        if (!RootfsInstallTransaction.clearStaging(config.rootfsDir)) {
+            throw IOException("eski staging rootfs temizlenemedi: ${staging.path}")
         }
 
         // 1) İndir + sha256 doğrula.
@@ -141,20 +184,30 @@ class SandboxManager @Inject constructor(
         // 2) Güvenli çıkarım (staging).
         _state.value = InstallState.Installing("açılıyor", null)
         staging.mkdirs()
-        val skipped = SafeTar.extract(tarball.inputStream().buffered(), staging.toPath())
+        val skipped = tarball.inputStream().buffered().use { archive ->
+            SafeTar.extract(archive, staging.toPath())
+        }
         Log.i(TAG, "rootfs açıldı: ${staging.path} (atlanan girdi=$skipped)")
 
         // 3) Marker + atomik yerleşim.
+        // Yapısal denetim: yerleşmeden önce staging geçerli olmalı.
         File(staging, SandboxConfig.INSTALL_MARKER).writeText(
-            "alpine=$ALPINE_VERSION arch=$arch\n", Charsets.UTF_8,
+            RootfsIntegrity.markerLine("alpine-$ALPINE_VERSION", arch, ALPINE_SHA256[arch]),
+            Charsets.UTF_8,
         )
-        if (config.rootfsDir.exists()) config.rootfsDir.deleteRecursively()
-        if (!staging.renameTo(config.rootfsDir)) {
-            throw IOException("rootfs yerleşimi başarısız: ${staging.path}")
+        val stagingCheck = RootfsIntegrity.check(staging)
+        if (!stagingCheck.ok) {
+            staging.deleteRecursively()
+            throw IOException("rootfs yapısı doğrulanamadı: ${stagingCheck.detail}")
+        }
+        val previousCleaned = RootfsInstallTransaction.promote(config.rootfsDir, staging)
+        if (!previousCleaned) {
+            liveLogs.warning("sandbox", "Yeni rootfs kuruldu; önceki rootfs yedeği temizlenemedi")
         }
         tarball.delete()
         _state.value = InstallState.Installed
         Log.i(TAG, "sandbox kuruldu: ${config.rootfsDir.path}")
+        liveLogs.info("sandbox", "Alpine $ALPINE_VERSION rootfs kuruldu")
     }
 
     private fun downloadVerified(
@@ -165,12 +218,20 @@ class SandboxManager @Inject constructor(
         onProgress: (Int?) -> Unit,
     ) {
         val conn = URL(url).openConnection() as HttpURLConnection
+        var completed = false
         try {
             conn.connectTimeout = 15_000
             conn.readTimeout = 30_000
             conn.instanceFollowRedirects = true
+            val responseCode = conn.responseCode
+            if (responseCode !in 200..299) {
+                throw IOException(
+                    "rootfs HTTP indirme hatası: $responseCode " +
+                        (conn.responseMessage ?: "yanıt metni yok"),
+                )
+            }
             val total = conn.contentLengthLong.takeIf { it > 0 }
-            var digest = MessageDigest.getInstance("SHA-256")
+            val digest = MessageDigest.getInstance("SHA-256")
             var written = 0L
             conn.inputStream.use { input ->
                 dest.outputStream().use { out ->
@@ -193,19 +254,26 @@ class SandboxManager @Inject constructor(
                 }
             }
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            val byteEvidence = "HTTP=$responseCode bytes=$written content-length=${total ?: "bilinmiyor"}"
             if (expectedSha256 == null) {
                 // Pin verilmemiş (kullanıcı URL'i): TLS + kullanıcı sorumluluğu;
                 // uyarı günlüğü — sessiz güven YOK.
                 Log.w(TAG, "sha256 pini yok — doğrulama atlandı (url=$url)")
+                liveLogs.warning("distro", "SHA-256 pini yok; indirilen arşiv bütünlüğü doğrulanmadan kabul ediliyor")
+                liveLogs.warning("distro-download", "$byteEvidence SHA-256=pinsiz")
             } else if (!actual.equals(expectedSha256, ignoreCase = true)) {
-                dest.delete()
+                liveLogs.error("distro-download", "$byteEvidence SHA-256=uyuşmadı")
                 throw IOException(
-                    "Alpine rootfs sha256 uyuşmazlığı (kurulum REDDEDİLDİ): $actual",
+                    "rootfs sha256 uyuşmazlığı (kurulum REDDEDİLDİ): $actual",
                 )
+            } else {
+                liveLogs.info("distro-download", "$byteEvidence SHA-256=eşleşti")
             }
             onProgress(100)
+            completed = true
         } finally {
             conn.disconnect()
+            if (!completed) dest.delete()
         }
     }
 
@@ -222,55 +290,124 @@ class SandboxManager @Inject constructor(
         url: String?,
         sha256Hex: String?,
         localTar: File?,
-    ): kotlin.Result<Unit> = mutex.withLock {
-        try {
-            require(label.isNotBlank() && label.length <= 64) { "geçersiz dağıtım adı" }
-            require(!url.isNullOrBlank() || localTar != null) { "URL ya da yerel tar gerekli" }
-            require(localTar == null || url.isNullOrBlank()) { "URL ve yerel tar AYNI ANDA verilemez" }
-            _state.value = InstallState.Installing("hazırlanıyor ($label)", null)
-
-            val staging = File(config.rootfsDir.parentFile, "${config.rootfsDir.name}.staging")
-            if (staging.exists()) staging.deleteRecursively()
-
-            val tarball: File = if (localTar != null) {
-                require(localTar.isFile && localTar.length() > 0) { "yerel tar okunamıyor" }
-                if (localTar.length() > MAX_CUSTOM_DOWNLOAD_BYTES) {
-                    throw IOException("tar çok büyük (tavan $MAX_CUSTOM_DOWNLOAD_BYTES B)")
+    ): kotlin.Result<Unit> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            var stagingToClean: File? = null
+            var downloadedTar: File? = null
+            try {
+                require(label.isNotBlank() && label.length <= 64) { "geçersiz dağıtım adı" }
+                require(!url.isNullOrBlank() || localTar != null) { "URL ya da yerel tar gerekli" }
+                require(localTar == null || url.isNullOrBlank()) {
+                    "URL ve yerel tar AYNI ANDA verilemez"
                 }
-                localTar
-            } else {
-                File(context.cacheDir, "custom-rootfs.tar.gz").apply { delete() }.also {
+                logRecovery(RootfsInstallTransaction.recover(config.rootfsDir))
+                _state.value = InstallState.Installing("hazırlanıyor ($label)", null)
+
+                val staging = RootfsInstallTransaction.stagingPath(config.rootfsDir)
+                stagingToClean = staging
+                if (!RootfsInstallTransaction.clearStaging(config.rootfsDir)) {
+                    throw IOException("eski staging rootfs temizlenemedi: ${staging.path}")
+                }
+
+                val tarball: File = if (localTar != null) {
+                    require(localTar.isFile && localTar.length() > 0) { "yerel tar okunamıyor" }
+                    if (localTar.length() > MAX_CUSTOM_DOWNLOAD_BYTES) {
+                        throw IOException("tar çok büyük (tavan $MAX_CUSTOM_DOWNLOAD_BYTES B)")
+                    }
+                    liveLogs.warning(
+                        "distro-download",
+                        "Yerel rootfs arşivi bytes=${localTar.length()} SHA-256=pinsiz",
+                    )
+                    localTar
+                } else {
+                    val downloadFile = File(context.cacheDir, "custom-rootfs.archive").apply { delete() }
+                    downloadedTar = downloadFile
                     downloadVerified(
                         url = url!!,
                         expectedSha256 = sha256Hex?.takeIf { it.isNotBlank() },
-                        dest = it,
+                        dest = downloadFile,
                         maxBytes = MAX_CUSTOM_DOWNLOAD_BYTES,
                     ) { pct ->
                         _state.value = InstallState.Installing("indiriliyor ($label)", pct)
                     }
+                    downloadFile
                 }
-            }
 
-            _state.value = InstallState.Installing("açılıyor ($label)", null)
-            staging.mkdirs()
-            val skipped = SafeTar.extract(tarball.inputStream().buffered(), staging.toPath())
-            Log.i(TAG, "özel rootfs açıldı (atlanan=$skipped)")
+                _state.value = InstallState.Installing("açılıyor ($label)", null)
+                staging.mkdirs()
+                val skipped = tarball.inputStream().buffered().use { archive ->
+                    SafeTar.extract(archive, staging.toPath())
+                }
+                Log.i(TAG, "özel rootfs açıldı (atlanan=$skipped)")
 
-            File(staging, SandboxConfig.INSTALL_MARKER).writeText(
-                "custom=$label\n", Charsets.UTF_8,
-            )
-            if (config.rootfsDir.exists()) config.rootfsDir.deleteRecursively()
-            if (!staging.renameTo(config.rootfsDir)) {
-                throw IOException("rootfs yerleşimi başarısız: ${staging.path}")
+                val markerPath = File(staging, SandboxConfig.INSTALL_MARKER).toPath()
+                // Arşiv içindeki marker güvenilir değildir; varsa (symlink olsa
+                // bile hedefini izlemeyerek) sil ve yalnızca biz oluşturduktan
+                // sonra kurulum doğrulamasına geç.
+                Files.deleteIfExists(markerPath)
+                val wrapper = RootfsArchiveLayout.unwrapSingleRootfsDirectory(staging)
+                if (wrapper != null) {
+                    val safeWrapper = wrapper
+                        .filter { it.isLetterOrDigit() || it in "._-" }
+                        .take(80)
+                    liveLogs.info("distro", "Rootfs arşivinin tek üst dizini açıldı: $safeWrapper")
+                }
+                Files.deleteIfExists(markerPath)
+                Files.write(
+                    markerPath,
+                    RootfsIntegrity.markerLine("custom-$label", "custom", null)
+                        .toByteArray(Charsets.UTF_8),
+                    StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE,
+                    LinkOption.NOFOLLOW_LINKS,
+                )
+                val customCheck = RootfsIntegrity.check(staging)
+                if (!customCheck.ok) {
+                    staging.deleteRecursively()
+                    throw IOException("dağıtım yapısı doğrulanamadı: ${customCheck.detail}")
+                }
+                val previousCleaned = RootfsInstallTransaction.promote(config.rootfsDir, staging)
+                if (!previousCleaned) {
+                    liveLogs.warning("distro", "Yeni rootfs kuruldu; önceki rootfs yedeği temizlenemedi")
+                }
+                if (localTar == null) {
+                    tarball.delete()
+                    downloadedTar = null
+                }
+                _state.value = InstallState.Installed
+                Log.i(TAG, "dağıtım kuruldu: $label")
+                liveLogs.info("distro", "Dağıtım kuruldu: $label")
+                kotlin.Result.success(Unit)
+            } catch (t: Throwable) {
+                stagingToClean?.let { runCatching { it.deleteRecursively() } }
+                downloadedTar?.let { runCatching { it.delete() } }
+                if (t is CancellationException) {
+                    _state.value = if (runCatching { config.isInstalled() }.getOrDefault(false)) {
+                        InstallState.Installed
+                    } else {
+                        InstallState.NotInstalled
+                    }
+                    throw t
+                }
+                Log.e(TAG, "dağıtım kurulumu başarısız", t)
+                liveLogs.error("distro", "Dağıtım kurulumu başarısız: ${installFailureMessage(t)}", t)
+                _state.value = InstallState.Failed(installFailureMessage(t))
+                kotlin.Result.failure(t)
             }
-            if (localTar == null) tarball.delete()
-            _state.value = InstallState.Installed
-            Log.i(TAG, "dağıtım kuruldu: $label")
-            kotlin.Result.success(Unit)
-        } catch (t: Throwable) {
-            Log.e(TAG, "dağıtım kurulumu başarısız", t)
-            _state.value = InstallState.Failed(t.message ?: t.javaClass.simpleName)
-            kotlin.Result.failure(t)
+        }
+    }
+
+    private fun logRecovery(action: RootfsInstallTransaction.RecoveryAction) {
+        when (action) {
+            RootfsInstallTransaction.RecoveryAction.NONE -> Unit
+            RootfsInstallTransaction.RecoveryAction.RESTORED_PREVIOUS ->
+                liveLogs.warning("sandbox", "Kesilen rootfs değişimi kurtarıldı; önceki kurulum geri yüklendi")
+            RootfsInstallTransaction.RecoveryAction.PROMOTED_STAGING ->
+                liveLogs.warning("sandbox", "Yarım kalmış kurulumun doğrulanmış rootfs'i tamamlandı")
+            RootfsInstallTransaction.RecoveryAction.STALE_FILES_CLEANED ->
+                liveLogs.info("sandbox", "Yarım kalmış rootfs kurulum artıkları temizlendi")
+            RootfsInstallTransaction.RecoveryAction.CLEANUP_PENDING ->
+                liveLogs.warning("sandbox", "Rootfs kurulum artıkları tamamen temizlenemedi")
         }
     }
 

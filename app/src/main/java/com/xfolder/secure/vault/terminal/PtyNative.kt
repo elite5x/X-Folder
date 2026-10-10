@@ -55,6 +55,15 @@ object PtyNative {
 
     external fun nativePing(): Int
 
+    /** Çekirdeğin gerçek bellek sayfa boyutunu döndürür; hata için negatif errno. */
+    external fun nativeSystemPageSizeBytes(): Int
+
+    /**
+     * Kısa ömürlü test sürecinde TRACEME/PEEKDATA/POKEDATA yeteneğini denetler.
+     * 0 = geçti; 1 = PEEKDATA geçti ama önceki errno korunuyor; negatif = -errno.
+     */
+    external fun nativeProbePtrace(): Int
+
     /**
      * PTY üretir ve çocuğu başlatır (fork + execve, kabuk YOK).
      * @return master FD (≥0) ya da negatif `-errno`.

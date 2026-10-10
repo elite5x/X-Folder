@@ -8,7 +8,7 @@ package com.xfolder.secure.vault.tamper
  *
  * Şiddet:
  *  - fatal=true  → süreç müdahalesi (native SİL+ÇIK; strict derlemede).
- *  - fatal=false → degraded: kasa KİLİTLİ-kapalı (işlem engellenir),
+ *  - fatal=false → degraded: yalnız UYARI; kasa açık kalır (2026-09-22),
  *    süreç YAŞAR (kullanıcıya açıklama + çıkış yolu gösterilir).
  */
 enum class TamperFinding(

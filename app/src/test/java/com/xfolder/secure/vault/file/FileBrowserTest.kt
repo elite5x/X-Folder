@@ -42,7 +42,18 @@ class FileBrowserTest {
         assertEquals(VaultKind.TEXT, kindOf("t.txt", false))
         assertEquals(VaultKind.TEXT, kindOf("M.MD", false))
         assertEquals(VaultKind.IMAGE, kindOf("i.png", false))
+        assertEquals(VaultKind.ARCHIVE, kindOf("bundle.zip", false))
+        assertEquals(VaultKind.ARCHIVE, kindOf("application.apk", false))
         assertEquals(VaultKind.OTHER, kindOf("z.bin", false))
+    }
+
+    @Test
+    fun `kasa adi zaman damgasindan geri alinir ve uzanti korunur`() {
+        assertEquals(
+            "XFolder-debug-APK (1).zip",
+            vaultDisplayName("XFolder-debug-APK (1).zip-1791577723156.xvf1"),
+        )
+        assertEquals("readme.txt", vaultDisplayName("readme.txt.xvf1"))
     }
 
     @Test

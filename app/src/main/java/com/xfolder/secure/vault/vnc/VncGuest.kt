@@ -1,0 +1,88 @@
+package com.xfolder.secure.vault.vnc
+
+import com.xfolder.secure.vault.desktop.SandboxConfig
+import com.xfolder.secure.vault.virt.GuestPath
+import java.io.File
+
+/**
+ * Guest tarafı VNC sabitleri ve argv kurucuları (saf; JVM testli).
+ *
+ * MİMARİ (rootless, X11 köprüsü YOK):
+ *  - Guest'te `Xvnc` (TigerVNC, GPL-2.0) AYRI BİR SÜREÇTİR; APK'ya bağlanmaz.
+ *    Konuk X çekirdeği yalnız guest içinde kalır; uygulama X protokolü konuşmaz.
+ *  - RFB, guest'in UNIX soketinde (`-rfbunixpath`) sunulur. Host (APK), soketi
+ *    `rootfs/tmp/.xv-vnc/rfb.sock` üzerinden açar; TCP dinleyicisi KAPALIDIR
+ *    (`-rfbport -1`), X11 TCP dinleyicisi kapalıdır (`-nolisten tcp`).
+ *  - Kimlik doğrulama: yalnız None; soket uygulamanın özel dizininde (0600)
+ *    ve sandbox dışından erişilemez. Güvenlik sınırı PRoot + seccomp'tur.
+ *
+ * Paket kaynağı: Alpine 3.22 `community/tigervnc` (1.15.0, GPL-2.0-or-later).
+ */
+object VncGuest {
+    /** Xvnc görüntü numarası (guest içi). */
+    const val DISPLAY: String = ":1"
+
+    /** Guest'teki soket dizini ve dosyası (host: rootfs altında). */
+    const val GUEST_SOCKET_DIR: String = "/tmp/.xv-vnc"
+    const val GUEST_SOCKET: String = "$GUEST_SOCKET_DIR/rfb.sock"
+
+    /** sun_path sınırı (108 bayt, NUL dahil → 107 karakter). */
+    const val MAX_SOCKET_PATH_BYTES: Int = 107
+
+    /** Alpine dalı ve depo adresleri (rootfs sürümüyle AYNI dal olmalı). */
+    const val ALPINE_BRANCH: String = "v3.22"
+    const val ALPINE_MIRROR: String = "https://dl-cdn.alpinelinux.org/alpine"
+
+    /** Masaüstü için kurulacak paketler (bağımlılıklar apk tarafından çözülür). */
+    val PACKAGES: List<String> = listOf("tigervnc")
+
+    /** Varsayılan geometri ve sınırlar (istemci boyutu ile kırpılır). */
+    const val DEFAULT_WIDTH: Int = 1280
+    const val DEFAULT_HEIGHT: Int = 720
+
+    /** Geometriyi güvenli aralığa sıkıştırır (çok büyük çerçeve → bellek). */
+    fun clampGeometry(width: Int, height: Int): Pair<Int, Int> =
+        width.coerceIn(320, 2560) to height.coerceIn(240, 1600)
+
+    /**
+     * Alpine `/etc/apk/repositories` içeriği. Minirootfs yalnız `main` deposunu
+     * içerir; `tigervnc` `community` deposundadır.
+     */
+    fun repositoriesFile(branch: String = ALPINE_BRANCH): String =
+        "$ALPINE_MIRROR/$branch/main\n$ALPINE_MIRROR/$branch/community\n"
+
+    /**
+     * Xvnc argv'si (kabuksuz). Tüm seçenekler TigerVNC `Xvnc` tarafından tanınır:
+     * `-rfbunixpath/-rfbunixmode` (UNIX soketi RFB), `-rfbport -1` (TCP RFB kapalı),
+     * `-SecurityTypes None` (yalnız yerel soket), `-AlwaysShared`, `-nolisten tcp`.
+     */
+    fun xvncArgv(xvncPath: String, width: Int, height: Int): List<String> {
+        val (w, h) = clampGeometry(width, height)
+        return listOf(
+            xvncPath,
+            DISPLAY,
+            "-rfbport", "-1",
+            "-rfbunixpath", GUEST_SOCKET,
+            "-rfbunixmode", "0600",
+            "-SecurityTypes", "None",
+            "-AlwaysShared",
+            "-geometry", "${w}x$h",
+            "-depth", "24",
+            "-nolisten", "tcp",
+        )
+    }
+
+    /** Host tarafındaki soket dosyası (rootfs içinde; sembolik bağ çözümlü). */
+    fun hostSocket(config: SandboxConfig): File? =
+        GuestPath.resolve(config.rootfsDir, GUEST_SOCKET)
+
+    /** Soket yolu UNIX sınırına sığıyor mu? (sun_path uzunluğu.) */
+    fun socketPathFits(hostSocket: File): Boolean =
+        hostSocket.absolutePath.toByteArray(Charsets.UTF_8).size <= MAX_SOCKET_PATH_BYTES
+
+    /** Paket kurulum komutu (ağ GEREKİR; yalnız açık kullanıcı eyleminde). */
+    fun apkUpdateArgv(): List<String> = listOf("/sbin/apk", "update")
+
+    fun apkAddArgv(): List<String> =
+        listOf("/sbin/apk", "add", "--no-cache") + PACKAGES
+}

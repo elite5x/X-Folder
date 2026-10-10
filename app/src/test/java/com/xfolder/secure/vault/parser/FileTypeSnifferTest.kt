@@ -6,6 +6,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /** [FileTypeSniffer] birim testleri (saf mantık; CI `-x test` derlemeyi doğrular). */
 class FileTypeSnifferTest {
@@ -44,7 +47,7 @@ class FileTypeSnifferTest {
     private fun webp(w: Int = 3, h: Int = 2): ByteArray =
         "RIFF".toByteArray(Charsets.US_ASCII) + ByteArray(4) +
             "WEBP".toByteArray(Charsets.US_ASCII) +
-            "VP8X".toByteArray(Charsets.US_ASCII) + ByteArray(4) + ByteArray(3) +
+            "VP8X".toByteArray(Charsets.US_ASCII) + ByteArray(4) + ByteArray(4) +
             byteArrayOf((w - 1).toByte(), 0, 0, (h - 1).toByte(), 0, 0)
 
     @Test
@@ -85,6 +88,28 @@ class FileTypeSnifferTest {
             FileTypeSniffer.Kind.ZIP,
             FileTypeSniffer.sniff(byteArrayOf(0x50, 0x4B, 0x03, 0x04, 1, 2)).kind,
         )
+    }
+
+    @Test
+    fun `zip ve apk arşivinde güvenli ad listesi döner`() {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+            zip.write(byteArrayOf(1, 2, 3, 4))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("classes.dex"))
+            zip.write(byteArrayOf(5, 6, 7, 8))
+            zip.closeEntry()
+        }
+
+        val result = FileTypeSniffer.sniff(output.toByteArray())
+        assertEquals(FileTypeSniffer.Kind.ZIP, result.kind)
+        assertEquals("application/zip", result.mime)
+        assertTrue(ParserPolicy.isAllowed(result.mime))
+        val sample = result.textSample.orEmpty()
+        assertTrue(sample.contains("AndroidManifest.xml"))
+        assertTrue(sample.contains("classes.dex"))
+        assertTrue(sample.contains("çıkarılmadan"))
     }
 
     @Test

@@ -38,17 +38,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.xfolder.secure.ui.theme.XPalette
 import com.xfolder.secure.ui.theme.XSpace
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * X-Vault — SİSTEM DURUMU ekranı.
@@ -58,7 +66,7 @@ import kotlinx.coroutines.launch
  *  1. Sanallaştırma motoru: seçilen motor (pVM/pKVM veya PRoot), gerekçe,
  *     cihaz yetenekleri, "yeniden tara" eylemi.
  *  2. Önyükleme adımları: hangi adım düştü (anti-tamper, servis, …).
- *  3. Son çökme kaydı (varsa) — ham metin, kopyalanabilir.
+ *  3. X-Folder UID/PID ile filtrelenmiş gerçek Android logcat'i ve sınırlı olay tanılaması.
  *
  * Erişilebilirlik: durum renkleri TEK başına anlam taşımaz; her satırda
  * metin etiketi vardır.
@@ -67,11 +75,34 @@ import kotlinx.coroutines.launch
 fun SystemStatusScreen(
     vm: SystemStatusViewModel = hiltViewModel(),
     onOpenTerminal: () -> Unit = {},
+    screenshotsAllowed: Boolean = false,
+    onScreenshotsAllowedChange: (Boolean) -> Unit = {},
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val liveLogState by vm.liveLogState.collectAsStateWithLifecycle()
+    val appProcessLogState by vm.appProcessLogState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val clipboardManager = remember(context) {
+        context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    }
+    var liveLogText by remember { mutableStateOf("") }
+    var copiedLogs by remember { mutableStateOf(false) }
+    var copiedAppLogs by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.refresh() }
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                vm.refreshAppProcessLogs()
+                delay(5_000L)
+            }
+        }
+    }
+    LaunchedEffect(liveLogState.entries) {
+        liveLogText = withContext(Dispatchers.Default) { vm.displayLiveLogs() }
+    }
 
     Column(
         modifier = Modifier
@@ -94,6 +125,31 @@ fun SystemStatusScreen(
             color = XPalette.TextDim,
         )
 
+        StatusCard(title = "Ekran Görüntüsü (Deneysel)") {
+            Text(
+                "Hata ekranlarını paylaşmak için geçici olarak ekran yakalamaya izin ver. " +
+                    "Açıkken Terminal ve kasa içeriği de ekran görüntüsü/kaydına açıktır. " +
+                    "Uygulama süreci kapanınca koruma yeniden etkinleşir.",
+                style = MaterialTheme.typography.bodySmall,
+                color = XPalette.TextDim,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(XSpace.s),
+            ) {
+                Text(
+                    if (screenshotsAllowed) "Ekran yakalama izni açık" else "İzin kapalı (güvenli)",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (screenshotsAllowed) XPalette.Warning else XPalette.Text,
+                )
+                Switch(
+                    checked = screenshotsAllowed,
+                    onCheckedChange = onScreenshotsAllowedChange,
+                )
+            }
+        }
+
         // ── GÜVENLİ MOD bandı: son çökme ya da başlatma arızası varsa ──
         if (state.boot.lastCrash != null || state.boot.failed > 0) {
             Card(
@@ -112,7 +168,7 @@ fun SystemStatusScreen(
                     Text(
                         "Önceki çalıştırmada arıza kaydedildi (çıkmalar=${state.boot.failed}). " +
                             "Uygulama kasa-kapısıyla korunarak AÇIK: sırlar kilitli, " +
-                            "teşhis aşağıda. 'Kaydı temizle' ile sıfırlayabilirsiniz.",
+                            "teşhis aşağıda. Canlı kayıt kartındaki 'Temizle' ile sıfırlayabilirsiniz.",
                         style = MaterialTheme.typography.bodySmall,
                         color = XPalette.Text,
                     )
@@ -207,7 +263,148 @@ fun SystemStatusScreen(
             )
         }
 
-        // ── 3) Son çökme ─────────────────────────────────────────────
+        StatusCard(title = "X-Folder Gerçek Android Logcat'i") {
+            Text(
+                "Android'in gerçek logcat tamponu okunur; önce X-Folder UID'siyle tüm uygulama süreçleri " +
+                    "filtrelenir, gerekirse yalnız X-Folder PID'leri sorgulanır. OneUI veya başka uygulamaların " +
+                    "loglarını isteyen filtresiz bir komut çalıştırılmaz. Root/ADB gerekmez; satırlar kronolojiktir ve yeniler aşağıdadır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = XPalette.TextDim,
+            )
+            Text(
+                "Filtre: ${appProcessLogState.filterDescription.ifBlank { "hazırlanıyor" }} · " +
+                    "çalışan X-Folder PID'leri: ${appProcessLogState.runningPids.joinToString().ifBlank { "—" }} · " +
+                    "${appProcessLogState.lineCount} satır" +
+                    (if (appProcessLogState.truncated) " · eski satırlar boyut sınırında kesildi" else ""),
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
+            if (appProcessLogState.loading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (appProcessLogState.text.isBlank()) {
+                    Text("X-Folder süreç kayıtları okunuyor…", color = XPalette.TextDim)
+                }
+            }
+            appProcessLogState.error?.let { error ->
+                Text(error, style = MaterialTheme.typography.bodySmall, color = XPalette.Warning)
+            }
+            if (appProcessLogState.text.isBlank()) {
+                if (appProcessLogState.error == null && !appProcessLogState.loading) {
+                    Text("Bu tamponda X-Folder kaydı yok; yeni kayıtlar geldikçe otomatik yenilenir.", color = XPalette.TextDim)
+                }
+            } else {
+                Text(
+                    appProcessLogState.text,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = XPalette.Text,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 72.dp, max = 360.dp)
+                        .background(XPalette.Void)
+                        .verticalScroll(rememberScrollState())
+                        .padding(XSpace.s),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
+                OutlinedButton(
+                    enabled = !appProcessLogState.loading,
+                    onClick = {
+                        copiedAppLogs = false
+                        vm.refreshAppProcessLogs()
+                    },
+                ) { Text(if (appProcessLogState.loading) "Okunuyor…" else "Yenile") }
+                OutlinedButton(
+                    enabled = appProcessLogState.updatedAtEpochMs != null,
+                    onClick = {
+                        copiedAppLogs = false
+                        scope.launch {
+                            val text = withContext(Dispatchers.Default) { vm.exportAppProcessLogs() }
+                            copiedAppLogs = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    clipboardManager.setPrimaryClip(
+                                        android.content.ClipData.newPlainText("X-Folder Android logcat", text),
+                                    )
+                                }.isSuccess
+                            }
+                        }
+                    },
+                ) { Text(if (copiedAppLogs) "Kopyalandı" else "Uygulama Logcat'ini Kopyala") }
+            }
+            Text(
+                "Bu gerçek kayıtlar gizli bilgi içerebilir. Diske yazılmaz veya gönderilmez; panoya yalnızca " +
+                    "kopyalama düğmesine bastığında alınır.",
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
+        }
+
+        StatusCard(title = "X-Folder Seçilmiş Olay Tanılaması") {
+            Text(
+                "Açılış, güvenlik, güncelleme/dağıtım ve Terminal/PRoot için uygulamanın seçilmiş tanı olayları. " +
+                    "Gerçek Android logcat'i yukarıdaki karttadır; bu ayrı akış cihazda tutulur ve otomatik gönderilmez.",
+                style = MaterialTheme.typography.bodySmall,
+                color = XPalette.TextDim,
+            )
+            Text(
+                "${liveLogState.entries.size} kayıt · " +
+                    "${liveLogState.entries.count { it.level == com.xfolder.secure.boot.LiveLogLevel.ERROR }} hata · " +
+                    "en yeni üstte",
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
+            if (liveLogState.loading && liveLogState.entries.isEmpty()) {
+                Text("Önceki kayıtlar yükleniyor…", color = XPalette.TextDim)
+            } else if (liveLogText.isBlank()) {
+                Text("Henüz kayıt yok", color = XPalette.TextDim)
+            } else {
+                Text(
+                    liveLogText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = XPalette.Text,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 72.dp, max = 360.dp)
+                        .background(XPalette.Void)
+                        .verticalScroll(rememberScrollState())
+                        .padding(XSpace.s),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
+                OutlinedButton(
+                    enabled = liveLogState.entries.isNotEmpty(),
+                    onClick = {
+                        copiedLogs = false
+                        scope.launch {
+                            val text = withContext(Dispatchers.Default) { vm.exportLiveLogs() }
+                            copiedLogs = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    clipboardManager.setPrimaryClip(
+                                        android.content.ClipData.newPlainText("X-Folder tanılama kayıtları", text),
+                                    )
+                                }.isSuccess
+                            }
+                        }
+                    },
+                ) { Text(if (copiedLogs) "Kopyalandı" else "Olayları Kopyala") }
+                OutlinedButton(
+                    enabled = liveLogState.entries.isNotEmpty(),
+                    onClick = {
+                        vm.clearLiveLogs()
+                        copiedLogs = false
+                    },
+                ) { Text("Olayları Temizle") }
+            }
+            Text(
+                "Bu olay akışında en fazla son 200 kayıt kullanılır; gerçek logcat kartından ayrıdır.",
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
+        }
+
+        // ── Tek oturumluk PRoot syscall tanılaması ───────────────────
+        ProotTraceCard(vm)
+
+        // ── Geliştirici kabuğu ───────────────────────────────────────
         DevShellCard(vm)
 
         OtaCard(vm)
@@ -215,60 +412,6 @@ fun SystemStatusScreen(
         DistroCenterCard(vm)
 
         RecoveryCard(vm)
-
-        StatusCard(title = "Son Çökme Kaydı") {
-            val crash = state.boot.lastCrash
-            if (crash.isNullOrBlank()) {
-                Text(
-                    "kayıtlı çökme yok",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = XPalette.TextDim,
-                )
-            } else {
-                Text(
-                    crash,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = XPalette.Text,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
-                )
-                // Compose kuralı: LocalContext yalnızca @Composable bağlamında
-                // okunur; onClick lambda'sı composable DEĞİLDİR → buraya çıkar.
-                val shareCtx = androidx.compose.ui.platform.LocalContext.current
-                Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
-                    OutlinedButton(onClick = { vm.clearCrash() }) { Text("Kaydı temizle") }
-                    // Kullanıcı çökme kanıtını geliştiriciye iletebilsin
-                    // ("hâlâ çöküyor" teşhisi için kritik kanıt yolu).
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                val send = android.content.Intent(
-                                    android.content.Intent.ACTION_SEND,
-                                ).apply {
-                                    type = "text/plain"
-                                    putExtra(
-                                        android.content.Intent.EXTRA_SUBJECT,
-                                        "X-Vault çökme kaydı",
-                                    )
-                                    putExtra(
-                                        android.content.Intent.EXTRA_TEXT,
-                                        crash,
-                                    )
-                                }
-                                shareCtx.startActivity(
-                                    android.content.Intent.createChooser(
-                                        send,
-                                        "Çökme kaydını paylaş",
-                                    ),
-                                )
-                            }
-                        },
-                    ) { Text("Paylaş") }
-                }
-            }
-        }
     }
 }
 
@@ -495,6 +638,40 @@ private fun RecoveryPassphraseDialog(
 }
 
 
+/** PRoot syscall izi — kullanıcı opt-in'iyle yalnızca tek terminal oturumu. */
+@Composable
+private fun ProotTraceCard(vm: SystemStatusViewModel) {
+    val armed by vm.prootTraceNextSession.collectAsStateWithLifecycle()
+    StatusCard(title = "PRoot Syscall Tanılaması (tek oturum)") {
+        Text(
+            "Açıkken yalnızca bir sonraki Terminal oturumunda PRoot ayrıntılı izleme " +
+                "(-v 5) kullanılır ve istek oturum başlarken otomatik kapanır. Son syscall " +
+                "girişleri ile PRoot çevirisi sonrası register durumu, süreç hata/sinyalle " +
+                "sonlanırsa X-Folder seçilmiş olaylarına eklenir; ayrıntı terminalde de " +
+                "görünebilir. Sayısal syscall argümanları bellek adresleri içerebilir. Kayıt " +
+                "cihazda kalır, otomatik gönderilmez. X-Folder seccomp filtresi ve ağ " +
+                "kısıtları değişmez.",
+            style = MaterialTheme.typography.bodySmall,
+            color = XPalette.TextDim,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                if (armed) "Bir sonraki Terminal oturumu için izleme AÇIK" else "İzleme kapalı (önerilen)",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (armed) XPalette.Warning else XPalette.Success,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = armed,
+                onCheckedChange = vm::setProotTraceNextSession,
+            )
+        }
+    }
+}
+
 /** Geliştirici kabuğu (ağ) kartı — opt-in, varsayılan KAPALI. */
 @Composable
 private fun DevShellCard(vm: SystemStatusViewModel) {
@@ -524,44 +701,30 @@ private fun DevShellCard(vm: SystemStatusViewModel) {
 }
 
 
-/** OTA güncelleme denetimi kartı (profesyonel OTM1 hattının arayüzü). */
+/** OTA kartı: yerleşik imzalı kaynak; kullanıcı yalnızca denetler ve uygular. */
 @Composable
 private fun OtaCard(vm: SystemStatusViewModel) {
     val ota by vm.ota.collectAsStateWithLifecycle()
-    val savedOta = remember { vm.loadOtaUrls() }
-    var manifestUrl by remember { mutableStateOf(savedOta.first) }
-    var payloadUrl by remember { mutableStateOf(savedOta.second) }
 
-    StatusCard(title = "OTA Güncellemeleri (OTM1)") {
+    StatusCard(title = "Güncellemeler") {
         Text(
-            "Zarf imzalı OTM1: indir → imza doğrula → sürüm kararı. " +
-                "Denetleme yükü İNDİRMEZ; yükleme ayrı onayla yapılır.",
+            "Kaynak sabittir (GitHub Releases). İndeks Ed25519 ile doğrulanır; " +
+                "uygulama ve rootfs güncellemeleri ayrı doğrulanır ve yalnız onayınızla uygulanır.",
             style = MaterialTheme.typography.bodySmall,
             color = XPalette.TextDim,
         )
         Spacer(Modifier.height(XSpace.s))
-        OutlinedTextField(
-            value = manifestUrl,
-            onValueChange = { manifestUrl = it },
-            label = { Text("Zarf (manifest) URL'si") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = payloadUrl,
-            onValueChange = { payloadUrl = it },
-            label = { Text("Yük (payload) URL'si") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
         Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
             TextButton(
-                onClick = {
-                    vm.saveOtaUrls(manifestUrl, payloadUrl)
-                    vm.checkOta(manifestUrl, payloadUrl)
-                },
+                onClick = { vm.checkOta() },
                 enabled = !ota.busy,
             ) { Text("Güncellemeleri Denetle") }
+            if (ota.report != null) {
+                TextButton(
+                    onClick = { vm.applyOta() },
+                    enabled = !ota.busy,
+                ) { Text("Uygula") }
+            }
         }
         if (ota.busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -588,13 +751,16 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
     var url by remember { mutableStateOf(savedDistro.second) }
     var sha by remember { mutableStateOf(savedDistro.third) }
     var presetNote by remember { mutableStateOf<String?>(null) }
+    var selectedPreset by remember {
+        mutableStateOf<SystemStatusViewModel.DistroPreset?>(null)
+    }
 
     val tarPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         kotlin.runCatching {
-            val out = java.io.File(context.cacheDir, "picked-rootfs.tar.gz")
+            val out = java.io.File(context.cacheDir, "picked-rootfs.archive")
             context.contentResolver.openInputStream(uri)?.use { input ->
                 out.outputStream().use { output -> input.copyTo(output) }
             } ?: error("okunamadı")
@@ -606,66 +772,99 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
 
     StatusCard(title = "Dağıtım Merkezi (Güvenli PRoot)") {
         Text(
-            "Aktif rootfs'i değiştirir (atomik; Alpine otomatik-kurulumunu " +
-                "geçersiz kılar). gzip ve XZ (.tar.xz — Kali) desteklenir; " +
-                "toplam açma sınırı 2 GiB. Resmî arm64 rootfs'i OLMAYAN " +
-                "dağıtımlar (Linux Mint, Pardus, CachyOS) bu cihazda " +
-                "kullanılamaz — Debian/Ubuntu tabanı önerilir. Andronix vb. " +
-                "indirdiğin rootfs'i 'Cihazdan tar seç' ile kur; URL'yi " +
-                "Terminal'de wget ile indirip de seçebilirsin.",
+            "Aktif rootfs'i değiştirir. Kurulu rootfs, uygulamanın özel files/sandbox " +
+                "alanında kalıcıdır ve uygulamayı normal kapatmakla silinmez; ancak " +
+                "X-Vault AES-256-GCM kasasının içinde değildir; Kali `/root` ve `/home` " +
+                "dosyaları da şu anda otomatik şifrelenmez. Yalnızca Güvenli Depolamaya " +
+                "taşınan dosyalar AES-256-GCM ile korunur. Uygulama verisini temizlemek " +
+                "veya uygulamayı kaldırmak rootfs'i siler. gzip (.tar.gz), " +
+                "XZ (.tar.xz — Kali) ve düz tar desteklenir; toplam açma sınırı 2 GiB. " +
+                "Resmî arm64 rootfs'i OLMAYAN dağıtımlar (Linux Mint, Pardus, CachyOS) " +
+                "bu cihazda kullanılamaz — Debian/Ubuntu tabanı önerilir. Andronix vb. " +
+                "indirdiğin rootfs'i 'Cihazdan tar seç' ile kur; URL'yi Terminal'de " +
+                "wget ile indirip de seçebilirsin.",
             style = MaterialTheme.typography.bodySmall,
             color = XPalette.TextDim,
         )
         Spacer(Modifier.height(XSpace.s))
         OutlinedTextField(
             value = label,
-            onValueChange = { label = it },
+            onValueChange = {
+                label = it
+                selectedPreset = null
+                presetNote = null
+            },
             label = { Text("Dağıtım adı") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
             value = url,
-            onValueChange = { url = it },
-            label = { Text("rootfs tar.gz URL'si") },
+            onValueChange = {
+                url = it
+                selectedPreset = null
+                presetNote = null
+            },
+            label = { Text("rootfs arşiv URL'si (.tar.gz/.tar.xz/.tar)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
             value = sha,
-            onValueChange = { sha = it },
-            label = { Text("sha256 (önerilen; boş = atla)") },
+            onValueChange = {
+                sha = it
+                selectedPreset = null
+                presetNote = null
+            },
+            label = { Text("SHA-256 bütünlük pini (boş = doğrulama yok)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
-            // Hazır dağıtım kısayolları: dokun → alanları doldur.
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
-                items(presets) { pr ->
-                    TextButton(onClick = {
-                        label = pr.label.lowercase().replace(" ", "-")
-                        url = pr.url
-                        sha = pr.sha256 ?: ""
-                        presetNote = pr.note
-                    }) { Text(pr.label) }
+        // Preset listesi ayrı satırda tutulur. LazyRow'u indirme düğmesiyle
+        // aynı Row'a koymak, küçük ekranlarda LazyRow'un kalan genişliği
+        // tüketip eylem düğmesini ekran dışına itiyordu.
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(XSpace.s),
+        ) {
+            items(presets) { pr ->
+                TextButton(onClick = {
+                    label = pr.label.lowercase().replace(" ", "-")
+                    url = pr.url
+                    sha = pr.sha256 ?: ""
+                    presetNote = pr.note
+                    selectedPreset = pr
+                }) {
+                    Text(if (selectedPreset?.label == pr.label) "✓ ${pr.label}" else pr.label)
                 }
             }
-            TextButton(
-                onClick = {
-                    vm.saveDistro(label, url, sha)
-                    vm.installDistro(label, url, sha)
-                },
-                enabled = !distro.busy,
-            ) { Text("İndir ve Kur") }
-            TextButton(
-                onClick = {
-                    kotlin.runCatching {
-                        tarPicker.launch(arrayOf("*/*"))
-                    }
-                },
-                enabled = !distro.busy,
-            ) { Text("Cihazdan tar seç") }
         }
+        Button(
+            onClick = {
+                vm.saveDistro(label, url, sha)
+                vm.installDistro(label, url, sha)
+            },
+            enabled = !distro.busy && label.isNotBlank() && url.isNotBlank() &&
+                selectedPreset?.networkDownloadEnabled != false,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                if (selectedPreset?.networkDownloadEnabled == false) {
+                    "Arch için imza doğrulaması gerekli"
+                } else {
+                    "İndir ve Kur: ${selectedPreset?.label ?: label.ifBlank { "dağıtım" }}"
+                },
+            )
+        }
+        OutlinedButton(
+            onClick = {
+                kotlin.runCatching {
+                    tarPicker.launch(arrayOf("*/*"))
+                }
+            },
+            enabled = !distro.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Cihazdan rootfs arşivi seç") }
         presetNote?.let {
             Text(
                 "kaynak: $it",

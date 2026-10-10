@@ -21,7 +21,10 @@ __pycache__/
 # İmza anahtarı bilgileri (ASLA commit edilmez)
 keystore.properties
 
-# fetchProot gorevinin derleme-sirasinda indirdigi PRoot ikilileri
-# (resmi proot-me v5.3.0 release ikilileri; APK'ya jniLibs uzerinden girer,
-#  repoya commit lenmez - hash kaniti CI logunda)
+# buildPatchedProot gorevinin kaynaklardan derledigi PRoot ikilileri
+# (proot-me v5.3.0 sha256-pinned kaynak + ptrace errno yamasi; APK'ya
+#  jniLibs uzerinden girer, repoya commit edilmez - hash kaniti CI logunda)
 app/src/main/jniLibs/*/libproot.so
+
+# Derlenen PRoot yükleyicisi (buildProotLoader; vendor kaynağından üretilir).
+app/src/main/jniLibs/*/libproot-loader.so

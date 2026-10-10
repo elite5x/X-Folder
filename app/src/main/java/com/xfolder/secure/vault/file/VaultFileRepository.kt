@@ -1,15 +1,20 @@
 package com.xfolder.secure.vault.file
 
 import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import com.xfolder.secure.vault.crypto.VaultCrypto
 import com.xfolder.secure.vault.crypto.VaultException
+import com.xfolder.secure.vault.crypto.VaultFileFormat
 import com.xfolder.secure.vault.desktop.DesktopApp
 import com.xfolder.secure.vault.desktop.DesktopEntryParser
 import com.xfolder.secure.vault.desktop.GuiIconResolver
 import com.xfolder.secure.vault.desktop.SandboxConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +28,7 @@ enum class VaultKind {
     SCRIPT,
     TEXT,
     IMAGE,
+    ARCHIVE,
     OTHER,
 }
 
@@ -39,6 +45,7 @@ fun kindOf(name: String, isDir: Boolean): VaultKind {
             lower.endsWith(".cfg") || lower.endsWith(".ini") || lower.endsWith(".list") -> VaultKind.TEXT
         lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
             lower.endsWith(".webp") || lower.endsWith(".gif") || lower.endsWith(".bmp") -> VaultKind.IMAGE
+        lower.endsWith(".zip") || lower.endsWith(".apk") -> VaultKind.ARCHIVE
         else -> VaultKind.OTHER
     }
 }
@@ -162,6 +169,13 @@ internal fun peekXvf1PlainLen(prefix: ByteArray): Long? {
     return if (v < 0) null else v
 }
 
+/** Kasadaki zaman damgalı adın kullanıcıya gösterilecek özgün dosya adı. */
+internal fun vaultDisplayName(storedName: String): String {
+    val wrappedName = storedName.removeSuffix(".xvf1")
+    val original = wrappedName.replace(Regex("-\\d{13}$"), "")
+    return original.ifBlank { wrappedName.ifBlank { "dosya" } }
+}
+
 /** Liste satırı (ölümsüz). */
 data class VaultEntry(
     val name: String,
@@ -206,6 +220,7 @@ class VaultFileRepository @Inject constructor(
 
     companion object {
         const val MAX_IMPORT_BYTES: Long = 64L * 1024L * 1024L
+        const val MAX_EXPORT_BYTES: Long = MAX_IMPORT_BYTES
         const val MAX_VIEWER_BYTES: Long = 8L * 1024L * 1024L
         private const val MAX_LIST_ENTRIES = 2_000
         private const val HEADER_PEEK_BYTES = 16 * 1024
@@ -250,32 +265,244 @@ class VaultFileRepository @Inject constructor(
         childSandboxLocation(config, parent, name)
 
     /**
-     * Harici baytı şifreleyip kasaya alır.
-     * @throws VaultException kripto/sınır arızasında.
+     * Kaynak URI baytını AES-256-GCM ile şifreleyip doğrular; kaynak sağlayıcı
+     * silmeyi onaylarsa taşıma tamamlanır. Sağlayıcı silmeyi reddederse şifreli
+     * staging kopyası geri alınır; sonuç belirsizse olası veri kaybını önlemek
+     * için şifreli kopya korunur ve hata kullanıcıya bildirilir.
      */
     @Throws(VaultException::class)
-    suspend fun importToVault(displayName: String, bytes: ByteArray): VaultEntry =
-        withContext(Dispatchers.IO) {
-            if (bytes.size.toLong() > MAX_IMPORT_BYTES) {
-                throw VaultException(
-                    com.xfolder.secure.vault.crypto.VaultStatus.TOO_LARGE,
-                    "içe-aktarma sınırı aşıldı: ${bytes.size}",
-                )
+    suspend fun importToVault(
+        displayName: String,
+        bytes: ByteArray,
+        sourceUri: Uri,
+    ): VaultEntry = withContext(Dispatchers.IO) {
+        if (bytes.size.toLong() > MAX_IMPORT_BYTES) {
+            throw VaultException(
+                com.xfolder.secure.vault.crypto.VaultStatus.TOO_LARGE,
+                "içe-aktarma sınırı aşıldı: ${bytes.size}",
+            )
+        }
+        val safe = sanitizeFileName(displayName).ifEmpty { "dosya" }
+        val stored = "$safe-${System.currentTimeMillis()}-${java.util.UUID.randomUUID().toString().take(8)}.xvf1"
+        val blob = crypto.encrypt(bytes)
+        var dest: File? = null
+        var committed = false
+        try {
+            val dir = vaultDir
+            if ((!dir.isDirectory && !dir.mkdirs()) || !dir.isDirectory) {
+                throw IOException("Güvenli Depolama Kullanıcı Verileri dizini oluşturulamadı")
             }
-            val safe = sanitizeFileName(displayName).ifEmpty { "dosya" }
-            val stored = "$safe-${System.currentTimeMillis()}.xvf1"
-            val blob = crypto.encrypt(bytes)
-            val dir = vaultDir.apply { mkdirs() }
-            val dest = File(dir, stored)
-            dest.writeBytes(blob)
+            val encryptedFile = File(dir, stored)
+            dest = encryptedFile
+            if (!encryptedFile.createNewFile()) throw IOException("şifreli kasa dosyası oluşturulamadı")
+            encryptedFile.outputStream().use { output ->
+                output.write(blob)
+                output.flush()
+            }
+            val storedBlob = encryptedFile.readBytes()
+            try {
+                if (!encryptedBlobMatches(storedBlob, bytes)) {
+                    throw IOException("şifreli kopya doğrulanamadı; kaynak dosya değiştirilmedi")
+                }
+            } finally {
+                storedBlob.fill(0)
+            }
+
+            when (VaultMoveTransaction.finishImport(encryptedFile) { deleteExternalSource(sourceUri) }) {
+                VaultMoveTransaction.ImportOutcome.MOVED -> committed = true
+                VaultMoveTransaction.ImportOutcome.SOURCE_REMAINS ->
+                    throw IOException(
+                        "kaynak sağlayıcı silmeyi reddetti; taşıma geri alındı ve kaynak yerinde kaldı",
+                    )
+                VaultMoveTransaction.ImportOutcome.OUTCOME_UNCERTAIN -> {
+                    committed = true
+                    throw IOException(
+                        "kaynak silme sonucu belirsiz; veri kaybını önlemek için şifreli kopya kasada " +
+                            "korundu ($stored); kaynakta kopya kalıp kalmadığını denetleyin",
+                    )
+                }
+            }
             VaultEntry(
                 name = stored,
                 location = BrowserLocation.Vault,
                 isDir = false,
                 size = blob.size.toLong(),
                 kind = VaultKind.ENCRYPTED,
-                extra = "açık ${formatSize(bytes.size.toLong())}",
+                extra = "AES-256-GCM · ${formatSize(bytes.size.toLong())}",
             )
+        } finally {
+            blob.fill(0)
+            if (!committed) dest?.let { runCatching { it.delete() } }
+        }
+    }
+
+    private fun deleteExternalSource(uri: Uri): Boolean =
+        if (DocumentsContract.isDocumentUri(context, uri)) {
+            DocumentsContract.deleteDocument(context.contentResolver, uri)
+        } else {
+            context.contentResolver.delete(uri, null, null) > 0
+        }
+
+    /** GCM doğrulaması + uzunluk/hash eşitliğiyle saklanan payload'u denetler. */
+    private fun encryptedBlobMatches(blob: ByteArray, plain: ByteArray): Boolean {
+        return try {
+            val header = VaultFileFormat.parseHeader(blob)
+            if (header.plainLen != plain.size.toLong()) return false
+            val expected = MessageDigest.getInstance("SHA-256").digest(plain)
+            crypto.decryptToRam(blob, keyAlias = header.keyAlias).use { ram ->
+                if (ram.sizeBytes != plain.size.toLong()) return false
+                val actual = ram.openInputStream().use { input ->
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    val buffer = ByteArray(32 * 1024)
+                    try {
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                        }
+                        digest.digest()
+                    } finally {
+                        buffer.fill(0)
+                    }
+                }
+                MessageDigest.isEqual(expected, actual)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Kasa girdisini, kullanıcının SAF ile seçtiği hedefe düz biçimde dışa
+     * aktarır. Açık veri yalnızca mühürlü memfd ve akış tamponlarında bulunur;
+     * uygulama kendi özel dizinine hiçbir zaman plaintext yazmaz.
+     */
+    suspend fun exportVaultFile(entry: VaultEntry, destination: Uri): String =
+        withContext(Dispatchers.IO) {
+            require(entry.location is BrowserLocation.Vault && !entry.isDir) {
+                "yalnızca kasa dosyaları dışa aktarılabilir"
+            }
+            requireValidStoredName(entry.name)
+            val source = vaultFileOf(entry)
+            if (!source.isFile || source.length() > MAX_EXPORT_BYTES + 8192L) {
+                throw IOException("kasa dosyası yok veya dışa aktarma sınırını aşıyor")
+            }
+            if (destination.scheme != "content") {
+                throw IOException("belge seçici geçerli bir hedef döndürmedi")
+            }
+
+            val blob = source.readBytes()
+            try {
+                crypto.decryptToRam(blob).use { ram ->
+                    if (ram.sizeBytes > MAX_EXPORT_BYTES) {
+                        throw IOException(
+                            "dışa aktarma sınırı aşıldı (${formatSize(MAX_EXPORT_BYTES)})",
+                        )
+                    }
+                    val output = context.contentResolver.openOutputStream(destination, "wt")
+                        ?: throw IOException("hedef dosya yazmaya açılamadı")
+                    try {
+                        output.use { out ->
+                            val buffer = ByteArray(64 * 1024)
+                            try {
+                                ram.openInputStream().use { input ->
+                                    var written = 0L
+                                    while (written < ram.sizeBytes) {
+                                        val n = input.read(
+                                            buffer,
+                                            0,
+                                            minOf(buffer.size.toLong(), ram.sizeBytes - written).toInt(),
+                                        )
+                                        if (n < 0) {
+                                            throw IOException("çözülmüş dosya eksik okundu")
+                                        }
+                                        out.write(buffer, 0, n)
+                                        written += n
+                                    }
+                                    if (input.read() != -1) {
+                                        throw IOException("çözülmüş dosya beklenenden uzun")
+                                    }
+                                }
+                            } finally {
+                                buffer.fill(0)
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        runCatching { context.contentResolver.delete(destination, null, null) }
+                        throw t
+                    }
+                    val displayName = vaultDisplayName(entry.name)
+                    if (!source.delete()) {
+                        val destinationRemoved = runCatching {
+                            context.contentResolver.delete(destination, null, null) > 0
+                        }.getOrDefault(false)
+                        val rollback = if (destinationRemoved) {
+                            "dış kopya geri alındı; şifreli kasa kopyası korundu"
+                        } else {
+                            "dış kopya oluşturuldu ve şifreli kasa kopyası korundu; iki konumu da denetleyin"
+                        }
+                        throw IOException("dışa aktarma tamamlandı ancak kasa kopyası silinemedi; $rollback")
+                    }
+                    displayName
+                }
+            } finally {
+                blob.fill(0)
+            }
+        }
+
+    /**
+     * Dosya yöneticisindeki dışa aktarma eylemi: Kasa girdisi çözülür, Sandbox
+     * girdisi ise rootfs hapsedilmesini koruyarak ham dosyadan akıtılır.
+     */
+    suspend fun exportFile(entry: VaultEntry, destination: Uri): String =
+        when (entry.location) {
+            is BrowserLocation.Vault -> exportVaultFile(entry, destination)
+            is BrowserLocation.Sandbox -> exportSandboxFile(entry, destination)
+        }
+
+    private suspend fun exportSandboxFile(entry: VaultEntry, destination: Uri): String =
+        withContext(Dispatchers.IO) {
+            val location = entry.location as? BrowserLocation.Sandbox
+                ?: throw IOException("Sandbox konumu gerekli")
+            if (entry.isDir) throw IOException("dizin dışa aktarılamaz")
+            if (destination.scheme != "content") {
+                throw IOException("belge seçici geçerli bir hedef döndürmedi")
+            }
+            val source = confinedGuestFile(location.guestPath, entry.name)
+                ?: throw IOException("Sandbox dosyası yok veya güvenli yol dışında")
+            val expected = source.length()
+            if (expected < 0 || expected > MAX_EXPORT_BYTES) {
+                throw IOException("dışa aktarma sınırı aşıldı (${formatSize(MAX_EXPORT_BYTES)})")
+            }
+            val output = context.contentResolver.openOutputStream(destination, "wt")
+                ?: throw IOException("hedef dosya yazmaya açılamadı")
+            val buffer = ByteArray(64 * 1024)
+            try {
+                output.use { out ->
+                    source.inputStream().use { input ->
+                        var written = 0L
+                        while (written < expected) {
+                            val n = input.read(
+                                buffer,
+                                0,
+                                minOf(buffer.size.toLong(), expected - written).toInt(),
+                            )
+                            if (n < 0) throw IOException("Sandbox dosyası eksik okundu")
+                            out.write(buffer, 0, n)
+                            written += n
+                        }
+                        if (input.read() != -1) {
+                            throw IOException("Sandbox dosyası kopyalanırken değişti")
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                runCatching { context.contentResolver.delete(destination, null, null) }
+                throw t
+            } finally {
+                buffer.fill(0)
+            }
+            sanitizeFileName(entry.name).ifBlank { "dosya" }
         }
 
     /**
@@ -411,7 +638,7 @@ class VaultFileRepository @Inject constructor(
             }
             val blob = f.readBytes()
             crypto.decryptToRam(blob).use { ram ->
-                val display = entry.name.removeSuffix(".xvf1")
+                val display = vaultDisplayName(entry.name)
                 val kind = kindOf(display, false)
                 readRamCapped(ram, display, kind)
             }

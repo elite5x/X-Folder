@@ -1,6 +1,7 @@
 package com.xfolder.secure.vault.ota
 
 import android.content.Context
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.xfolder.secure.BuildConfig
@@ -9,27 +10,30 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * X-Vault OTA — güvenli güncelleme orkestratörü.
+ * X-Vault OTA — "Güncellemeleri Denetle" orkestratörü (rapor §10.2).
  *
- * Boru hattı (her adım fail-closed):
- *  1. Zarfı indir (≤ 64 KiB) → [NativeOta.nativeVerifyManifest] ile
- *     İMZA DOĞRULA (ağ verisine körü körüne güvenilmez).
- *  2. Kayıtlı sürümle karşılaştır: eşit → [Result.AlreadyCurrent];
- *     küçük → [OtaStatus.ROLLBACK] ile REDDET (yük indirilmez bile).
- *  3. Yükü indir (zarftaki boyutla BİREBİR eşleşmeli).
- *  4. [NativeOta.nativeVerifyAndStage]: imza → politika → tek-geçiş
- *     özet+kopya → seal'li RAM FD'si.
- *  5. [OtaApplier]: atomik yayın + yeniden-özet.
- *  6. [OtaStateStore]: sürüm commit (dosyadan SONRA — sıralama kritik).
+ * Kullanıcı yalnızca denetimi başlatır. Kaynak SABİTTİR
+ * ([BuildConfig.OTA_INDEX_URL], GitHub Releases); kullanıcı URL giremez.
  *
- * İmza, taşıma güvenliğinden (TLS) BAĞIMSIZDIR: https zorunludur
- * (derinlemesine savunma) ancak güvenlik çapası Ed25519'dur.
+ * Denetim ([checkUpdates]), her adımda fail-closed:
+ *  1. index.json + index.sig indirilir (tavanlı; yalnız https).
+ *  2. [NativeOta.nativeVerifyIndex]: Ed25519 (üretim anchor'ı). JSON, bu
+ *     doğrulamadan ÖNCE hiçbir şekilde yorumlanmaz.
+ *  3. [OtaIndexParser] ile sıkı ayrıştırma.
+ *  4. [OtaPolicy.checkIndexFreshness]: dondurma/geri sarma/tazelik. Sürüm
+ *     çapası yalnız İLERİ commit edilir.
+ *  5. Karar: uygulama (daha yeni APK) ve payload (mimari + daha yeni + min-app).
+ *
+ * Uygulama ayrı çağrılır: [applyPayload] (her yük zarfıyla İKİNCİ kez imza
+ * doğrulanır ve zarf, İMZALI indeks girdisiyle çapraz kontrol edilir) ve
+ * [downloadApk] (SHA-256 + boyut; kurulum [ApkInstaller] ile kullanıcı onayıyla).
  */
 @Singleton
 class OtaManager @Inject constructor(
@@ -41,16 +45,20 @@ class OtaManager @Inject constructor(
     companion object {
         private const val TAG = "XVault:OTA"
         const val MAX_MANIFEST_BYTES: Long = 64L * 1024L
-        const val MAX_PAYLOAD_BYTES: Long = 256L * 1024L * 1024L
+        const val MAX_PAYLOAD_BYTES: Long = OtaIndexParser.MAX_PAYLOAD_BYTES
+        private const val CONNECT_TIMEOUT_MS = 15_000
+        private const val READ_TIMEOUT_MS = 60_000
         private const val USER_AGENT = "XVault-OTA/1.0"
+        private const val INDEX_FILE = "/index.json"
     }
 
     enum class Stage {
+        DOWNLOAD_INDEX,
         DOWNLOAD_MANIFEST,
-        CHECK_VERSION,
         DOWNLOAD_PAYLOAD,
         VERIFY_STAGE,
         APPLY,
+        DOWNLOAD_APK,
         DONE,
     }
 
@@ -59,110 +67,111 @@ class OtaManager @Inject constructor(
         fun onProgress(stage: Stage, bytesDone: Long, bytesTotal: Long)
     }
 
-    data class UpdateSpec(
-        /** OTM1 zarf URL'si (https:// veya test için file://). */
-        val manifestUrl: String,
-        /** Ham yük URL'si (https:// veya test için file://). */
-        val payloadUrl: String,
-        /** Hedef kısıtı (null = zarftaki hedefe güven + FS doğrulaması). */
-        val expectedTarget: String? = null,
-        val connectTimeoutMs: Int = 15_000,
-        val readTimeoutMs: Int = 60_000,
-    )
-
     sealed interface Result {
         data class Applied(val info: OtaManifestInfo, val activeFile: File) : Result
         data class AlreadyCurrent(val currentVersion: Int, val info: OtaManifestInfo) : Result
     }
 
     // ─────────────────────────────────────────────
-    //  Üst düzey API
+    //  Denetim
     // ─────────────────────────────────────────────
 
-    /** Yalnız-zarf denetimi sonucu (yük indirilmez). */
-    sealed interface CheckResult {
-        data class UpToDate(val currentVersion: Int, val info: OtaManifestInfo) : CheckResult
-        data class Available(val info: OtaManifestInfo) : CheckResult
-    }
-
     /**
-     * "Güncellemeleri Denetle": OTM1 zarfını indirip imzayı doğrular ve
-     * sürüm kararını RAPORLAR — yük İNDİRİLMEZ/uygulanmaz (kullanıcı onarı
-     * update() ile verir).
+     * "Güncellemeleri Denetle": imzalı indeksi indirir, doğrular ve kararı
+     * RAPORLAR. Hiçbir yük/APK indirilmez veya uygulanmaz.
      */
     @Throws(OtaException::class)
-    suspend fun check(
-        spec: UpdateSpec,
+    suspend fun checkUpdates(
         appVersionCode: Int = BuildConfig.VERSION_CODE,
-    ): CheckResult = withContext(Dispatchers.IO) {
+        abi: String? = primaryAbi(),
+        nowEpochSec: Long = System.currentTimeMillis() / 1000,
+        indexUrl: String = BuildConfig.OTA_INDEX_URL,
+    ): OtaCheckReport = withContext(Dispatchers.IO) {
         require(appVersionCode >= 0) { "negatif sürüm" }
-        validateSpec(spec)
-        val manifest = downloadBytes(
-            spec.manifestUrl, MAX_MANIFEST_BYTES, spec, null, Stage.DOWNLOAD_MANIFEST,
+        NativeOta.ensureInitialized()
+        requireScheme(indexUrl, "indeks")
+        val sigUrl = siblingSigUrl(indexUrl)
+        requireScheme(sigUrl, "indeks imzası")
+
+        val indexBytes = downloadBytes(
+            indexUrl, OtaIndexParser.MAX_INDEX_BYTES.toLong(), Stage.DOWNLOAD_INDEX, null,
         )
-        val info = NativeOta.nativeVerifyManifest(manifest)
-            ?: throw OtaException(OtaStatus.GENERIC, "zarf doğrulama null döndü")
-        applier.resolveTarget(info.target)
-        if (spec.expectedTarget != null && spec.expectedTarget != info.target) {
-            throw OtaException(
-                OtaStatus.BAD_ARG,
-                "hedef uyuşmazlığı: beklenen=${spec.expectedTarget}, zarf=${info.target}",
-            )
-        }
-        val current = stateStore.getVersion(info.target)
-        if (info.packageVersion <= current) {
-            CheckResult.UpToDate(current, info)
-        } else {
-            CheckResult.Available(info)
-        }
+        val sigBytes = downloadBytes(
+            sigUrl, OtaIndexParser.MAX_SIG_BYTES.toLong(), Stage.DOWNLOAD_INDEX, null,
+        )
+
+        // Önce imza; ayrıştırma yalnız doğrulanmış baytlar üzerinde.
+        NativeOta.nativeVerifyIndex(indexBytes, sigBytes)
+        val index = OtaIndexParser.parse(indexBytes)
+
+        val storedSeq = stateStore.getIndexSeq()
+        OtaPolicy.checkIndexFreshness(index, storedSeq, nowEpochSec)
+        if (index.seq > storedSeq) stateStore.setIndexSeq(index.seq)
+
+        val report = OtaCheckReport(
+            seq = index.seq,
+            issuedAt = index.issuedAt,
+            currentAppVersionCode = appVersionCode,
+            indexAppVersionCode = index.app.versionCode,
+            appUpdate = OtaPolicy.appUpdate(index, appVersionCode),
+            payloadUpdates = OtaPolicy.payloadUpdates(index, abi, appVersionCode) { target ->
+                stateStore.getVersion(target)
+            },
+        )
+        Log.i(TAG, "denetim: seq=${report.seq} app=${report.appUpdate?.versionCode} " +
+            "payload=${report.payloadUpdates.size}")
+        report
     }
 
+    // ─────────────────────────────────────────────
+    //  Uygulama: payload (rootfs)
+    // ─────────────────────────────────────────────
+
     /**
-     * Tek çağrıda güvenli güncelleme: indir → doğrula → uygula → kaydet.
-     * @param appVersionCode çalışan uygulama sürümü (min-app kontrolü).
-     * @param nowEpochSec freshness referansı (varsayılan: cihaz saati).
-     *
-     * NOT: [Listener] geri-çağrıları IO iş parçacığında yapılır (hızlı dönün).
-     * Aynı hedefe eşzamanlı iki `update` çağrısı yapmayın: evreleme dizini
-     * paylaşılır; çakışma fail-closed `IO` hatası üretir (sessiz bozulma yok).
+     * Denetimde bulunan bir payload'ı indirir, zarfıyla doğrular, atomik uygular
+     * ve sürümünü kaydeder.
      */
     @Throws(OtaException::class)
-    suspend fun update(
-        spec: UpdateSpec,
+    suspend fun applyPayload(
+        update: OtaPayloadUpdate,
         appVersionCode: Int = BuildConfig.VERSION_CODE,
         nowEpochSec: Long = System.currentTimeMillis() / 1000,
         listener: Listener? = null,
     ): Result = withContext(Dispatchers.IO) {
         NativeOta.ensureInitialized()
-        validateSpec(spec)
+        requireScheme(update.envelopeUrl, "zarf")
+        requireScheme(update.payloadUrl, "yük")
+        if (update.payloadSize < 0 || update.payloadSize > MAX_PAYLOAD_BYTES) {
+            throw OtaException(OtaStatus.TOO_LARGE, "yük boyutu: ${update.payloadSize}")
+        }
         if (appVersionCode < 0 || nowEpochSec < 0) {
             throw OtaException(OtaStatus.BAD_ARG, "negatif sürüm/zaman")
         }
 
         val stagingRoot = File(appContext.filesDir, "ota/staging").apply { mkdirs() }
-        // Her koşulda evre-dışı artık bırakma (finally'de kök temizliği).
         try {
-            // 1) Zarf indir + imza doğrula (yükten ÖNCE).
+            // 1) Zarf: imza (native) + İMZALI indeks girdisiyle çapraz kontrol.
             listener?.onStage(Stage.DOWNLOAD_MANIFEST)
             val manifest = downloadBytes(
-                spec.manifestUrl, MAX_MANIFEST_BYTES, spec, listener,
-                Stage.DOWNLOAD_MANIFEST,
+                update.envelopeUrl, MAX_MANIFEST_BYTES, Stage.DOWNLOAD_MANIFEST, listener,
             )
             val info = NativeOta.nativeVerifyManifest(manifest)
                 ?: throw OtaException(OtaStatus.GENERIC, "zarf doğrulama null döndü")
-            Log.i(TAG, "zarf doğrulandı: $info")
-
-            // Hedef adı FS-güvenli mi? (native ASCII kontrolü + yol geçişi yok.)
-            applier.resolveTarget(info.target)
-            if (spec.expectedTarget != null && spec.expectedTarget != info.target) {
+            if (info.target != update.target ||
+                info.packageVersion != update.packageVersion ||
+                info.minAppVersion != update.minAppVersion ||
+                info.payloadSize != update.payloadSize ||
+                info.sha256Hex() != update.payloadSha256Hex
+            ) {
                 throw OtaException(
-                    OtaStatus.BAD_ARG,
-                    "hedef uyuşmazlığı: beklenen=${spec.expectedTarget}, zarf=${info.target}",
+                    OtaStatus.MALFORMED,
+                    "zarf ile indeks girdisi uyuşmuyor (${update.target})",
                 )
             }
+            applier.resolveTarget(info.target)
 
             // 2) Sürüm kararı (yükü indirmeden).
-            listener?.onStage(Stage.CHECK_VERSION)
+            listener?.onStage(Stage.DOWNLOAD_PAYLOAD)
             val current = stateStore.getVersion(info.target)
             if (info.packageVersion < current) {
                 throw OtaException(
@@ -176,14 +185,11 @@ class OtaManager @Inject constructor(
             }
 
             // 3) Yük indir (zarftaki boyutla birebir).
-            if (info.payloadSize < 0 || info.payloadSize > MAX_PAYLOAD_BYTES) {
-                throw OtaException(OtaStatus.TOO_LARGE, "yük boyutu: ${info.payloadSize}")
-            }
             val targetDir = File(stagingRoot, sanitizeDirName(info.target)).apply { mkdirs() }
             val payloadFile = File(targetDir, "payload.bin")
-            listener?.onStage(Stage.DOWNLOAD_PAYLOAD)
             downloadToFile(
-                spec.payloadUrl, payloadFile, info.payloadSize, spec, listener,
+                update.payloadUrl, payloadFile, info.payloadSize,
+                Stage.DOWNLOAD_PAYLOAD, listener,
             )
 
             // 4) Doğrula + seal'li RAM'e aşamala.
@@ -197,14 +203,11 @@ class OtaManager @Inject constructor(
                     current,
                     appVersionCode,
                     nowEpochSec,
-                    spec.expectedTarget,
+                    info.target,
                 )
             }
             if (stagedFd < 0) {
-                throw OtaException(
-                    -stagedFd,
-                    "aşamalama başarısız: ${OtaStatus.messageFor(-stagedFd)}",
-                )
+                throw OtaException(-stagedFd, "aşamalama başarısız: ${OtaStatus.messageFor(-stagedFd)}")
             }
             val staged = try {
                 ParcelFileDescriptor.adoptFd(stagedFd)
@@ -224,15 +227,53 @@ class OtaManager @Inject constructor(
                 )
             }
 
-            // 6) Sürüm commit (dosyadan SONRA — sıralama kritik, bkz. depo notu).
+            // 6) Sürüm commit (dosyadan SONRA — sıralama kritik).
             stateStore.setApplied(info.target, info.packageVersion, info.sha256Hex())
 
             listener?.onStage(Stage.DONE)
-            Log.i(TAG, "güncelleme uygulandı: ${info.target} v${info.packageVersion}")
+            Log.i(TAG, "payload uygulandı: ${info.target} v${info.packageVersion}")
             Result.Applied(info, activeFile)
         } finally {
             runCatching { stagingRoot.deleteRecursively() }
         }
+    }
+
+    // ─────────────────────────────────────────────
+    //  Uygulama: APK
+    // ─────────────────────────────────────────────
+
+    /**
+     * Yeni APK'yı indirir; boyutu ve SHA-256'sı indeksle birebir eşleşmezse
+     * siler. Dönen dosya [ApkInstaller.install] ile kullanıcı onayına sunulur.
+     */
+    @Throws(OtaException::class)
+    suspend fun downloadApk(
+        app: OtaAppUpdate,
+        listener: Listener? = null,
+    ): File = withContext(Dispatchers.IO) {
+        NativeOta.ensureInitialized()
+        requireScheme(app.apkUrl, "apk")
+        if (app.apkSize < 1 || app.apkSize > OtaIndexParser.MAX_APK_BYTES) {
+            throw OtaException(OtaStatus.TOO_LARGE, "apk boyutu: ${app.apkSize}")
+        }
+        val dir = File(appContext.cacheDir, "ota/apk").apply { mkdirs() }
+        dir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+        val part = File(dir, "XFolder-${app.versionName}.apk.part")
+        val dest = File(dir, "XFolder-${app.versionName}.apk")
+
+        listener?.onStage(Stage.DOWNLOAD_APK)
+        downloadToFile(app.apkUrl, part, app.apkSize, Stage.DOWNLOAD_APK, listener)
+        val actual = sha256Hex(part)
+        if (actual != app.apkSha256Hex) {
+            runCatching { part.delete() }
+            throw OtaException(OtaStatus.HASH_MISMATCH, "apk sha256 uyuşmuyor")
+        }
+        if (!part.renameTo(dest)) {
+            runCatching { part.delete() }
+            throw OtaException(OtaStatus.IO, "apk yeniden adlandırılamadı")
+        }
+        listener?.onStage(Stage.DONE)
+        dest
     }
 
     /** Hedefin kayıtlı sürümü (0 = hiç kurulmamış). */
@@ -240,27 +281,30 @@ class OtaManager @Inject constructor(
     fun currentVersion(target: String): Int = stateStore.getVersion(target)
 
     // ─────────────────────────────────────────────
-    //  İndirme (tavanlı, şema-kısıtlı)
+    //  Yardımcılar (URL, indirme, özet)
     // ─────────────────────────────────────────────
 
+    private fun primaryAbi(): String? = Build.SUPPORTED_ABIS.firstOrNull()
+
+    /** index.json → index.sig (aynı sürüm dizini). */
     @Throws(OtaException::class)
-    private fun validateSpec(spec: UpdateSpec) {
-        validateScheme(spec.manifestUrl, "manifest")
-        validateScheme(spec.payloadUrl, "payload")
-        if (spec.connectTimeoutMs <= 0 || spec.readTimeoutMs <= 0) {
-            throw OtaException(OtaStatus.BAD_ARG, "geçersiz zaman aşımı")
+    private fun siblingSigUrl(indexUrl: String): String {
+        if (!indexUrl.endsWith(INDEX_FILE)) {
+            throw OtaException(OtaStatus.BAD_ARG, "indeks URL'si $INDEX_FILE ile bitmeli")
         }
+        return indexUrl.removeSuffix("index.json") + "index.sig"
     }
 
+    /** https zorunlu; file:// yalnızca debug derlemede (çevrimdışı test). */
     @Throws(OtaException::class)
-    private fun validateScheme(url: String, what: String) {
+    private fun requireScheme(url: String, what: String) {
         val scheme = try {
             URL(url).protocol.lowercase()
         } catch (e: Exception) {
-            throw OtaException(OtaStatus.BAD_ARG, "hatalı $what URL'si: $url", e)
+            throw OtaException(OtaStatus.BAD_ARG, "hatalı $what URL'si", e)
         }
-        // https = üretim; file = çevrimdışı/test kurulumları.
-        if (scheme != "https" && scheme != "file") {
+        val allowed = scheme == "https" || (BuildConfig.DEBUG && scheme == "file")
+        if (!allowed) {
             throw OtaException(OtaStatus.BAD_ARG, "$what için yasak şema: $scheme")
         }
     }
@@ -269,12 +313,11 @@ class OtaManager @Inject constructor(
     private fun downloadBytes(
         url: String,
         cap: Long,
-        spec: UpdateSpec,
-        listener: Listener?,
         stage: Stage,
+        listener: Listener?,
     ): ByteArray {
         val out = java.io.ByteArrayOutputStream()
-        downloadToStream(url, spec) { input, total ->
+        downloadToStream(url) { input, _ ->
             val buf = ByteArray(16 * 1024)
             var done = 0L
             while (true) {
@@ -285,7 +328,7 @@ class OtaManager @Inject constructor(
                     throw OtaException(OtaStatus.TOO_LARGE, "indirme tavanı aşıldı ($url)")
                 }
                 out.write(buf, 0, n)
-                listener?.onProgress(stage, done, total)
+                listener?.onProgress(stage, done, -1L)
             }
         }
         return out.toByteArray()
@@ -296,15 +339,13 @@ class OtaManager @Inject constructor(
         url: String,
         dest: File,
         exactSize: Long,
-        spec: UpdateSpec,
+        stage: Stage,
         listener: Listener?,
     ) {
-        if (exactSize > MAX_PAYLOAD_BYTES) {
-            throw OtaException(OtaStatus.TOO_LARGE, "yük çok büyük: $exactSize")
-        }
+        if (exactSize < 0) throw OtaException(OtaStatus.BAD_ARG, "negatif boyut")
         try {
             FileOutputStream(dest).use { output ->
-                downloadToStream(url, spec) { input, total ->
+                downloadToStream(url) { input, total ->
                     val buf = ByteArray(64 * 1024)
                     var done = 0L
                     while (true) {
@@ -318,16 +359,13 @@ class OtaManager @Inject constructor(
                             )
                         }
                         output.write(buf, 0, n)
-                        listener?.onProgress(Stage.DOWNLOAD_PAYLOAD, done, exactSize)
+                        listener?.onProgress(stage, done, exactSize)
                     }
                     if (done != exactSize) {
-                        throw OtaException(
-                            OtaStatus.NETWORK,
-                            "kesik yük ($done != $exactSize)",
-                        )
+                        throw OtaException(OtaStatus.NETWORK, "kesik yük ($done != $exactSize)")
                     }
                     if (total >= 0 && total != exactSize) {
-                        Log.w(TAG, "Content-Length ($total) zarfla ($exactSize) uyuşmuyor")
+                        Log.w(TAG, "Content-Length ($total) beklenenle ($exactSize) uyuşmuyor")
                     }
                 }
                 output.fd.sync()
@@ -337,7 +375,7 @@ class OtaManager @Inject constructor(
             throw e
         } catch (e: Exception) {
             runCatching { dest.delete() }
-            throw OtaException(OtaStatus.NETWORK, "yük indirilemedi: ${e.message}", e)
+            throw OtaException(OtaStatus.NETWORK, "indirilemedi: ${e.message}", e)
         }
         if (dest.length() != exactSize) {
             runCatching { dest.delete() }
@@ -345,26 +383,23 @@ class OtaManager @Inject constructor(
         }
     }
 
-    /**
-     * Bağlantı açar ve gövde akışını verir. total = Content-Length (-1 bilinmiyor).
-     * file:// ve https:// desteklenir.
-     */
+    /** Bağlantı açar ve gövde akışını verir. total = Content-Length (-1 bilinmiyor). */
     @Throws(OtaException::class)
     private fun downloadToStream(
         url: String,
-        spec: UpdateSpec,
         consume: (input: java.io.InputStream, total: Long) -> Unit,
     ) {
         try {
             val conn = URL(url).openConnection()
-            conn.connectTimeout = spec.connectTimeoutMs
-            conn.readTimeout = spec.readTimeoutMs
+            conn.connectTimeout = CONNECT_TIMEOUT_MS
+            conn.readTimeout = READ_TIMEOUT_MS
             conn.setRequestProperty("User-Agent", USER_AGENT)
             conn.connect()
             if (conn is HttpURLConnection) {
                 val code = conn.responseCode
                 if (code != HttpURLConnection.HTTP_OK) {
-                    throw OtaException(OtaStatus.NETWORK, "HTTP $code ($url)")
+                    conn.disconnect()
+                    throw OtaException(OtaStatus.NETWORK, "HTTP $code")
                 }
             }
             val total = try {
@@ -382,8 +417,21 @@ class OtaManager @Inject constructor(
         } catch (e: OtaException) {
             throw e
         } catch (e: Exception) {
-            throw OtaException(OtaStatus.NETWORK, "indirilemedi ($url): ${e.message}", e)
+            throw OtaException(OtaStatus.NETWORK, "indirilemedi: ${e.message}", e)
         }
+    }
+
+    private fun sha256Hex(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     /** Evreleme alt-dizini için ek FS sertleştirme (hedef zaten doğrulanır). */
@@ -392,8 +440,6 @@ class OtaManager @Inject constructor(
 
     /** Adopt başarısızlığında ham FD'yi native kapatır (aynı .so). */
     private fun NativeOtaFallbackClose(fd: Int) {
-        // NativeOta'da close yok; Modül 1 close'u aynı FD tablosunda çalışır
-        // (aynı modül → internal erişilebilir).
         com.xfolder.secure.vault.crypto.NativeVault.nativeCloseFd(fd)
     }
 }

@@ -1,21 +1,90 @@
 name: Build XFolder Android
 
-on: [push]
+# Push/PR derlemesi ANAHTAR GEREKTİRMEZ. Yayın imzası ve OTA özel anahtarı
+# yalnızca release.yml'de (korumalı "release" ortamı, etiket) kullanılır.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Seccomp host regresyon testi
+        # Ağ/x32/i386 engelleri gerçek çekirdekte doğrulanır (rapor #7).
+        run: bash scripts/seccomp_host/run.sh
+
+      - name: OTA host testi (RFC 8032, OTM1, imzalı index)
+        # Monocypher RFC uyumlu Ed25519 + Python imzalayıcı ↔ C++ doğrulayıcı.
+        run: bash scripts/ota_host_test/run.sh
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
-      - name: Build with Gradle
-        run: gradle assembleRelease
-      - name: Upload APK
+
+      - name: PRoot çapraz-derleme araçları (amd64, arm64, armhf)
+        # Tracer kaynak kodu derlenir; process_vm_* seccomp reddi sonrası
+        # PTRACE_PEEKDATA errno düzeltmesi APK ikilisine dâhil olur.
+        shell: bash
+        run: sudo bash scripts/install_proot_build_deps.sh 2>&1 | tee proot-deps.log
+
+      - name: PRoot bağımlılık hata özeti
+        if: failure()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("proot-deps.log")
+          if not path.exists():
+              tail = "Bağımlılık günlüğü oluşturulmadı."
+          else:
+              tail = "\n".join(path.read_text(errors="replace").splitlines()[-30:])
+          message = tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print(f"::error title=PRoot dependency install::{message[:10000]}")
+          PY
+
+      - name: Birim testleri
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon testDebugUnitTest 2>&1 | tee gradle-unit.log
+
+      - name: Test sonuçlarını annotation olarak yayınla
+        # Başarısızlık ayrıntıları check-run annotation'ı olarak da kalır.
+        if: always()
+        run: >-
+          python3 scripts/ci_annotate.py
+          --results app/build/test-results/testDebugUnitTest
+          --log gradle-unit.log
+
+      - name: Debug APK derle
+        # Debug derlemesi anahtar gerektirmez; yayın kapısı (gradle) dışındadır.
+        # Günlük annotation için kaydedilir (NDK/CMake/loader hataları görünür olsun).
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon assembleDebug 2>&1 | tee gradle-apk.log
+
+      - name: APK derleme hatalarını annotation olarak yayınla
+        if: always()
+        run: >-
+          python3 scripts/ci_annotate.py
+          --results app/build/test-results/testDebugUnitTest
+          --log gradle-apk.log
+
+      - name: Debug APK artefaktı
         uses: actions/upload-artifact@v4
         with:
-          name: XFolder-APK
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          name: XFolder-debug-APK
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

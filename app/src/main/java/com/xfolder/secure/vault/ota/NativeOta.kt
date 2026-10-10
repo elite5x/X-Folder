@@ -100,6 +100,14 @@ internal object NativeOta {
     @Throws(OtaException::class)
     external fun nativeHashFd(fd: Int, expectedLen: Long): ByteArray?
 
+    /**
+     * İmzalı sürüm indeksini doğrular (index.json + index.sig; üretim anchor'ı).
+     * Başarı: normal dönüş. Hata: [OtaException] (SIG_INVALID, KEY_UNKNOWN, MALFORMED…).
+     * Çağıran, AYNI [index] dizisini ayrıştırmalıdır (doğrulamadan sonra kopya yok).
+     */
+    @Throws(OtaException::class)
+    external fun nativeVerifyIndex(index: ByteArray, sig: ByteArray)
+
     /** Sürüm/derleme bilgisi (teşhis amaçlı). */
     external fun nativeOtaVersion(): String
 }

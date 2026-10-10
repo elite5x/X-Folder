@@ -1,5 +1,3 @@
-import java.net.HttpURLConnection
-import java.net.URL
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -67,10 +65,49 @@ val hasReleaseSigning: Boolean = signingProp("RELEASE_STORE_FILE") != null
 /** AOSP platform imza anahtarı verildi mi? (yalnızca `system` varyantı) */
 val hasPlatformSigning: Boolean = signingProp("PLATFORM_STORE_FILE") != null
 
+/**
+ * YAYIN KAPISI (fail-closed, rapor #3 / §10.3): release görevleri yalnızca
+ * imza anahtarı VE üretim OTA anchor'ı mevcutsa çalışır.
+ */
+gradle.taskGraph.whenReady {
+    val releaseRequested = allTasks.any { t ->
+        t.name.contains("Release") &&
+            listOf("assemble", "bundle", "package", "install").any { t.name.startsWith(it) }
+    }
+    if (releaseRequested) {
+        val missing = mutableListOf<String>()
+        if (!hasReleaseSigning) {
+            missing += "RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD"
+        }
+        if (!rootProject.file("app/src/main/cpp/keys/ota_release_anchor.h").exists()) {
+            missing += "app/src/main/cpp/keys/ota_release_anchor.h (üretim OTA anahtarı)"
+        }
+        if (missing.isNotEmpty()) {
+            throw GradleException("YAYIN DERLEMESİ DURDURULDU — eksik: " + missing.joinToString("; "))
+        }
+    }
+}
+
+/**
+ * Sürüm kaynağı (tek doğruluk noktası). Faz 3 kararı:
+ *   versionName = MAJOR.MINOR.PATCH
+ *   versionCode = MAJOR*10000 + MINOR*100 + PATCH   (1.0.0 = 10000)
+ * versionCode monoton artmak ZORUNDADIR: OTA anti-rollback buna dayanır.
+ */
+val xfVersionMajor = 1
+val xfVersionMinor = 1
+val xfVersionPatch = 0
+require(xfVersionMinor in 0..99 && xfVersionPatch in 0..99) {
+    "versionCode şeması: MINOR ve PATCH 0..99 aralığında olmalı"
+}
+val xfVersionName = "$xfVersionMajor.$xfVersionMinor.$xfVersionPatch"
+val xfVersionCode = xfVersionMajor * 10000 + xfVersionMinor * 100 + xfVersionPatch
+
 android {
     namespace   = "com.xfolder.secure"
     // Compose-BOM 2026.06.01 + Hilt 2.60 AAR zeminleri (36 yetmedi) → 37.
-    // targetSdk 34'te kalır (çalışma-zamanı davranışı değişmez).
+    // targetSdk 36 (Faz 3 kararı: sideload dağıtımında da güncel API hedefi).
+    // Edge-to-edge ve arka plan kısıtı davranışları CİHAZ TESTİNDE doğrulanmalı.
     compileSdk  = 37
     // X-Vault Modül 1: libxvault (C++20 NDK çekirdeği) için sabit NDK.
     ndkVersion  = "26.1.10909125"
@@ -91,9 +128,9 @@ android {
     defaultConfig {
         applicationId   = "com.xfolder.secure"
         minSdk          = 26  // Android 8.0+ (StrongBox API min gereksinimi)
-        targetSdk       = 34
-        versionCode     = 2
-        versionName     = "1.1.0"
+        targetSdk       = 36
+        versionCode     = xfVersionCode
+        versionName     = xfVersionName
 
         // Başlatıcı (activity-alias) varsayılan olarak ETKİN → uygulama
         // menüde görünür ve açılabilir. `system` varyantında kapatılır
@@ -120,6 +157,12 @@ android {
             (project.findProperty("xvaultTamperExitOnFatal") as? String)
                 ?.toBooleanStrictOrNull() ?: false
         buildConfigField("boolean", "TAMPER_EXIT_ON_FATAL", tamperExitOnFatal.toString())
+        // Faz 3 (OtaCheck): sabit yayın kanalı. Kullanıcı URL giremez.
+        buildConfigField(
+            "String",
+            "OTA_INDEX_URL",
+            "\"https://github.com/a23521745-hub/X-Folder/releases/latest/download/index.json\"",
+        )
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++20")
@@ -197,13 +240,15 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // KURULABİLİRLİK: release artık İMZALI üretilir. Özel anahtar
-            // verilmediyse debug anahtarına düşülür (APK yine kurulabilir;
-            // üretim için keystore.properties verin).
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("vaultRelease")
-            } else {
-                signingConfigs.getByName("debug")
+            // YAYIN İMZASI (Faz 3, rapor #3): release HER ZAMAN vaultRelease ile
+            // imzalanır. Anahtar yoksa aşağıdaki görev kapısı derlemeyi durdurur;
+            // debug anahtarına SESSİZ düşüş yoktur.
+            signingConfig = signingConfigs.getByName("vaultRelease")
+            externalNativeBuild {
+                cmake {
+                    // Üretim OTA trust anchor'ı zorunlu (CMake FATAL_ERROR aksi hâlde).
+                    arguments += listOf("-DXV_RELEASE_BUILD=ON")
+                }
             }
             buildConfigField("boolean", "IS_SYSTEM_APP", "true")
             buildConfigField("String", "DB_SCHEMA_VERSION", "\"1\"")
@@ -501,96 +546,155 @@ val aliasLegacyReleaseApk = tasks.register("aliasLegacyReleaseApk") {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-//  PROOT — İzole Alan motoru (derleme-zamanı indirme, sha256 pini)
+//  PROOT — İzole Alan motoru (kaynak derlemesi, SHA-256 kaynak pini)
 //
-//  proot ikilisi APK'ya jniLibs/<abi>/libproot.so olarak girer →
-//  nativeLibraryDir'e çıkar → targetSdk 30+ altında filesDir'den
-//  execve YASAK olduğu için yürütülebilir TEK kullanıcı dizini budur.
-//  Kaynak: RESMİ proot-me/proot v5.3.0 release varlıkları (GitHub).
-//  Pin: aşağıdaki PROOT_SHA256 haritası. İlk derlemede hash'ler log'a
-//  yazılır (XVAULT_PROOT_EVIDENCE); SONRAKİ commit'te sabitlenir.
-//  Uyuşmazlık → derleme KIRILIR (fail-closed).
+//  PRoot 5.3.0'ın bulk-memory fallback'lerinde PTRACE_PEEKDATA'dan önce
+//  errno'yu temizlemediği bilinen bir upstream kusurdur (v5.5.0 changelog).
+//  process_vm_readv/writev seccomp nedeniyle reddedilince, errno'yu koruyan
+//  libc'lerde geçerli ptrace sonucu sahte -EFAULT sayılabilir. Kaynak yaması
+//  bunu her PEEKDATA öncesi sıfırlar; seccomp politikası değişmez. Tracer
+//  APK'ya jniLibs/<abi>/libproot.so olarak girer ve nativeLibraryDir'den
+//  çalışır (targetSdk 30+ exec kuralı).
 // ═══════════════════════════════════════════════════════════════════
-val prootVersion = "5.3.0"
-val prootAssetArch = mapOf(
-    "arm64-v8a" to "aarch64",
-    "armeabi-v7a" to "arm",
-    "x86_64" to "x86_64",
-)
-// abi → sha256 (hex). Boş = henüz sabitlenmedi (log'dan alınır).
-val prootSha256 = mapOf<String, String>(
-    // Resmî proot-me/proot v5.3.0 release varlıkları — CI log kanıtından
-    // sabitlendi (run 35691439075; XVAULT_PROOT_EVIDENCE satırları).
-    "arm64-v8a" to "fa10b1a7818c2f5b1dcb5834450570c368c9ecf66d31521509621b95c4538a45",
-    "armeabi-v7a" to "bf186a37c7a19621e5bf3cfdf6bce54bfa2e220f91eb7196318e699ac174cc69",
-    "x86_64" to "d1eb20cb201e6df08d707023efb000623ff7c10d6574839d7bb42d0adba6b4da",
-)
+val prootSourceVersion = "5.3.0"
+val prootAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val prootOutDir = File(projectDir, "src/main/jniLibs")
+val prootBuildScript = rootProject.file("scripts/build_patched_proot.sh")
+val prootErrnoPatch = File(
+    projectDir,
+    "src/main/cpp/third_party/proot-patches/proot-v$prootSourceVersion-peek-errno.patch",
+)
 
-val fetchProot by tasks.registering {
-    outputs.files(prootAssetArch.keys.map { File(prootOutDir, "$it/libproot.so") })
+val buildPatchedProot by tasks.registering {
+    inputs.file(prootBuildScript)
+    inputs.file(prootErrnoPatch)
+    inputs.property("prootSourceVersion", prootSourceVersion)
+    inputs.property(
+        "prootSourceSha256",
+        "7a6438129520d6ee69b271b878dcd00fca2cdf18dbb64826b46a86056c5b3420",
+    )
+    outputs.files(prootAbis.map { File(prootOutDir, "$it/libproot.so") })
     doLast {
-        val outRoot: File = prootOutDir
-        prootAssetArch.forEach { (abi, assetArch) ->
-            val outDir = File(outRoot, abi)
-            val outFile = File(outDir, "libproot.so")
-            if (outFile.isFile && outFile.length() in 300_000L..8_000_000L) {
-                return@forEach // önbellek geçerli
-            }
-            outDir.mkdirs()
-            val url = "https://github.com/proot-me/proot/releases/download/" +
-                "v$prootVersion/proot-v$prootVersion-$assetArch-static"
-            println("XVAULT_PROOT_EVIDENCE indiriliyor abi=$abi url=$url")
-            val conn = URL(url).openConnection() as HttpURLConnection
-            try {
-                conn.connectTimeout = 20_000
-                conn.readTimeout = 60_000
-                conn.instanceFollowRedirects = true
-                conn.inputStream.use { input ->
-                    outFile.outputStream().use { input.copyTo(it) }
-                }
-            } finally {
-                conn.disconnect()
-            }
-            val len = outFile.length()
-            if (len !in 300_000L..8_000_000L) {
-                throw GradleException("proot boyut şüpheli: abi=$abi size=$len")
-            }
-            val head = outFile.inputStream().use { f ->
-                val b = ByteArray(4)
-                f.readNBytes(b, 0, 4)
-                b
-            }
-            if (head[0] != 0x7f.toByte() || head[1] != 'E'.code.toByte() ||
-                head[2] != 'L'.code.toByte() || head[3] != 'F'.code.toByte()
-            ) {
-                throw GradleException("proot ELF değil: abi=$abi")
-            }
-            val md = MessageDigest.getInstance("SHA-256")
-            outFile.inputStream().use { f ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val r = f.read(buf)
-                    if (r < 0) break
-                    md.update(buf, 0, r)
-                }
-            }
-            val hex = md.digest().joinToString("") { b: Byte -> "%02x".format(b) }
-            println("XVAULT_PROOT_EVIDENCE abi=$abi size=$len sha256=$hex")
-            val expected = prootSha256[abi]
-            if (!expected.isNullOrEmpty() && !hex.equals(expected, ignoreCase = true)) {
-                throw GradleException(
-                    "proot sha256 UYUŞMAZLIĞI: abi=$abi beklenen=$expected gerçek=$hex",
-                )
-            }
+        val workDir = File(projectDir, "build/proot-source-build")
+        val process = ProcessBuilder(
+            "bash",
+            prootBuildScript.absolutePath,
+            prootOutDir.absolutePath,
+            workDir.absolutePath,
+        ).directory(rootProject.projectDir).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val exitCode = process.waitFor()
+        if (output.isNotBlank()) println(output.trimEnd())
+        if (exitCode != 0) {
+            throw GradleException(
+                "PRoot $prootSourceVersion kaynak derlemesi başarısız (exit=$exitCode). " +
+                    "Gerekli host/cross derleyicilerini, libtalloc-dev ve uthash-dev paketlerini denetleyin.",
+            )
         }
     }
 }
 
-// jniLib birleştirme görevleri indirmeden önce ikiliyi bekler (tüm varyantlar).
+// ═══════════════════════════════════════════════════════════════════
+//  PROOT LOADER — konuk yükleyicisi (NDK clang ile derlenir)
+//  Kaynak: third_party/proot-loader (PRoot v5.3.0, GPL-2.0; VENDOR.md).
+//  Çıktı: jniLibs/<abi>/libproot-loader.so → nativeLibraryDir (yürütülebilir).
+//  PROOT_LOADER bu dosyayı gösterir; PRoot onu /tmp'ye yazmayı denemez.
+//  Hata → derleme KIRILIR (fail-closed; yükleyicisiz terminal çalışmaz).
+// ═══════════════════════════════════════════════════════════════════
+val prootLoaderSrcDir = File(projectDir, "src/main/cpp/third_party/proot-loader/src")
+val prootLoaderNdkApi = 26 // minSdk ile aynı
+val prootLoaderNdkVersion = "26.1.10909125" // ndkVersion ile aynı (build.gradle üstünde)
+// abi → (clang hedef öneki, PRoot arch.h LOADER_ADDRESS)
+val prootLoaderTargets = mapOf(
+    "arm64-v8a" to ("aarch64-linux-android" to "0x2000000000"),
+    "armeabi-v7a" to ("armv7a-linux-androideabi" to "0x10000000"),
+    "x86_64" to ("x86_64-linux-android" to "0x600000000000"),
+)
+
+fun resolveNdkRootForLoader(): File? {
+    System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotBlank() }?.let { p ->
+        val f = File(p)
+        if (File(f, "toolchains/llvm/prebuilt").isDirectory) return f
+    }
+    val localProps = Properties()
+    rootProject.file("local.properties").takeIf { it.exists() }?.let { lp ->
+        lp.inputStream().use { localProps.load(it) }
+    }
+    val sdk = System.getenv("ANDROID_HOME")
+        ?: System.getenv("ANDROID_SDK_ROOT")
+        ?: localProps.getProperty("sdk.dir")
+    if (sdk != null) {
+        val f = File(sdk, "ndk/$prootLoaderNdkVersion")
+        if (File(f, "toolchains/llvm/prebuilt").isDirectory) return f
+    }
+    return null
+}
+
+fun runLoaderTool(cmd: List<String>) {
+    val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+    val text = p.inputStream.bufferedReader().readText()
+    val rc = p.waitFor()
+    if (rc != 0) throw GradleException("komut başarısız (rc=$rc): ${cmd.first()}\n$text")
+}
+
+val buildProotLoader by tasks.registering {
+    inputs.dir(prootLoaderSrcDir)
+    outputs.files(prootLoaderTargets.keys.map { File(prootOutDir, "$it/libproot-loader.so") })
+    doLast {
+        val ndk = resolveNdkRootForLoader() ?: throw GradleException(
+            "PRoot loader için NDK bulunamadı (ANDROID_NDK_HOME veya SDK/ndk/$prootLoaderNdkVersion)",
+        )
+        val hostTag = if (System.getProperty("os.name").lowercase().contains("mac")) {
+            "darwin-x86_64"
+        } else {
+            "linux-x86_64"
+        }
+        val bin = File(ndk, "toolchains/llvm/prebuilt/$hostTag/bin")
+        val workDir = File(projectDir, "build/proot-loader").apply { mkdirs() }
+        val src = prootLoaderSrcDir.absolutePath
+        for ((abi, target) in prootLoaderTargets) {
+            val (triple, address) = target
+            val cc = File(bin, "$triple$prootLoaderNdkApi-clang").absolutePath
+            val objC = File(workDir, "$abi-loader.o").absolutePath
+            val objS = File(workDir, "$abi-assembly.o").absolutePath
+            val out = File(prootOutDir, "$abi/libproot-loader.so")
+            out.parentFile.mkdirs()
+            runLoaderTool(
+                listOf(
+                    cc, "-O2", "-fPIC", "-ffreestanding", "-fno-stack-protector",
+                    "-I", src, "-c", "$src/loader/loader.c", "-o", objC,
+                ),
+            )
+            runLoaderTool(listOf(cc, "-fPIC", "-I", src, "-c", "$src/loader/assembly.S", "-o", objS))
+            runLoaderTool(
+                listOf(
+                    cc, "-static", "-nostdlib",
+                    "-Wl,--build-id=none,-Ttext=$address,-z,noexecstack",
+                    "-o", out.absolutePath, objC, objS,
+                ),
+            )
+            val strip = File(bin, "llvm-strip")
+            if (strip.isFile) runLoaderTool(listOf(strip.absolutePath, "--strip-unneeded", out.absolutePath))
+            val bytes = out.readBytes()
+            val isElf = bytes.size > 4 && bytes[0] == 0x7f.toByte() &&
+                bytes[1] == 'E'.code.toByte() && bytes[2] == 'L'.code.toByte() &&
+                bytes[3] == 'F'.code.toByte()
+            // Alt sınır yalnız "boş/bozuk" çıktıyı yakalar: ayıklanmış 32-bit ARM
+            // yükleyicisi 8 KB'nin altında olabilir (x86_64 ana makine: 8872 B).
+            if (!isElf || bytes.size !in 2_000..4_000_000) {
+                throw GradleException("proot-loader geçersiz çıktı: abi=$abi size=${bytes.size}")
+            }
+            val hex = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+            println("XVAULT_LOADER_EVIDENCE abi=$abi size=${bytes.size} sha256=$hex")
+        }
+    }
+}
+
+// jniLib birleştirme görevleri kaynak-tracer derlemesini bekler (tüm varyantlar).
 tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("JniLibFolders")) {
-        dependsOn(fetchProot)
+        dependsOn(buildPatchedProot, buildProotLoader)
     }
 }
 

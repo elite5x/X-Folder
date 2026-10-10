@@ -1,6 +1,8 @@
 package com.xfolder.secure.vault.terminal
 
+import com.xfolder.secure.vault.desktop.GuestCommand
 import com.xfolder.secure.vault.desktop.SandboxConfig
+import com.xfolder.secure.vault.desktop.SandboxRuntime
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -18,108 +20,18 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/**
- * Üretilecek kabuk tanımı (argv + ortam + çalışma dizini).
- * Kabuk YOKTUR: [argv] doğrudan `execve` edilir.
- */
-data class ShellSpec(
-    val argv: List<String>,
-    val env: Map<String, String>,
-    val cwd: String,
-)
+/** Terminal kabuk tanımı (argv + ortam + çalışma dizini); kabuk YOKTUR. */
+typealias ShellSpec = GuestCommand
 
 /**
- * Sandbox kabuk-kurucusu (saf mantık — JVM testiyle doğrulanır).
- *
- *  - proot-distro kipi: `login <dağıtım> --bind …` (komutsuz →
- *    etkileşimli kabuk).
- *  - Doğrudan kip: `proot -r … -w / -b … /bin/bash --login`.
- *
- * @param extraBinds X11 soketi gibi ek bağlamalar (varsa).
- * @return yanlış-yapılandırmada null (örn. proot ikilisi yok).
+ * Terminal kabuk kurucusu. Asıl sözleşme [SandboxRuntime] içindedir: tek
+ * PRoot kipi (`-0`, PROOT_LOADER, PROOT_TMP_DIR, seccomp bayrakları).
+ * @return ön koşul eksikse null (neden için [SandboxRuntime.preflight]).
  */
 fun defaultShellSpec(
     config: SandboxConfig,
-    display: String = ":0",
-    extraBinds: List<Pair<String, String>> = emptyList(),
     netShell: Boolean = false,
-): ShellSpec? {
-    val argv = ArrayList<String>(16)
-    if (config.useDirectProot) {
-        val proot = config.directProotBinary ?: return null
-        argv.add(proot.absolutePath)
-        argv.add("-r")
-        argv.add(config.rootfsDir.absolutePath)
-        // Sahte-root: Alpine apk/init root kimliği bekler (uid eşlemesi yok).
-        argv.add("-0")
-        // Oturum kapanınca iz konuk süreçlerini öldür (temiz yaşam-döngüsü).
-        argv.add("--kill-on-exit")
-        argv.add("-w")
-        argv.add(guestHome(config))
-        // Çekirdek dosya-sistemi bağları (asgari yüzey): /dev null/urandom/tty
-        // için; /proc ps/procfs için. /sys ve host kökleri ASLA bağlanmaz.
-        argv.add("-b")
-        argv.add("/dev")
-        argv.add("-b")
-        argv.add("/proc")
-        for ((h, g) in extraBinds) {
-            argv.add("-b")
-            argv.add("$h:$g")
-        }
-        for ((h, g) in config.extraBinds) {
-            argv.add("-b")
-            argv.add("$h:$g")
-        }
-        // Kabuk: bash varsa login-bash, yoksa busybox sh (Alpine varsayılanı).
-        val bash = try {
-            File(config.rootfsDir, "bin/bash").isFile
-        } catch (_: Exception) {
-            false
-        }
-        argv.add(if (bash) "/bin/bash" else "/bin/sh")
-        argv.add(if (bash) "--login" else "-l")
-    } else {
-        argv.addAll(config.loginPrefix)
-        for ((h, g) in extraBinds) {
-            argv.add("--bind")
-            argv.add("$h:$g")
-        }
-        for ((h, g) in config.extraBinds) {
-            argv.add("--bind")
-            argv.add("$h:$g")
-        }
-        // Komut YOK → proot-distro etkileşimli kabuk açar.
-    }
-    val env = mapOf(
-        "TERM" to "xterm-256color",
-        "LANG" to "C.UTF-8",
-        "HOME" to "/root",
-        "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "DISPLAY" to display,
-        // Çekirdek saldırı-yüzeyi daraltma: çocuk kabuk seccomp-BPF
-        // allowlist'i ile çalışır (ptrace/mount/bpf/process_vm… çekirdeğe
-        // ulaşamaz; bkz. cpp/src/seccomp_policy.cpp).
-        "XV_SECCOMP" to "1",
-        // İZOLE ALAN varsayılanı AĞSIZDIR: socket/connect çekirdek düzeyinde
-        // reddedilir (EPERM). Yalnızca kullanıcı opt-in'iyle (Sistem Durumu →
-        // Geliştirici Kabuğu) '1' olur; seccomp mount/bpf/process_vm'i
-        // YİNE engeller. ADR §yol-haritası: "ağlı geliştirici kabuğu".
-        "XV_SECCOMP_NET" to (if (netShell) "1" else "0"),
-        // PRoot izleyici istisnası: proot konuk süreçlerini ptrace ile
-        // yönetir; yalnızca ptrace izne açılır (gerisi engelli kalır).
-        "XV_SECCOMP_PTRACE" to "1",
-    )
-    return ShellSpec(argv, env, config.rootfsDir.absolutePath)
-}
-
-/** Konuk-içi HOME (guestHomeDir'in rootfs'e göreli hâli; yoksa /root). */
-private fun guestHome(config: SandboxConfig): String = try {
-    val root = config.rootfsDir.absolutePath.trimEnd('/')
-    val home = config.guestHomeDir.absolutePath
-    if (root.isNotEmpty() && home.startsWith("$root/")) home.substring(root.length) else "/root"
-} catch (_: Exception) {
-    "/root"
-}
+): ShellSpec? = SandboxRuntime.terminalShell(config, netShell)
 
 /**
  * X-Vault Terminal — tek PTY oturumu.
@@ -135,6 +47,8 @@ private fun guestHome(config: SandboxConfig): String = try {
 class PtySession(
     initialCols: Int = 80,
     initialRows: Int = 24,
+    private val captureProotSyscallTail: Boolean = false,
+    private val onDiagnostic: ((String) -> Unit)? = null,
 ) {
 
     sealed interface Status {
@@ -152,6 +66,12 @@ class PtySession(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val diagnosticScanner = onDiagnostic?.let { callback ->
+        TerminalDiagnosticScanner(
+            onDiagnostic = { line -> runCatching { callback(line) } },
+            captureProotSyscallTail = captureProotSyscallTail,
+        )
+    }
     private val screenLock = Any()
     private var screen: VtScreen? = null
 
@@ -181,6 +101,11 @@ class PtySession(
     private var readerJob: Job? = null
     private val closed = AtomicBoolean(false)
 
+    /** Bionic/libc PEEKDATA wrapper returned data but left the errno sentinel set. */
+    @Volatile
+    var ptracePeekPreservesErrno: Boolean = false
+        private set
+
     private val callbacks = object : VtCallbacks {
         override fun onTitle(title: String) {
             _title.value = title
@@ -206,6 +131,17 @@ class PtySession(
                 _status.value = Status.Failed("PTY köprüsü kullanılamıyor")
                 return@withContext false
             }
+            ptracePeekPreservesErrno = false
+            val ptraceProbe = runCatching { PtyNative.nativeProbePtrace() }
+                .getOrElse { -android.system.OsConstants.EIO }
+            if (ptraceProbe < 0) {
+                _status.value = Status.Failed(
+                    "PRoot için ptrace(TRACEME/PEEKDATA/POKEDATA) ön denetimi başarısız " +
+                        "(errno ${-ptraceProbe}); cihaz politikası PRoot'u engelliyor olabilir",
+                )
+                return@withContext false
+            }
+            ptracePeekPreservesErrno = ptraceProbe == 1
             val w = cols.coerceIn(VtScreen.MIN_DIM, VtScreen.MAX_DIM)
             val h = rows.coerceIn(VtScreen.MIN_DIM, VtScreen.MAX_DIM)
             synchronized(screenLock) {
@@ -283,6 +219,8 @@ class PtySession(
                 if (f >= 0) {
                     runCatching { PtyNative.nativeKill(f, PtyNative.SIGHUP) }
                     delay(250)
+                    readerJob?.join()
+                    diagnosticScanner?.flush()
                     val w = runCatching { PtyNative.nativeWait(f) }
                         .getOrDefault(PtyNative.WAIT_RUNNING)
                     if (w == PtyNative.WAIT_RUNNING) {
@@ -311,17 +249,25 @@ class PtySession(
                 val f = fd
                 if (f < 0) break
                 val p = PtyNative.nativePoll(f, POLL_MS)
-                if (p < 0) break // FD kapandı.
+                if (p < 0) {
+                    if (!closed.get()) finishIoFailure(f, p)
+                    break
+                }
                 if (p == PtyNative.POLL_TIMEOUT) {
                     if (checkExited()) break
                     continue
                 }
                 val n = PtyNative.nativeRead(f, buf, 0, buf.size)
-                if (n < 0) break // Hata/kapanış.
+                if (n < 0) {
+                    if (!closed.get()) finishIoFailure(f, n)
+                    break
+                }
                 if (n == PtyNative.READ_EOF) {
+                    diagnosticScanner?.flush()
                     finishEof()
                     break
                 }
+                diagnosticScanner?.feed(buf, 0, n)
                 synchronized(screenLock) { screen?.feed(buf, 0, n) }
                 emitThrottled()
             }
@@ -359,13 +305,51 @@ class PtySession(
         _status.value = Status.Exited(-1, false)
     }
 
+    /** PTY master HUP/EIO'daysa çalışan rozeti bırakma; önce waitpid ile çıkışı ölç. */
+    private suspend fun finishIoFailure(f: Int, ioError: Int) {
+        if (closed.get() || fd != f) return
+        diagnosticScanner?.flush()
+        val naturalExit = waitForExitCode(f, EXIT_WAIT_ROUNDS)
+        if (naturalExit != null) {
+            applyWaitCode(naturalExit)
+            return
+        }
+        if (closed.get() || fd != f) return
+
+        _status.value = Status.Failed(
+            "PTY bağlantısı koptu (errno ${-ioError}); çocuk süreç sonlandırıldı",
+        )
+        runCatching { PtyNative.nativeKill(f, PtyNative.SIGHUP) }
+        if (waitForExitCode(f, 5) == null && !closed.get() && fd == f) {
+            runCatching { PtyNative.nativeKill(f, PtyNative.SIGKILL) }
+            waitForExitCode(f, 5)
+        }
+        if (fd == f) {
+            runCatching { PtyNative.nativeClose(f) }
+            fd = -1
+        }
+    }
+
+    private suspend fun waitForExitCode(f: Int, rounds: Int): Int? {
+        repeat(rounds) {
+            if (closed.get() || fd != f) return null
+            val code = runCatching { PtyNative.nativeWait(f) }
+                .getOrDefault(PtyNative.WAIT_RUNNING)
+            if (code != PtyNative.WAIT_RUNNING) return code
+            delay(50)
+        }
+        return null
+    }
+
     private fun finishFailed() {
+        diagnosticScanner?.flush()
         if (_status.value is Status.Running) {
             _status.value = Status.Failed("okuma arızası")
         }
     }
 
     private fun applyWaitCode(w: Int) {
+        diagnosticScanner?.flush()
         _status.value = if (w >= PtyNative.EXIT_SIGNAL_BASE) {
             Status.Exited(w - PtyNative.EXIT_SIGNAL_BASE, true)
         } else if (w >= 0) {

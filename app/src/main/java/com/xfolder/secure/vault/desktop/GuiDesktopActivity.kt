@@ -10,7 +10,18 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.xfolder.secure.boot.BootDiagnostics
+import com.xfolder.secure.ui.ScreenCapturePolicy
 import com.xfolder.secure.ui.MainActivity
 import com.xfolder.secure.ui.theme.XFolderTheme
 import com.xfolder.secure.vault.desktop.ui.VaultWindowManager
@@ -28,8 +39,8 @@ import javax.inject.Inject
  * buradaki her yakalanmayan istisna SÜRECİ öldürür ve kullanıcı "uygulama
  * açılıyor-sonra kapanıyor" görür. Bu yüzden Compose kurulumu runCatching
  * ile sarılır; düşerse aktivite ÇÖKMEZ: düz-View güvenli moda düşer, hata
- * `files/diag/last_crash.txt`'e yazılır ve kullanıcı Sistem Durumu'na
- * (MainActivity) tek-düğme ile gider.
+ * canlı tanı günlüğüne ve `files/diag/last_crash.txt`'e yazılır; kullanıcı
+ * Sistem Durumu'na (MainActivity) tek-düğme ile gider.
  */
 @AndroidEntryPoint
 class GuiDesktopActivity : ComponentActivity() {
@@ -39,11 +50,30 @@ class GuiDesktopActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ScreenCapturePolicy.apply(window)
         runCatching {
             setContent {
                 // Tasarım sistemi kökte bir kez uygulanır (tek noktadan tema).
                 XFolderTheme {
-                    VaultWindowManager()
+                    if (ScreenCapturePolicy.screenshotsAllowed) {
+                        Column(Modifier.fillMaxSize()) {
+                            Text(
+                                "EKRAN YAKALAMA AÇIK — kasa içeriği ekran görüntüsüne ve kayda açıktır.",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        androidx.compose.ui.graphics.Color(0xFFFFC857)
+                                            .copy(alpha = 0.18f),
+                                    )
+                                    .padding(8.dp),
+                                color = androidx.compose.ui.graphics.Color(0xFFFFC857),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            Box(Modifier.weight(1f)) { VaultWindowManager() }
+                        }
+                    } else {
+                        VaultWindowManager()
+                    }
                 }
             }
         }.onFailure { t -> safeFallback(t) }
@@ -71,7 +101,7 @@ class GuiDesktopActivity : ComponentActivity() {
         val detail = TextView(ctx).apply {
             text = "Kasa kabuğu (Terminal/Masaüstü) başlatılamadı; uygulama " +
                 "ÇÖKMEDİ.\n\n${t.javaClass.simpleName}: ${t.message ?: "-"}\n\n" +
-                "Ayrıntı ve çökme kaydı: Sistem Durumu ekranı."
+                "Ayrıntı: Sistem Durumu → X-Folder Gerçek Android Logcat'i / Seçilmiş Olay Tanılaması."
             setTextColor(Color.parseColor("#E6EAF2"))
             textSize = 14f
             setPadding(0, 32, 0, 48)

@@ -21,8 +21,8 @@ import android.util.Log
  * ana uygulama "ayrıştırıcı kullanılamaz" ile devam eder).
  *
  * Protokol (Messenger):
- *  - İstek : what=[MSG_PARSE], obj=Bundle{bytes, name?}, replyTo=çağıran
- *  - Yanıt : what=[MSG_RESULT], obj=Bundle{ok, mime?, kind?, width?, height?,
+ *  - İstek : what=[MSG_PARSE_STREAM], data=Bundle{pfd, name?}, replyTo=çağıran
+ *  - Yanıt : what=[MSG_RESULT], data=Bundle{ok, mime?, kind?, width?, height?,
  *            textSample?, error?}
  *
  * GARANTİ: handle() tamamen runCatching içindedir → servis süreci
@@ -58,13 +58,13 @@ class IsolatedParserService : Service() {
             out.putString("error", t.message ?: t.javaClass.simpleName)
         }
         runCatching {
-            replyTo.send(Message.obtain(null, MSG_RESULT).apply { obj = out })
+            replyTo.send(Message.obtain(null, MSG_RESULT).apply { data = out })
         }
     }
 
     /** Eski yol: Bundle içindeki doğrudan byte[] (≤ MAX_SNAPSHOT_BYTES). */
     private fun handleSnapshot(msg: Message, out: Bundle) {
-        val args = msg.obj as? Bundle
+        val args = msg.data
         val bytes = args?.getByteArray("bytes")
         val name = args?.getString("name")
         val policyError = bytes?.let { ParserPolicy.check(it, name) } ?: "veri yok"
@@ -83,20 +83,23 @@ class IsolatedParserService : Service() {
      * istemci yutar).
      */
     private fun handleStream(msg: Message, out: Bundle) {
-        val args = msg.obj as? Bundle
-        val name = args?.getString("name")
-        val pfd = if (args != null) {
-            androidx.core.os.BundleCompat.getParcelable(
-                args,
-                "pfd",
-                ParcelFileDescriptor::class.java,
-            )
-        } else {
-            null
-        }
+        val args = msg.data
+        val name = args.getString("name")
+        val pfd = androidx.core.os.BundleCompat.getParcelable(
+            args,
+            "pfd",
+            ParcelFileDescriptor::class.java,
+        )
         if (pfd == null) {
             out.putBoolean("ok", false)
             out.putString("error", "PFD yok")
+            return
+        }
+        val nameError = ParserPolicy.checkName(name)
+        if (nameError != null) {
+            runCatching { pfd.close() }
+            out.putBoolean("ok", false)
+            out.putString("error", nameError)
             return
         }
         val head = readHead(pfd)
@@ -143,13 +146,13 @@ class IsolatedParserService : Service() {
     companion object {
         private const val TAG = "XVault:Parser"
 
-        /** İstek: ayrıştır (obj=Bundle{bytes, name?}). */
+        /** İstek: ayrıştır (data=Bundle{bytes, name?}); geriye dönük yol. */
         const val MSG_PARSE: Int = 1
 
-        /** Yanıt: sonuç (obj=Bundle{ok, mime, kind, …}). */
+        /** Yanıt: sonuç (data=Bundle{ok, mime, kind, …}). */
         const val MSG_RESULT: Int = 2
 
-        /** İstek: akışla ayrıştır (obj=Bundle{pfd, name?}) — L3.2. */
+        /** İstek: akışla ayrıştır (data=Bundle{pfd, name?}) — L3.2. */
         const val MSG_PARSE_STREAM: Int = 3
     }
 }

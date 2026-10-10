@@ -47,6 +47,7 @@ fun IsolatedViewerPane(
     runCommand: String?,
     onClose: () -> Unit,
     onRun: () -> Unit,
+    onPreviewArchive: (() -> Unit)? = null,
 ) {
     androidx.activity.compose.BackHandler(onBack = onClose)
     Surface(
@@ -83,6 +84,7 @@ fun IsolatedViewerPane(
             when (doc.kind) {
                 VaultKind.TEXT, VaultKind.SCRIPT -> TextViewerBody(doc)
                 VaultKind.IMAGE -> ImageViewerBody(doc)
+                VaultKind.ARCHIVE -> ArchiveViewerBody(onPreviewArchive)
                 else -> InfoViewerBody(doc)
             }
         }
@@ -164,6 +166,28 @@ private fun ImageViewerBody(doc: RamDocument) {
             bitmap = bitmap.asImageBitmap(),
             contentDescription = doc.name,
         )
+    }
+}
+
+@Composable
+private fun ArchiveViewerBody(onPreview: (() -> Unit)?) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(24.dp),
+        ) {
+            Text("ZIP / APK arşivi", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Arşiv ana süreçte açılmaz ve çalıştırılmaz. İçerik adlarını " +
+                    "0-izinli ayrıştırıcıda salt-okunur inceleyebilirsiniz.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (onPreview != null) {
+                Button(onClick = onPreview) { Text("İzole arşiv önizlemesi") }
+            }
+        }
     }
 }
 

@@ -1,11 +1,11 @@
-// ═══════════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════════════════════════════
 //  X-Vault · OTA Modülü — ota_crypto_boringssl.cpp
-//  ÖNERİLEN arka uç: BoringSSL ED25519_verify + SHA-256.
-//  Tamamen native, sabit-zamanlı. Yalnızca XV_USE_BORINGSSL=1 derlemelerinde.
-// ═══════════════════════════════════════════════════════════════════════════
+//  BoringSSL arka ucu (XV_USE_BORINGSSL=1): YALNIZCA SHA-256.
+//  Ed25519 Faz 3'te ota_ed25519.cpp'ye (Monocypher) taşındı; bu dosya onu
+//  İÇERMEZ — doğrulayıcı tek ve tüm derlemelerde aynıdır.
+// ════════════════════════════════════════════════════════════════════════════
 #include "xvault/ota_crypto.h"
 
-#include <openssl/curve25519.h>
 #include <openssl/sha.h>
 #include <string.h>
 
@@ -27,20 +27,6 @@ SHA256_CTX* AsCtx(OtaSha256Ctx* ctx) noexcept {
 OtaStatus OtaCryptoInit(void* java_vm) noexcept {
   (void)java_vm;
   return OtaStatus::kOk;
-}
-
-OtaStatus OtaEd25519Verify(const uint8_t public_key[32], const uint8_t* msg,
-                           size_t msg_len,
-                           const uint8_t signature[64]) noexcept {
-  if (public_key == nullptr || signature == nullptr) {
-    return OtaStatus::kBadArg;
-  }
-  if (msg_len > 0 && msg == nullptr) {
-    return OtaStatus::kBadArg;
-  }
-  // BoringSSL: 1 = geçerli, 0 = geçersiz (sabit-zamanlı).
-  int ok = ED25519_verify(msg, msg_len, signature, public_key);
-  return (ok == 1) ? OtaStatus::kOk : OtaStatus::kSigInvalid;
 }
 
 OtaStatus OtaSha256Init(OtaSha256Ctx* ctx) noexcept {

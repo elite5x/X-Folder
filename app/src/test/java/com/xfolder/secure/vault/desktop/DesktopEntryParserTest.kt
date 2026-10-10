@@ -108,7 +108,7 @@ class DesktopEntryParserTest {
         )
         // Tırnak-içi `\$` → `$`; tırnak-dışı `\x` → `x` (ters-bölü yutulur).
         assertEquals(
-            listOf("p", "$HOME", "ab"),
+            listOf("p", "\$HOME", "ab"),
             DesktopEntryParser.tokenizeExec("p \"\$HOME\" a\\b", ctxNoIcon()),
         )
     }

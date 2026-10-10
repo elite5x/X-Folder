@@ -12,7 +12,7 @@ import org.junit.rules.TemporaryFolder
  * PRoot bağlama (bind) politikası — güvenlik regresyon testleri.
  *
  * Kapsam: `SandboxConfig.isBindAllowed` / `isSafeGuestPath` /
- * `effectiveExtraBinds` ve `DisplayEndpoint.bindArgs(flag, allowRoots)`.
+ * `effectiveExtraBinds` ve `SandboxRuntime.prootArgv` bağlama denetimi.
  * Bu testler, sandbox kaçışına yol açan regresyonları yakalar.
  */
 class SandboxBindPolicyTest {
@@ -125,21 +125,24 @@ class SandboxBindPolicyTest {
         assertFalse(cfg.isBindAllowed("/data/data/com.xfolder.secure"))
     }
 
-    // ── X11 soket bağlaması ──
+    // ── Ek bağlama argv'si (PRoot -b; tek kaynak SandboxRuntime) ──
 
     @Test
-    fun `endpoint bindArgs allowlist disinda bos liste doner`() {
+    fun `prootArgv yalnizca allowlist icindeki ek baglamalari uretir`() {
         val files = folder.newFolder("files4")
-        val ep = DisplayEndpoint(display = ":0", hostSocket = File("/h/x11/X0"))
-        // allowlist verilmedi → geriye dönük davranış korunur.
-        assertEquals(listOf("--bind", "/h/x11/X0:/tmp/.X11-unix/X0"), ep.bindArgs())
-        // allowlist dolu ve soket dışında → bağlama ÜRETİLMEZ.
-        assertEquals(emptyList<String>(), ep.bindArgs("--bind", listOf(files)))
-        // allowlist dolu ve soket içinde → bağlama üretilir.
-        val inside = File(files, "x11/X0").apply { parentFile?.mkdirs() }
-        assertEquals(
-            listOf("-b", "${inside.absolutePath}:/tmp/.X11-unix/X0"),
-            ep.copy(hostSocket = inside).bindArgs("-b", listOf(files)),
+        val native = folder.newFolder("native4")
+        File(native, "libproot.so").apply { writeText("ELF"); setExecutable(true) }
+        val cfg = SandboxConfig.default(files, "alpine", native)
+        val inside = File(files, "shared").apply { mkdirs() }
+        val argv = com.xfolder.secure.vault.desktop.SandboxRuntime.prootArgv(
+            cfg,
+            listOf("/bin/sh"),
+            extraBinds = listOf(
+                "/h/x11/X0" to "/tmp/.X11-unix/X0",  // allowlist dışı → yok
+                inside.absolutePath to "/mnt/shared",   // allowlist içi → var
+            ),
         )
+        assertFalse(argv.any { it.startsWith("/h/x11") })
+        assertTrue(argv.contains("${inside.absolutePath}:/mnt/shared"))
     }
 }

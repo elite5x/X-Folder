@@ -42,11 +42,8 @@
 -dontwarn com.xfolder.secure.vault.ota.**
 
 # ══════════════════════════════════════════════════════════
-#  X-Vault Masaüstü/GUI — statik JNI sözleşmesi
-#  x11_bridge.cpp Java_… sembolleriyle bu adı kullanır; sınıf ya da
-#  yöntem adları değişirse UnsatisfiedLinkError alınır.
+#  X-Vault Masaüstü/GUI — VNC istemcisi (saf Kotlin; JNI yok)
 # ══════════════════════════════════════════════════════════
--keep class com.xfolder.secure.vault.desktop.X11Native { *; }
 -dontwarn com.xfolder.secure.vault.desktop.**
 
 # ══════════════════════════════════════════════════════════

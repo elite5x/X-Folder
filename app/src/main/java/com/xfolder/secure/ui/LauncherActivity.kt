@@ -19,7 +19,7 @@ import javax.inject.Inject
  *
  * FAIL-SAFE: Kasa arayüzü herhangi bir sebeple (Hilt/NDK/kütüphane)
  * başlatılamazsa çökme YERİNE [MainActivity] güvenli-moduna düşer; hata
- * `files/diag/last_crash.txt`'e yazılır ve Sistem Durumu ekranında görünür.
+ * canlı tanı günlüğüne ve `files/diag/last_crash.txt`'e yazılır.
  *
  * GÖLGE MOD: `system` varyantında `xVaultLauncherEnabled=false` ile bu
  * aktivite devre dışıdır → menü simgesi yok (bkz. src/system/AndroidManifest.xml).

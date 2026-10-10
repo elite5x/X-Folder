@@ -35,7 +35,8 @@ dosya yöneticisi (`vault/file`). Pencere yöneticisine üçüncü sekme
 | Dosya | Rol |
 |---|---|
 | `cpp/.../pty_bridge.{h,cpp}` | PTY üretimi + G/Ç + resize/SIGWINCH + bekleme |
-| `terminal/PtyNative.kt` | JNI bildirimi + bulunabilirlik yoklaması |
+| `terminal/PtyNative.kt` | JNI bildirimi + bulunabilirlik yoklaması + çekirdek sayfa-boyutu sorgusu |
+| `terminal/RuntimePageSizeCompatibility.kt` | Gerçek sayfa boyutu ve PRoot/loader ELF PT_LOAD hizalama tanılaması |
 | `terminal/VtScreen.kt` | VT100/XTerm tampon + ayrıştırıcı (saf Kotlin) |
 | `terminal/PtySession.kt` | oturum yaşam-döngüsü + kare-kısma |
 | `terminal/TerminalViewModel.kt` | Hilt VM (kabuk-kurucu + akışlar) |
@@ -54,11 +55,24 @@ hareketi, CJK çift-genişlik.
 
 ### Kabuk-kurucu
 
-`defaultShellSpec`: proot-distro kipi `login <dağıtım> --bind …`
-(komutsuz → etkileşimli); doğrudan kip
-`proot -r … -w / -b … /bin/bash --login`. Ortam:
-`TERM=xterm-256color LANG=C.UTF-8 HOME=/root DISPLAY=:0`. X11 soketi
-mevcutsa bağlanır (uçbirimden `firefox &` çalışır).
+`defaultShellSpec` → `SandboxRuntime.terminalShell` (TEK kip: doğrudan PRoot).
+Argv: `libproot.so -r <rootfs> -0 --kill-on-exit --link2symlink -w /root -b /dev -b /proc`
++ `/bin/bash --login` (varsa) veya `/bin/sh -l`. `/sys` ve host kökleri bağlanmaz.
+Ortam (kök neden düzeltmesi): `PROOT_LOADER` (nativeLibraryDir/libproot-loader.so),
+`PROOT_TMP_DIR` (uygulama dizini; Android'de `/tmp` yok), `PROOT_NO_SECCOMP=1`,
+`XV_SECCOMP=1`, `XV_SECCOMP_NET=0` (yalnız açık geliştirici kabuğunda 1),
+`XV_SECCOMP_UNIX=0`. X11 soketi ve `proot-distro` kipi KALDIRILDI.
+
+Neden `-0`: PRoot, guest `chroot()` çağrısını yalnız fake-root kipinde öykünür; aksi
+hâlde çekirdek gerçek `chroot()`'u çalıştırır ve yetkisiz süreçte EPERM alınır
+(PRoot 5.3.0 `src/extension/fake_id0/fake_id0.c`). Seccomp allowlist'i `chroot`'u
+içerir; PRoot'un TRACE kararı böylece uygulanır.
+
+Açılış sırası (`TerminalViewModel.start`): (1) rootfs bütünlüğü (`RootfsIntegrity`:
+işaret dosyası + `/bin/sh` + `/etc` + `ld-*.so`); bozuksa otomatik yeniden kurulum;
+(2) ön koşullar (`SandboxRuntime.preflight`: PRoot, loader, tmp, rootfs); eksikse
+neden listelenir; (3) PTY oturumu. Spawn hataları (chdir, seccomp, execve) PTY'ye
+`xvault: … (errno=N)` olarak yazılır.
 
 ### Kapatma
 
@@ -84,7 +98,7 @@ FileManagerScreen (sekmeler + kırıntı + liste + FAB + diyaloglar)
 |---|---|
 | Dizin | İniş (kanonik-hapsetmeli) |
 | `.xvf1` | RAM'de çöz → izole izleyici (açık-veri diske yazılmaz) |
-| `.desktop` (sandbox) | `LaunchDesktop` → X11'de başlat + Masaüstü sekmesi |
+| `.desktop` (sandbox) | `LaunchDesktop` → rootless VNC masaüstünde başlat (`DISPLAY=:1`) |
 | Betik (sandbox) | Kaynak-izleyici + “Çalıştır” → uçbirime `cd … && …` satırı |
 | Metin/görüntü | RAM-izleyici (8MB tavan, kesik-bildirimi) |
 

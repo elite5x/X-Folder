@@ -28,9 +28,6 @@ option(XVAULT_USE_BORINGSSL
   ON)
 set(XVAULT_BORINGSSL_TAG "master" CACHE STRING
   "BoringSSL git etiketi/dalı (tekrarlanabilir derleme için sabitleyin)")
-option(XV_DESKTOP_X11
-  "X11 köprü stub'unu derle (gömülü sunucu dikiş noktası; fail-closed)."
-  ON)
 option(XV_TERMINAL_PTY
   "PTY sürücüsünü derle (uçbirim öykünücüsü için fork/exec + PTY)."
   ON)
@@ -50,6 +47,11 @@ set(XVAULT_SOURCES
   src/ota_format.cpp
   src/ota_trust.cpp
   src/ota_stage.cpp
+  # Faz 3: Ed25519 (Monocypher, commit-pinli, BSD-2/CC0) + imzalı index
+  src/ota_ed25519.cpp
+  src/ota_index.cpp
+  third_party/monocypher/monocypher.c
+  third_party/monocypher/monocypher-ed25519.c
   src/jni_ota.cpp
   # X-Vault Modül 4 — anti-tamper (saf tarayıcılar + JNI/bekçi)
   src/anti_tamper_scan.cpp
@@ -58,12 +60,8 @@ set(XVAULT_SOURCES
   src/seccomp_policy.cpp
 )
 
-# X-Vault Masaüstü/GUI: X11 köprü stub'u (fail-closed; gömülü sunucu
-# dikiş noktası). Kapatmak için: -DXV_DESKTOP_X11=OFF
-if(XV_DESKTOP_X11)
-  message(STATUS "[xvault] desktop: x11_bridge stub compiled (fail-closed)")
-  list(APPEND XVAULT_SOURCES src/x11_bridge.cpp)
-endif()
+# X-Vault Masaüstü: X11 köprüsü YOKTUR. GUI, rootless VNC ile (guest'te
+# Xvnc ayrı süreç; APK'da Kotlin RFB istemcisi). Bkz. docs/VNC_LICENSING.md.
 
 # X-Vault Terminal: PTY sürücüsü (posix_openpt + fork/exec).
 # Kapatmak için: -DXV_TERMINAL_PTY=OFF
@@ -105,6 +103,17 @@ endif()
 # release'te asla tanımlanmaz.
 option(XV_OTA_ALLOW_EXAMPLE_ANCHOR "Embed the public EXAMPLE OTA trust anchor (DEV ONLY)" OFF)
 
+# Faz 3 (rapor §10.3): yayın derlemesi üretim OTA anchor'ı olmadan
+# derlenemez. Gradle release buildType bu bayrağı geçirir.
+option(XV_RELEASE_BUILD "Yayın derlemesi: üretim OTA anchor'ı zorunlu" OFF)
+if(XV_RELEASE_BUILD)
+  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/keys/ota_release_anchor.h")
+    message(FATAL_ERROR "[xvault] YAYIN: keys/ota_release_anchor.h yok - üretim OTA anahtarı gömülmeden release derlenemez")
+  endif()
+  message(STATUS "[xvault] YAYIN derlemesi: üretim OTA anchor kullanılacak")
+  add_compile_definitions(XV_RELEASE_BUILD=1)
+endif()
+
 # X-Vault OTA: test güven-anchor'ı (yalnızca debug; Gradle
 # -DXV_OTA_ENABLE_TEST_KEY=1 geçer; tanımsızsa bu blok etkisizdir).
 if(XV_OTA_ALLOW_EXAMPLE_ANCHOR)
@@ -140,6 +149,7 @@ endif()
 add_library(xvault SHARED ${XVAULT_SOURCES})
 
 target_include_directories(xvault PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/monocypher
   ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 

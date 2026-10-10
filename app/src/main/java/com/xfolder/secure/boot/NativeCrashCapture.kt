@@ -10,8 +10,8 @@ import java.io.File
  * ART sahipliğinde olduğundan KASITLI yakalanmaz — bkz. C++ dosyası).
  *
  * Amaç: "uygulama çöküyor ama nedeni bilinmiyor" durumunda native ölümlerin
- * de KANITLA kayda geçmesi; kullanıcı Sistem Durumu → "Paylaş" ile bu kaydı
- * geliştiriciye iletebilir.
+ * de kanıtla kayda geçmesi; rapor sonraki açılışta Sistem Durumu → Canlı
+ * X-Folder Kayıtları akışına aktarılır ve kullanıcı tarafından kopyalanabilir.
  *
  * Her yol `runCatching` içinde: kütüphane yüklenemezse sessizce false —
  * asla çökme KAYNAĞI olmaz.

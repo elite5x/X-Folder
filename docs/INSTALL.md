@@ -5,6 +5,10 @@
 > `sharedUserId="android.uid.system"` bulunmasıydı. İkisi de düzeltildi
 > (bkz. §1). Artık indirdiğiniz APK doğrudan kurulabilir.
 
+## ADB'siz tanılama
+
+X-Folder'ın gerçek Android logcat kayıtlarını **Sistem Durumu → X-Folder Gerçek Android Logcat'i** kartında uygulama UID/PID filtresiyle okuyup kopyalayabilirsiniz. Seçilmiş başlangıç/Terminal tanı olayları ayrı karttadır. Kapsam ve gizlilik sınırları için [`MODULE_LIVE_DIAGNOSTICS.md`](MODULE_LIVE_DIAGNOSTICS.md) belgesine bakın.
+
 ---
 
 ## 1. Neden "Uygulama yüklenmedi"?
@@ -133,8 +137,7 @@ CharArray bellekte sıfırlanır.
    kayıt sonrası önceki handler'a devredilir → tombstone bozulmaz).
 2. **Launcher→Kasa yolu fail-safe:** `GuiDesktopActivity` çökerse süreç
    ÖLMEZ; düz-View güvenli moda düşer + kayıt yazar + "Sistem Durumunu aç".
-3. **Paylaş düğmesi:** Sistem Durumu → Son Çökme Kaydı → **Paylaş**
-   (Java + native kayıtları birleşik metin olarak iletir).
+3. Android logcat'ten X-Folder süreçlerine ait gerçek kayıtlar için **Sistem Durumu → X-Folder Gerçek Android Logcat'i → Uygulama Logcat'ini Kopyala**'yı kullanın. Yalnız X-Folder UID/PID'si filtrelenir; OneUI/diğer uygulama logları sorgulanmaz. Seçilmiş olay akışını ve varsa önceki çökme raporunu ayrıca **X-Folder Seçilmiş Olay Tanılaması → Olayları Kopyala** ile alabilirsiniz.
 4. Önce **en son APK'yı kurduğunuzdan** emin olun: run `35637783432`
    (`BUILD SUCCESSFUL in 6m 21s`; APK 2.472.420 B; sha256 `017a7efd…`;
    `apksigner Verifies (v2)`; launcher ✓; `sharedUserId=yok`). Eski
@@ -274,6 +277,16 @@ Kurulumdan sonra menüde **"X Folder"** simgesi görünür ve uygulama açılır
 > daha önce farklı anahtarla imzalanmış bir sürüm kuruludur:
 > `adb uninstall com.xfolder.secure` sonra tekrar kurun.
 
+### Güncelleme (Faz 3): "Güncellemeleri Denetle"
+
+- Uygulamada **Sistem Durumu → Güncellemeler** kartındaki **Güncellemeleri Denetle**
+  düğmesine basın. Adresi siz girmezsiniz; kaynak uygulamaya gömülüdür (GitHub Releases).
+- Sonuç bir güncelleme gösterirse **Uygula** düğmesi görünür. Uygulama güncellemesi
+  için Android'in **kurulum onay ekranı** açılır; onaylamadan hiçbir şey kurulmaz.
+- Güncelleme imzası (Ed25519) doğrulanmadan hiçbir paket işlenmez.
+- Debug (CI artifact) sürümünden release sürümüne geçişte imza farkı nedeniyle bir kez
+  kaldırıp yeniden kurmanız gerekir. Kaldırma uygulama verisini siler; önce yedek alın.
+
 ### Kendi anahtarınızla imzalamak (üretim)
 
 Depoda anahtar **tutulmaz**. `keystore.properties` (gitignore'da) oluşturun:
@@ -357,7 +370,7 @@ Frida/Xposed, imzalayan-pin uyuşmazlığı, `ro.debuggable=1`.
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | Farklı anahtarla imzalı eski sürüm | `adb uninstall com.xfolder.secure` |
 | `INSTALL_FAILED_OLDER_SDK` | Cihaz < Android 8.0 (minSdk 26) | Desteklenmiyor |
 | Kuruluyor ama simge yok | `system` varyantı (gölge mod) ya da `xVaultLauncherEnabled=false` | §3; normal varyantı (`assembleRelease`) kurun |
-| Uygulama açılıp hemen kapanıyor | Eski davranış: strict anti-tamper süreç-sonlandırması | **Düzeltildi** (B-2): uygulama artık açılır; **Sistem Durumu** sekmesinde kilit-nedeni ve son çökme kaydı görünür |
+| Uygulama açılıp hemen kapanıyor | Eski davranış: strict anti-tamper süreç-sonlandırması | **Düzeltildi** (B-2): uygulama artık açılır; **Sistem Durumu** sekmesindeki canlı kayıtlar kilit-nedenini, başlatma ve Terminal/PRoot olaylarını gösterir |
 
 ---
 

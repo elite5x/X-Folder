@@ -1,11 +1,14 @@
 package com.xfolder.secure.vault.parser
 
+import java.io.ByteArrayInputStream
+import java.util.zip.ZipInputStream
+
 /**
  * X-Vault L3.1 — Dosya-TÜRÜ SNITIF (saf mantık, Android'siz test edilebilir).
  *
- * Yalnızca İLK baytlardan (magic number) tür + mümkünse boyut okur.
- * İçerik YORUMLANMAZ, çalıştırılmaz; amaç izole süreçte düşük-riskli
- * önizleme meta-verisi üretmektir (ADR §L3 — bkz.
+ * Yalnızca İLK baytlardan magic/tür/boyut; ZIP için ayrıca 1 MiB açılmış-veri
+ * sınırı içinde dosya adı örneği okur. Arşiv diske çıkarılmaz veya çalıştırılmaz;
+ * amaç izole süreçte düşük-riskli önizleme metaverisi üretmektir (ADR §L3 — bkz.
  * docs/MODULE_ISOLATION_STRATEGY.md).
  *
  * Girdi = "snapshot": çağıranın verdiği SINIRLI ilk-parça
@@ -14,6 +17,10 @@ package com.xfolder.secure.vault.parser
  * tür yine doğru, boyut "bilinmiyor"dur).
  */
 object FileTypeSniffer {
+
+    private const val MAX_ARCHIVE_ENTRIES = 64
+    private const val MAX_ARCHIVE_EXPANDED_BYTES = 1 * 1024 * 1024
+    private const val MAX_ARCHIVE_SAMPLE_CHARS = 1_800
 
     enum class Kind { PNG, JPEG, GIF, BMP, WEBP, PDF, ZIP, TEXT, UNKNOWN }
 
@@ -44,8 +51,7 @@ object FileTypeSniffer {
                 startsWithAt(bytes, 8, "WEBP".toByteArray(Charsets.US_ASCII)) -> webp(bytes)
             startsWith(bytes, "%PDF".toByteArray(Charsets.US_ASCII)) ->
                 SniffResult(Kind.PDF, "application/pdf")
-            startsWith(bytes, byteArrayOf(0x50, 0x4B, 0x03, 0x04)) ->
-                SniffResult(Kind.ZIP, "application/zip")
+            startsWith(bytes, byteArrayOf(0x50, 0x4B, 0x03, 0x04)) -> zip(bytes)
             isProbablyText(bytes) -> text(bytes)
             else -> SniffResult(Kind.UNKNOWN, "application/octet-stream")
         }
@@ -54,6 +60,77 @@ object FileTypeSniffer {
     }
 
     // ── Tür kurucular ────────────────────────────────────────────────
+
+    /** ZIP/APK için yalnızca yerel başlıklardan ad listesi üretir; çıkarmaz/çalıştırmaz. */
+    private fun zip(bytes: ByteArray): SniffResult =
+        SniffResult(
+            kind = Kind.ZIP,
+            mime = "application/zip",
+            textSample = zipEntrySample(bytes),
+        )
+
+    /** Sıkıştırılmış girdileri toplam 1 MiB ile sınırlı biçimde tüketir. */
+    private fun zipEntrySample(bytes: ByteArray): String {
+        val names = StringBuilder()
+        var count = 0
+        var expanded = 0
+        var limited = false
+        try {
+            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+                val buffer = ByteArray(8 * 1024)
+                while (count < MAX_ARCHIVE_ENTRIES && names.length < MAX_ARCHIVE_SAMPLE_CHARS) {
+                    val entry = zip.nextEntry ?: break
+                    count++
+                    val safeName = entry.name.map { ch ->
+                        if (ch.code < 0x20 || ch.code == 0x7F) ' ' else ch
+                    }.joinToString("").take(160)
+                    val line = buildString {
+                        append(safeName)
+                        if (entry.isDirectory && !safeName.endsWith('/')) append('/')
+                        if (entry.size >= 0) append("  (${entry.size} B)")
+                        append('\n')
+                    }
+                    if (names.length + line.length > MAX_ARCHIVE_SAMPLE_CHARS) {
+                        limited = true
+                        break
+                    }
+                    names.append(line)
+
+                    while (true) {
+                        val remaining = MAX_ARCHIVE_EXPANDED_BYTES - expanded
+                        if (remaining <= 0) {
+                            limited = true
+                            break
+                        }
+                        val n = zip.read(buffer, 0, minOf(buffer.size, remaining))
+                        if (n < 0) break
+                        if (n == 0) continue
+                        expanded += n
+                    }
+                    if (expanded >= MAX_ARCHIVE_EXPANDED_BYTES) {
+                        limited = true
+                        break
+                    }
+                }
+                if (count >= MAX_ARCHIVE_ENTRIES || names.length >= MAX_ARCHIVE_SAMPLE_CHARS) {
+                    limited = true
+                }
+            }
+        } catch (_: Exception) {
+            // Bozuk/kısmi ZIP'te bulunan başlıklar gösterilir; ayrıştırıcı çökmez.
+            limited = true
+        }
+
+        return buildString {
+            if (count == 0) {
+                append("ZIP arşivi; örneklenen bölümde okunabilir dosya adı yok.")
+            } else {
+                append("Arşiv adları (çıkarılmadan):\n")
+                append(names)
+            }
+            if (limited) append("\n… güvenli örnekleme sınırına ulaşıldı.")
+        }.take(MAX_ARCHIVE_SAMPLE_CHARS)
+    }
 
     private fun png(b: ByteArray): SniffResult {
         // IHDR: 8 sig + 4 len + "IHDR" → genişlik 16..20 BE, yükseklik 20..24 BE.

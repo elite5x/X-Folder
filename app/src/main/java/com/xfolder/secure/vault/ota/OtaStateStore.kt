@@ -30,6 +30,7 @@ class OtaStateStore @Inject constructor(
 
     companion object {
         private const val PREFS_NAME = "xvault_ota_state"
+        private const val INDEX_SEQ_KEY = "index_seq"
     }
 
     private val prefs: SharedPreferences by lazy {
@@ -89,6 +90,38 @@ class OtaStateStore @Inject constructor(
             throw e
         } catch (e: Exception) {
             throw OtaException(OtaStatus.STATE, "sürüm kaydedilemedi: ${e.message}", e)
+        }
+    }
+
+    /**
+     * Doğrulanmış en yüksek indeks sürümü (dondurma/geri sarma çapası; 0 = yok).
+     * Yalnızca İLERİ yönde değişir: eski indeks bu değeri düşüremez.
+     */
+    @Throws(OtaException::class)
+    fun getIndexSeq(): Long {
+        try {
+            return prefs.getLong(INDEX_SEQ_KEY, 0L)
+        } catch (e: OtaException) {
+            throw e
+        } catch (e: Exception) {
+            throw OtaException(OtaStatus.STATE, "indeks sürümü okunamadı: ${e.message}", e)
+        }
+    }
+
+    /** İndeks sürümünü ileri yönde kaydeder (geri yazım REDDEDİLİR). */
+    @Throws(OtaException::class)
+    fun setIndexSeq(seq: Long) {
+        val current = getIndexSeq()
+        if (seq < current) {
+            throw OtaException(OtaStatus.ROLLBACK, "indeks sürümü geri yazılamaz: $seq < $current")
+        }
+        try {
+            val ok = prefs.edit().putLong(INDEX_SEQ_KEY, seq).commit()
+            if (!ok) throw OtaException(OtaStatus.STATE, "indeks sürümü commit edilemedi")
+        } catch (e: OtaException) {
+            throw e
+        } catch (e: Exception) {
+            throw OtaException(OtaStatus.STATE, "indeks sürümü kaydedilemedi: ${e.message}", e)
         }
     }
 

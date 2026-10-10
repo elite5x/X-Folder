@@ -6,10 +6,12 @@ import android.os.Bundle
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -38,8 +40,8 @@ import javax.inject.Inject
  *
  * İki sekme:
  *  • **Sistem Durumu** — sanallaştırma motoru (pKVM pVM ↔ PRoot), batarya
- *    kısıtı, önyükleme adımları, son çökme kaydı. Açılış sorunlarının TEK
- *    ekrandan teşhisi; çökme varsa **Güvenli Mod** bandı görünür.
+ *    kısıtı, önyükleme adımları ve ADB'siz canlı X-Folder kayıtları. Açılış
+ *    sorunlarının TEK ekrandan teşhisi; çökme varsa **Güvenli Mod** bandı görünür.
  *  • **Kasa** — gerçek Terminal/Masaüstü/Dosyalar/Web kabuğuna geçiş.
  *
  * FAIL-SAFE: Compose kurulumu herhangi bir sebeple düşerse (tema/Hilt/
@@ -54,7 +56,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        runCatching { setContent { XFolderTheme { MainShell() } } }
+        // Varsayılan koruma etkin; tanı ekranından oturumluk izin verilebilir.
+        ScreenCapturePolicy.apply(window)
+        runCatching {
+            setContent { XFolderTheme { MainShell(this@MainActivity) } }
+        }
             .onFailure { safeFallback(it) }
     }
 
@@ -80,32 +86,58 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun MainShell() {
+private fun MainShell(activity: MainActivity) {
     var tab by remember { mutableStateOf(Tab.STATUS) }
+    var screenshotsAllowed by remember {
+        mutableStateOf(ScreenCapturePolicy.screenshotsAllowed)
+    }
     val openVault = rememberOpenVault()
+    val onScreenshotPermissionChange: (Boolean) -> Unit = { allowed ->
+        ScreenCapturePolicy.setScreenshotsAllowed(allowed)
+        ScreenCapturePolicy.apply(activity.window)
+        screenshotsAllowed = allowed
+    }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = tab == Tab.STATUS,
-                    onClick = { tab = Tab.STATUS },
-                    icon = { Text("◎") },
-                    label = { Text("Sistem Durumu") },
-                )
-                NavigationBarItem(
-                    selected = tab == Tab.VAULT,
-                    onClick = { tab = Tab.VAULT },
-                    icon = { Text(">_") },
-                    label = { Text("Kasa") },
-                )
-            }
-        },
-    ) { padding ->
-        Box(Modifier.padding(padding)) {
-            when (tab) {
-                Tab.STATUS -> SystemStatusScreen(onOpenTerminal = openVault)
-                Tab.VAULT -> VaultTab(onOpen = openVault)
+    Column(Modifier.fillMaxSize()) {
+        if (screenshotsAllowed) {
+            Text(
+                "EKRAN YAKALAMA AÇIK — kasa içeriği ekran görüntüsüne ve kayda açıktır.",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(XPalette.Warning.copy(alpha = 0.18f))
+                    .padding(8.dp),
+                color = XPalette.Warning,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        Scaffold(
+            modifier = Modifier.weight(1f),
+            bottomBar = {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = tab == Tab.STATUS,
+                        onClick = { tab = Tab.STATUS },
+                        icon = { Text("◎") },
+                        label = { Text("Sistem Durumu") },
+                    )
+                    NavigationBarItem(
+                        selected = tab == Tab.VAULT,
+                        onClick = { tab = Tab.VAULT },
+                        icon = { Text(">_") },
+                        label = { Text("Kasa") },
+                    )
+                }
+            },
+        ) { padding ->
+            Box(Modifier.padding(padding)) {
+                when (tab) {
+                    Tab.STATUS -> SystemStatusScreen(
+                        onOpenTerminal = openVault,
+                        screenshotsAllowed = screenshotsAllowed,
+                        onScreenshotsAllowedChange = onScreenshotPermissionChange,
+                    )
+                    Tab.VAULT -> VaultTab(onOpen = openVault)
+                }
             }
         }
     }

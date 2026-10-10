@@ -1,9 +1,46 @@
 # Üretim İmza Anahtarı — A-1 Rehberi (KULLANICI adımı)
 
-> **Durum:** Şipşen APK'lar **debug anahtarıyla imzalı** — kod, imza
-> altyapısını hazır tutuyor (`app/build.gradle.kts` → `vaultRelease`
-> signingConfig). Aşağıdaki 3 adımı SADECE SEN yapabilirsin; anahtar
-> asla bana/repo'ya verilmez.
+> **Durum (2026-10-09):** Yayın APK'ları yalnızca `v*` etiketinde, korumalı
+> `release` ortamında ve gizli değerlerle imzalanır (`.github/workflows/release.yml`).
+> Derleme yerelde debug anahtarıyla kalır. Anahtarlar repoya ASLA girmez.
+> Aşağıdaki §0 güncel akıştır; §1–3 keystore üretiminin ayrıntısıdır.
+
+## 0) Güncel yayın akışı (Faz 3, bağlayıcı)
+
+- **Tetik:** yalnız `v*` etiketi. Etiket, `app/build.gradle.kts` içindeki
+  `xfVersionMajor/Minor/Patch` ile birebir eşleşmeli. Bu geliştirme sürümü `v1.1.0` → versionCode `10100` kullanır.
+- **Ortam:** `release` (Settings → Environments). Gözden geçirme onayı önerilir.
+  `contents: write` yalnızca bu job'dadır.
+- **Secrets:** `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_PASSWORD`,
+  `XV_RELEASE_KEYSTORE_B64` (keystore'un base64'ü), `XV_OTA_SEED_HEX` (OTA Ed25519
+  seed'i, 64 hex karakter).
+- **Vars:** `RELEASE_KEY_ALIAS`, `XV_SIGNER_SPKI_SHA256`. İlk yayında
+  `XV_SIGNER_SPKI_SHA256` boş bırakılabilir: iş akışı hesaplanan pini hata
+  mesajında gösterir; onu doğrulayıp buraya yazın.
+- **Üretim OTA anahtarı (tek sefer, kendi makinenizde):**
+
+  ```bash
+  python3 scripts/ota_tool.py keygen --key-id release-2026-01 \
+    --seed-out ~/xfolder-ota-seed.hex \
+    --header-out app/src/main/cpp/keys/ota_release_anchor.h
+  ```
+
+  - `--seed-out` **depo dışında** kalır (0600, O_EXCL). İçeriği (64 hex) GitHub
+    Secrets'a `XV_OTA_SEED_HEX` olarak girin; yerel kopyayı güvenli bir yedekte tutun.
+  - `keys/ota_release_anchor.h` yalnız ORTAK anahtarı içerir; commit edilir.
+    Anchor yoksa yayın derlemesi `FATAL_ERROR` ile durur.
+- **Keystore:** §1 ile üretin, sonra `base64 -w0 xfolder-release.jks` çıktısını
+  `XV_RELEASE_KEYSTORE_B64` olarak ekleyin.
+- **CI kapıları (sırayla):** sürüm/etiket; seed ↔ anchor eşleşmesi; sertifika SPKI
+  pini (vars ↔ keystore); APK v2 imzası ve sertifika eşleşmesi; Alpine payload
+  sha256 pinleri (`SandboxManager.kt` ile birebir); index imzasının anchor ile
+  doğrulanması.
+- **Dikkat — ilk kurulum:** debug anahtarıyla kurulu uygulama, release APK ile
+  güncellenemez (imza farkı). Önce verinizi dışa aktarın, uygulamayı kaldırıp
+  release APK'yı kurun. Kaldırma uygulama verisini siler.
+- **Dikkat — anahtar kaybı:** seed kaybolursa veya sızarsa mevcut kurulumlar yeni
+  yayınları kabul etmez/yeni anchor gerekir (rapor §11.1).
+
 
 ## 1) Anahtar üret (tek seferlik, kendi makinen)
 

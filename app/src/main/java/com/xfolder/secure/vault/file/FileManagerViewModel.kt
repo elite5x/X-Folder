@@ -1,12 +1,15 @@
 package com.xfolder.secure.vault.file
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xfolder.secure.vault.desktop.DesktopApp
 import com.xfolder.secure.vault.desktop.SandboxConfig
 import com.xfolder.secure.vault.parser.IsolatedParserClient
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -39,6 +42,7 @@ class FileManagerViewModel @Inject constructor(
         val entries: List<VaultEntry> = emptyList(),
         val loading: Boolean = true,
         val viewer: RamDocument? = null,
+        val viewerEntry: VaultEntry? = null,
         val viewerRunCommand: String? = null,
         val sandboxInstalled: Boolean = true,
         val confirmDelete: VaultEntry? = null,
@@ -47,6 +51,7 @@ class FileManagerViewModel @Inject constructor(
 
     sealed interface Event {
         data class Imported(val name: String) : Event
+        data class Exported(val name: String, val movedFromVault: Boolean) : Event
         data class Error(val message: String) : Event
         data class LaunchDesktop(val app: DesktopApp) : Event
         data class RunInTerminal(val command: String) : Event
@@ -57,6 +62,7 @@ class FileManagerViewModel @Inject constructor(
 
     private val _events = MutableSharedFlow<Event>(extraBufferCapacity = 8)
     val events: SharedFlow<Event> = _events.asSharedFlow()
+    private val previewRequestIds = AtomicLong()
 
     init {
         refresh()
@@ -69,7 +75,7 @@ class FileManagerViewModel @Inject constructor(
         } else {
             BrowserLocation.Sandbox("/")
         }
-        _uiState.update { it.copy(location = loc, viewer = null, viewerRunCommand = null) }
+        _uiState.update { it.copy(location = loc, viewer = null, viewerEntry = null, viewerRunCommand = null, preview = null) }
         refresh()
     }
 
@@ -81,7 +87,7 @@ class FileManagerViewModel @Inject constructor(
                 emit(Event.Error("dizin açılamadı: ${entry.name}"))
                 return
             }
-            _uiState.update { it.copy(location = next, viewer = null, viewerRunCommand = null) }
+            _uiState.update { it.copy(location = next, viewer = null, viewerEntry = null, viewerRunCommand = null) }
             refresh()
             return
         }
@@ -97,7 +103,7 @@ class FileManagerViewModel @Inject constructor(
     /** Üst-dizine çıkış (kökte etkisiz). */
     fun up() {
         val parent = repository.parentOf(_uiState.value.location) ?: return
-        _uiState.update { it.copy(location = parent, viewer = null, viewerRunCommand = null) }
+        _uiState.update { it.copy(location = parent, viewer = null, viewerEntry = null, viewerRunCommand = null) }
         refresh()
     }
 
@@ -114,6 +120,7 @@ class FileManagerViewModel @Inject constructor(
             it.copy(
                 location = BrowserLocation.Sandbox(target),
                 viewer = null,
+                viewerEntry = null,
                 viewerRunCommand = null,
             )
         }
@@ -136,16 +143,35 @@ class FileManagerViewModel @Inject constructor(
     }
 
     /** İçe-aktarma (arayüz belge-seçiciyle baytı verir). */
-    fun importBytes(displayName: String, bytes: ByteArray) {
+    fun importBytes(displayName: String, bytes: ByteArray, sourceUri: Uri) {
         viewModelScope.launch {
             try {
-                val entry = repository.importToVault(displayName, bytes)
+                val entry = repository.importToVault(displayName, bytes, sourceUri)
                 _events.emit(Event.Imported(entry.name))
-                if (_uiState.value.location is BrowserLocation.Vault) refresh()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                emit(Event.Error("içe-aktarılamadı: ${e.message}"))
+                emit(Event.Error("güvenli depolamaya taşıma tamamlanamadı: ${e.message}"))
             } finally {
+                if (_uiState.value.location is BrowserLocation.Vault) refresh()
                 bytes.fill(0) // Hassas kaynak: heap izini azalt.
+            }
+        }
+    }
+
+    /** SAF hedefini kullanarak dosyayı dışa aktarır. */
+    fun exportFile(entry: VaultEntry, destination: Uri) {
+        viewModelScope.launch {
+            val movedFromVault = entry.location is BrowserLocation.Vault
+            try {
+                val name = repository.exportFile(entry, destination)
+                _events.emit(Event.Exported(name, movedFromVault))
+                if (movedFromVault && _uiState.value.location is BrowserLocation.Vault) refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (movedFromVault && _uiState.value.location is BrowserLocation.Vault) refresh()
+                emit(Event.Error("dışa aktarma/taşıma tamamlanamadı: ${e.message ?: e.javaClass.simpleName}"))
             }
         }
     }
@@ -176,6 +202,7 @@ class FileManagerViewModel @Inject constructor(
         val loading: Boolean,
         val meta: IsolatedParserClient.PreviewMeta? = null,
         val error: String? = null,
+        val requestId: Long = 0,
     )
 
     /**
@@ -186,29 +213,54 @@ class FileManagerViewModel @Inject constructor(
      */
     fun askPreview(entry: VaultEntry) {
         if (entry.isDir) return
-        _uiState.update { it.copy(preview = PreviewState(entry.name, loading = true)) }
+        val requestId = previewRequestIds.incrementAndGet()
+        val displayName = if (entry.location is BrowserLocation.Vault) {
+            vaultDisplayName(entry.name)
+        } else {
+            entry.name
+        }
+        _uiState.update {
+            it.copy(preview = PreviewState(displayName, loading = true, requestId = requestId))
+        }
         viewModelScope.launch {
+            var previewBytes: ByteArray? = null
             val state = try {
-                val bytes: ByteArray = when (val loc = entry.location) {
+                val bytes = when (val loc = entry.location) {
                     is BrowserLocation.Vault -> repository.openVaultFile(entry).bytes
                     is BrowserLocation.Sandbox ->
                         repository.readSandboxFile(loc.guestPath, entry.name)?.bytes
-                            ?: error("okunamadı: ${entry.name}")
+                            ?: error("okunamadı: $displayName")
                 }
-                parserClient.preview(entry.name, bytes).fold(
-                    onSuccess = { PreviewState(entry.name, loading = false, meta = it) },
+                previewBytes = bytes
+                parserClient.preview(displayName, bytes).fold(
+                    onSuccess = {
+                        PreviewState(displayName, loading = false, meta = it, requestId = requestId)
+                    },
                     onFailure = {
                         PreviewState(
-                            entry.name,
+                            displayName,
                             loading = false,
                             error = it.message ?: it.javaClass.simpleName,
+                            requestId = requestId,
                         )
                     },
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
-                PreviewState(entry.name, loading = false, error = t.message ?: "hata")
+                PreviewState(
+                    displayName,
+                    loading = false,
+                    error = t.message ?: t.javaClass.simpleName,
+                    requestId = requestId,
+                )
+            } finally {
+                previewBytes?.fill(0)
             }
-            _uiState.update { it.copy(preview = state) }
+            _uiState.update { current ->
+                if (current.preview?.requestId == requestId) current.copy(preview = state)
+                else current
+            }
         }
     }
 
@@ -217,7 +269,7 @@ class FileManagerViewModel @Inject constructor(
     }
 
     fun closeViewer() {
-        _uiState.update { it.copy(viewer = null, viewerRunCommand = null) }
+        _uiState.update { it.copy(viewer = null, viewerEntry = null, viewerRunCommand = null) }
     }
 
     /** İzleyicideki betiği uçbirimde çalıştır (olay → pencere yöneticisi). */
@@ -237,7 +289,9 @@ class FileManagerViewModel @Inject constructor(
             val doc = repository.openVaultFile(entry)
             // Kasa betikleri konuk-yolunda değildir: izleyici salt-okunur
             // (çalıştırma komutu üretilmez).
-            _uiState.update { it.copy(viewer = doc, viewerRunCommand = null) }
+            _uiState.update {
+                it.copy(viewer = doc, viewerEntry = entry, viewerRunCommand = null)
+            }
         } catch (e: Exception) {
             emit(Event.Error("çözülemedi: ${e.message}"))
         }
@@ -277,7 +331,9 @@ class FileManagerViewModel @Inject constructor(
         } else {
             null
         }
-        _uiState.update { it.copy(viewer = doc, viewerRunCommand = runCmd) }
+        _uiState.update {
+            it.copy(viewer = doc, viewerEntry = entry, viewerRunCommand = runCmd)
+        }
     }
 
     private fun emit(event: Event) {

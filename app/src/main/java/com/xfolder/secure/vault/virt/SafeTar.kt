@@ -12,7 +12,7 @@ import java.nio.file.attribute.PosixFilePermission
 import java.util.zip.GZIPInputStream
 
 /**
- * X-Vault İzole Alan — GÜVENLİ tar.gz çıkarıcı (Alpine minirootfs).
+ * X-Vault İzole Alan — GÜVENLİ tar çıkarıcı (.tar.gz, .tar.xz ve düz .tar).
  *
  * Sertleştirmeler (savunma-derinliği; birincil kontrol = sha256 pini):
  *  - Yol kaşışı YOK: mutlak yol, `..` bileşeni, boş ad → girdi REDDEDİLİR.
@@ -29,9 +29,10 @@ import java.util.zip.GZIPInputStream
 object SafeTar {
 
     /** Bozuk/kötücül arşiv: asla sessizce yutulmaz. */
-    class TarPolicyException(message: String) : IOException(message)
+    class TarPolicyException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
     const val MAX_ENTRIES: Int = 65_536
+    private const val MAX_XZ_MEMORY_KIB: Int = 256 * 1024
     // Kali minimal (~0.5 GiB açıktan) ve Arch ARM (~1 GiB) sığar; oransal
     // bütanla zip-bombası gözcüsü sürer (girdi-sayısı + dosya-başına payı).
     const val MAX_TOTAL_BYTES: Long = 2L * 1024 * 1024 * 1024
@@ -52,13 +53,18 @@ object SafeTar {
      * Güvensizse null döner — kötücül ad asla dosya-sistemine dokunmaz.
      */
     fun sanitizePath(root: Path, rawName: String): Path? {
-        var name = rawName.replace('\\', '/')
+        // NUL her platformda geçersizdir. Android/POSIX'te `\` dosya adı
+        // karakteridir (systemd `\x2d` adları kullanır); yalnızca Windows'ta
+        // yol ayıracı olduğundan orada reddet.
+        if (rawName.isEmpty() || rawName.contains('\u0000')) return null
+        if (root.fileSystem.separator == "\\" && rawName.contains('\\')) return null
+        var name = rawName
         while (name.startsWith("./")) name = name.substring(2)
+        if (name == ".") name = ""
         if (name.startsWith("/")) return null
-        if (name.contains('\u0000')) return null
         val parts = name.split('/').filter { it.isNotEmpty() }
-        // Boş kalıntı ("./" girdisi — Alpine minirootfs tar'ının İLK
-        // girdisi böyledir) = kökün kendisi → kök dizinini döndür.
+        // Kök girdisi ("./", ".", "././" — Alpine minirootfs tar'ının İLK
+        // girdisi "./" biçimindedir) = kökün kendisi → kök dizinini döndür.
         if (parts.isEmpty()) return root
         if (parts.any { it == ".." || it == "." }) return null
         val resolved = root.resolve(parts.joinToString("/")).normalize()
@@ -69,31 +75,49 @@ object SafeTar {
     }
 
     /**
-     * gzip'li tar akışını [root] altına çıkarır. Mevcut dosyaların üzerine
-     * yazılır; POSIX izinleri tar modundan türetilir (exec biti korunur).
+     * gzip/xz sıkıştırmalı ya da düz tar akışını [root] altına çıkarır.
+     * Sıkıştırma uzantıdan değil, imzadan saptanır; böylece hatalı URL/HTML
+     * yanıtı gzip olarak denenip yanıltıcı ZipException üretmez.
      *
      * @return atlanan girdi sayısı (cihaz düğümü/FIFO/bilinmeyen tip).
      */
-    fun extract(tarGz: InputStream, root: Path): Int {
+    fun extract(archive: InputStream, root: Path): Int {
         Files.createDirectories(root)
-        val buffered = BufferedInputStream(tarGz, 64 * 1024)
-        // Sıkıştırma sniff: XZ (0xFD '7zXZ\u0000') → XZInputStream; değilse gzip.
-        buffered.mark(6)
-        val magic = ByteArray(6)
+        val buffered = BufferedInputStream(archive, 64 * 1024)
+        // İlk tar bloğu kadar bak: XZ, gzip veya doğrulanabilir düz tar.
+        buffered.mark(BLOCK)
+        val prefix = ByteArray(BLOCK)
         var got = 0
-        while (got < 6) {
-            val r = buffered.read(magic, got, 6 - got)
+        while (got < prefix.size) {
+            val r = buffered.read(prefix, got, prefix.size - got)
             if (r < 0) break
-            got += r
+            if (r > 0) got += r
         }
         buffered.reset()
-        val isXz = got == 6 && magic[0].toInt() == 0xFD && magic[1] == '7'.code.toByte() &&
-            magic[2] == 'z'.code.toByte() && magic[3] == 'X'.code.toByte() &&
-            magic[4] == 'Z'.code.toByte() && magic[5].toInt() == 0x00
-        val input = BufferedInputStream(
-            if (isXz) org.tukaani.xz.XZInputStream(buffered) else GZIPInputStream(buffered, 64 * 1024),
-            64 * 1024,
-        )
+
+        // Byte JVM'de signed'dır: 0xFD için toInt() -3 döndürür. Byte ile
+        // karşılaştırmak XZ magic byte'ını tüm cihaz ABI'lerinde doğru tanır.
+        val isXz = got >= 6 && prefix[0] == 0xFD.toByte() &&
+            prefix[1] == '7'.code.toByte() && prefix[2] == 'z'.code.toByte() &&
+            prefix[3] == 'X'.code.toByte() && prefix[4] == 'Z'.code.toByte() &&
+            prefix[5] == 0x00.toByte()
+        val isGzip = got >= 2 && prefix[0] == 0x1F.toByte() && prefix[1] == 0x8B.toByte()
+        val isPlainTar = got == BLOCK && headerChecksumValid(prefix)
+        val input: InputStream = when {
+            isXz -> try {
+                // KiB sınırı, kötücül XZ filtresinin gigabaytlarca RAM istemesini önler.
+                org.tukaani.xz.XZInputStream(buffered, MAX_XZ_MEMORY_KIB)
+            } catch (e: IOException) {
+                throw TarPolicyException("XZ rootfs arşivi açılamadı: ${e.message}", e)
+            }
+            isGzip -> try {
+                GZIPInputStream(buffered, 64 * 1024)
+            } catch (e: IOException) {
+                throw TarPolicyException("gzip rootfs arşivi açılamadı: ${e.message}", e)
+            }
+            isPlainTar -> buffered
+            else -> throw TarPolicyException(unsupportedCompressionMessage(prefix, got))
+        }
         var totalBytes = 0L
         var entries = 0
         var skipped = 0
@@ -117,6 +141,10 @@ object SafeTar {
                     skipFully(input, entry.size)
                     val dir = sanitizePath(root, entry.name)
                         ?: throw TarPolicyException("güvensiz dizin adı: ${entry.name}")
+                    requireNoSymlinkAncestor(root, dir)
+                    if (Files.isSymbolicLink(dir)) {
+                        throw TarPolicyException("dizin yerine bağ var: ${entry.name}")
+                    }
                     Files.createDirectories(dir)
                     setDirMode(dir)
                 }
@@ -126,14 +154,34 @@ object SafeTar {
                         ?: throw TarPolicyException("güvensiz bağ adı: ${entry.name}")
                     val target = entry.linkName
                         ?: throw TarPolicyException("bağ hedefi yok: ${entry.name}")
-                    runCatching { Files.deleteIfExists(link) }
-                    runCatching { Files.createSymbolicLink(link, Paths.get(target)) }
+                    // Bağ, mevcut bir sembolik bağın içine oluşturulamaz (zincir kaçışı).
+                    // Mutlak hedefler konuk-içi yollar için olağandır (Alpine: bin/sh → /bin/busybox);
+                    // güvenlik, YAZMANIN bağ üzerinden yapılmamasıyla sağlanır (copyFile).
+                    requireNoSymlinkAncestor(root, link)
+                    // Üst dizin yoksa oluştur (ata zinciri bağsız doğrulandı).
+                    // Bağ oluşturma hatasını yutma: aksi hâlde arşiv "başarılı"
+                    // görünür ama /bin/sh gibi kritik guest yolları eksik kalır.
+                    if (link.toAbsolutePath().normalize() == root.toAbsolutePath().normalize()) {
+                        throw TarPolicyException("rootfs kökü sembolik bağ olamaz: ${entry.name}")
+                    }
+                    try {
+                        link.parent?.let { Files.createDirectories(it) }
+                        Files.deleteIfExists(link)
+                        Files.createSymbolicLink(link, Paths.get(target))
+                    } catch (e: Exception) {
+                        throw TarPolicyException(
+                            "sembolik bağ oluşturulamadı: ${entry.name} -> $target",
+                            e,
+                        )
+                    }
                 }
                 '1' -> { // sert bağ
                     skipFully(input, entry.size)
                     val link = sanitizePath(root, entry.name)
                     val target = entry.linkName?.let { sanitizePath(root, it) }
                     if (link != null && target != null) {
+                        requireNoSymlinkAncestor(root, link)
+                        runCatching { link.parent?.let { Files.createDirectories(it) } }
                         runCatching { Files.deleteIfExists(link) }
                         runCatching { Files.createLink(link, target) }
                     } else skipped++
@@ -164,6 +212,34 @@ object SafeTar {
         return skipped
     }
 
+    private fun unsupportedCompressionMessage(prefix: ByteArray, size: Int): String = when {
+        size >= 3 && prefix[0] == 'B'.code.toByte() && prefix[1] == 'Z'.code.toByte() &&
+            prefix[2] == 'h'.code.toByte() ->
+            "bzip2 (.tar.bz2) desteklenmiyor; gzip, XZ (.tar.xz) veya düz .tar seçin"
+        size >= 4 && prefix[0] == 0x28.toByte() && prefix[1] == 0xB5.toByte() &&
+            prefix[2] == 0x2F.toByte() && prefix[3] == 0xFD.toByte() ->
+            "Zstandard (.tar.zst) desteklenmiyor; gzip, XZ (.tar.xz) veya düz .tar seçin"
+        else ->
+            "rootfs arşiv biçimi tanınmadı; .tar.gz, .tar.xz veya düz .tar bekleniyordu. " +
+                "URL HTML/hata sayfası döndürmüş ya da indirme bozulmuş olabilir"
+    }
+
+    /**
+     * [path]'in kök ile arasındaki hiçbir ata dizin sembolik bağ değilse
+     * geçer; aksi halde reddeder. Yazma ve dizin oluşturma böylece hiçbir
+     * zaman bir bağ üzerinden host dosya sistemine taşmaz (rapor #5).
+     */
+    private fun requireNoSymlinkAncestor(root: Path, path: Path) {
+        val rootNorm = root.toAbsolutePath().normalize()
+        var p: Path? = path.toAbsolutePath().normalize().parent
+        while (p != null && p != rootNorm && p.startsWith(rootNorm)) {
+            if (Files.isSymbolicLink(p)) {
+                throw TarPolicyException("sembolik bağ üzerinden erişim reddedildi: $p")
+            }
+            p = p.parent
+        }
+    }
+
     // ── Dahili: tar ikili biçimi ─────────────────────────────────────
 
     private fun copyFile(input: InputStream, root: Path, entry: Entry): Long {
@@ -172,9 +248,13 @@ object SafeTar {
         }
         val target = sanitizePath(root, entry.name)
             ?: throw TarPolicyException("güvensiz dosya adı: ${entry.name}")
+        // Yazma YALNIZCA gerçek dizinler üzerinden: ata veya hedef bir sembolik
+        // bağsa reddedilir; hedef bağ varsa üzerine değil, yerine yazılır.
+        requireNoSymlinkAncestor(root, target)
+        if (Files.isSymbolicLink(target)) Files.delete(target)
         val parent = target.parent
         if (parent != null) {
-            if (Files.isRegularFile(parent)) Files.delete(parent)
+            if (Files.isRegularFile(parent, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.delete(parent)
             Files.createDirectories(parent)
         }
         var remaining = entry.size
@@ -183,6 +263,7 @@ object SafeTar {
             target,
             StandardOpenOption.CREATE, StandardOpenOption.WRITE,
             StandardOpenOption.TRUNCATE_EXISTING,
+            java.nio.file.LinkOption.NOFOLLOW_LINKS,
         ).use { ch ->
             while (remaining > 0) {
                 val r = input.read(scratch, 0, minOf(scratch.size.toLong(), remaining).toInt())

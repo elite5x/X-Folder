@@ -122,7 +122,7 @@ class OtaApplier @Inject constructor(
                 tmp.delete()
                 throw e
             }
-            if (!actualSha.contentEquals(expectedSha256)) {
+            if (!com.xfolder.secure.vault.crypto.ConstantTime.equals(actualSha, expectedSha256)) {
                 tmp.delete()
                 throw OtaException(OtaStatus.HASH_MISMATCH, "yazılan dosya özeti uyuşmazlığı")
             }

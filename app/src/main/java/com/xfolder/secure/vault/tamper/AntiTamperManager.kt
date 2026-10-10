@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.xfolder.secure.BuildConfig
+import com.xfolder.secure.boot.LiveLogRepository
 import com.xfolder.secure.vault.crypto.VaultException
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 @Singleton
 class AntiTamperManager @Inject constructor(
     @ApplicationContext private val appContext: Context,
+    private val liveLogs: LiveLogRepository,
 ) {
 
     companion object {
@@ -164,11 +166,10 @@ class AntiTamperManager @Inject constructor(
         _state.value = next
         TamperGate.publish(next)
         if (level != SecurityLevel.CLEAN) {
-            Log.w(
-                TAG,
-                "güvenlik-durumu: level=$level mask=0x${mask.toString(16)} " +
-                    "bulgular=${next.decoded.map { it.name }}",
-            )
+            val details = "level=$level mask=0x${mask.toString(16)} " +
+                "bulgular=${next.decoded.map { it.name }}"
+            Log.w(TAG, "güvenlik-durumu: $details")
+            liveLogs.warning("anti-tamper", details)
         }
         return next
     }
@@ -177,6 +178,7 @@ class AntiTamperManager @Inject constructor(
         val next = TamperState.linkFailure(cause)
         _state.value = next
         TamperGate.publish(next)
+        liveLogs.error("anti-tamper", "Native güvenlik çekirdeği yüklenemedi: $cause")
         return next
     }
 }

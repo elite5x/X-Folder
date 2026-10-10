@@ -33,6 +33,11 @@ class SafeTarSanitizeTest {
         assertNull(SafeTar.sanitizePath(root, "../etc/passwd"))
         assertNull(SafeTar.sanitizePath(root, "/etc/passwd"))
         assertNull(SafeTar.sanitizePath(root, "bin/./x"))
-        assertNull(SafeTar.sanitizePath(root, "a\\b"))
+        val backslashPath = SafeTar.sanitizePath(root, "a\\b")
+        if (root.fileSystem.separator == "\\") {
+            assertNull(backslashPath)
+        } else {
+            assertEquals(root.resolve("a\\b"), backslashPath)
+        }
     }
 }

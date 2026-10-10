@@ -1,66 +1,62 @@
 package com.xfolder.secure.vault.desktop
 
+import com.xfolder.secure.vault.virt.RootfsCheck
+import com.xfolder.secure.vault.virt.RootfsIntegrity
 import java.io.File
 
 /**
- * X-Vault Masaüstü — PRoot sandbox yapılandırması (saf `java.io` mantığı).
+ * X-Vault İzole Alan — PRoot sandbox yapılandırması (saf `java.io` mantığı).
  *
- * İki çalıştırma kipi desteklenir:
- *  1. **proot-distro kipi** (varsayılan): `proot-distro login <dağıtım> --
- *     <komut>` önekiyle çalıştırma. Bağlamalar `--bind host:konuk`
- *     bayraklarıyla öneke eklenir.
- *  2. **Doğrudan proot kipi** ([useDirectProot]): paketlenmiş `proot`
- *     ikilisi `-r <rootfs> -b …` ile çağrılır (proot-distro betiği yoksa).
+ * TEK çalıştırma kipi: paketlenmiş `libproot.so` ikilisi doğrudan çağrılır
+ * (`proot -r <rootfs> -0 …`). `proot-distro` ve X11 kipleri KALDIRILDI.
  *
- * Tüm konuk-mutlak yollar ([guestToHost]) rootfs içine hapsedilir: `..`
- * bileşeni içeren yol reddedilir (dizin-kaşışı yok).
+ *  - [prootBinary]: `nativeLibraryDir/libproot.so` (yürütülebilir tek
+ *    kullanıcı-alanı dizini; targetSdk 29+ W^X kısıtı nedeniyle).
+ *  - [prootLoaderBinary]: `nativeLibraryDir/libproot-loader.so`. PRoot,
+ *    konuk süreçleri bu ikili üzerinden başlatır; `PROOT_LOADER` ile
+ *    gösterilmezse PRoot onu geçici dizine yazmaya çalışır ve Android'de
+ *    (yürütme yasağı) başarısız olur.
+ *  - [prootTmpDir]: `PROOT_TMP_DIR` (uygulamaya ait, yazılabilir dizin).
+ *    Android'de `/tmp` yoktur; varsayılan `P_tmpdir` çalışmaz.
+ *
+ * Tüm konuk-mutlak yollar rootfs içine hapsedilir: `..` bileşeni reddedilir.
  */
 data class SandboxConfig(
-    /** Dağıtım adı (örn. `debian`); yalnızca proot-distro kipinde kullanılır. */
-    val distroName: String = "debian",
+    /** Dağıtım adı (kurulum dizini ve marker'da kullanılır). */
+    val distroName: String = "alpine",
     /** Konuk kök dosya sistemi (`/` karşılığı, host tarafı). */
     val rootfsDir: File,
     /** Konuk ev dizini (host tarafı karşılığı, örn. `<rootfs>/root`). */
     val guestHomeDir: File,
-    /** Konuk komutunun önüne eklenen giriş öneki (kabuk YOK, argv dizisi). */
-    val loginPrefix: List<String> = listOf("proot-distro", "login", distroName),
-    /** Doğrudan kipte kullanılacak `proot` ikilisi (host yolu). */
-    val directProotBinary: File? = null,
-    /** true ise [directProotBinary] kullanılır, [loginPrefix] yoksayılır. */
-    val useDirectProot: Boolean = false,
-    /**
-     * Harici X11 sağlayıcı uygulama paketi (örn. Termux-X11 tabanlı).
-     * null ise gömülü sunucu beklenir ([EmbeddedX11Backend] stub'u
-     * fail-closed hata verir — bkz. `docs/MODULE_DESKTOP_GUI.md`).
-     */
-    val x11ProviderPackage: String? = null,
+    /** PRoot ikilisi (host yolu). */
+    val prootBinary: File? = null,
+    /** PRoot konuk-yükleyici ikilisi (`PROOT_LOADER`). */
+    val prootLoaderBinary: File? = null,
+    /** PRoot geçici dizini (`PROOT_TMP_DIR`). */
+    val prootTmpDir: File? = null,
     /**
      * Ek bağlamalar: (hostYolu → konukYolu) çiftleri.
-     *
-     * ⚠️ GÜVENLİK: Bu liste [bindAllowRoots] ile doğrulanır; kök dizin (`/`),
-     * `/system`, `/proc`, `/data` gibi sistem yolları ve `..` içeren yollar
-     * REDDEDİLİR (PRoot kaçışı / host dosya-sistemi sızıntısı). argv kurucuları
-     * doğrulanmış liste için [effectiveExtraBinds] kullanır.
+     * ⚠️ GÜVENLİK: [bindAllowRoots] ile doğrulanır; `/`, `/system`, `/proc`,
+     * `/data` gibi sistem yolları ve `..` içeren yollar REDDEDİLİR.
      */
     val extraBinds: List<Pair<String, String>> = emptyList(),
     /**
      * Bağlamaya izin verilen host kökleri (uygulama-özel dizinler).
-     *
-     * Boş ise yalnızca kötüye-kullanım listesi ([DENIED_HOST_BIND_ROOTS])
-     * uygulanır (geriye dönük uyum). Uygulamada [default] bunu `filesDir` ile
-     * doldurur → katı allowlist.
+     * Boş ise yalnızca kötüye-kullanım listesi ([DENIED_HOST_BIND_ROOTS]) uygulanır.
      */
     val bindAllowRoots: List<File> = emptyList(),
 ) {
 
     /**
      * Verilen host yolunun sandbox'a bağlanması güvenli mi?
-     *  - mutlak olmalı, `..` bileşeni içermemeli, kök dizin olmamalı
+     *  - mutlak olmalı, `..` bileşeni ve `:` içermemeli, kök dizin olmamalı
      *  - [bindAllowRoots] doluysa: kanonik yol bu köklerden birinin ALTINDA
      *  - aksi hâlde: [DENIED_HOST_BIND_ROOTS] altındaki yollar reddedilir
+     *    (ham ve çözümlenmiş yol birlikte; sembolik bağ denylist'i aşamaz)
      */
     fun isBindAllowed(hostPath: String): Boolean {
         if (hostPath.isEmpty() || !hostPath.startsWith("/")) return false
+        if (hostPath.contains(':')) return false  // PRoot "host:guest" ayracı
         if (hostPath.split('/').any { it == ".." }) return false
         val canon = try {
             File(hostPath).canonicalPath
@@ -78,8 +74,10 @@ data class SandboxConfig(
                 canon == rc || canon.startsWith("$rc/")
             }
         }
+        val literal = hostPath.trimEnd('/')
         return DENIED_HOST_BIND_ROOTS.none { denied ->
-            canon == denied || canon.startsWith("$denied/")
+            canon == denied || canon.startsWith("$denied/") ||
+                literal == denied || literal.startsWith("$denied/")
         }
     }
 
@@ -87,12 +85,10 @@ data class SandboxConfig(
     fun isSafeGuestPath(guestPath: String): Boolean =
         guestPath.startsWith("/") &&
             guestPath.length <= MAX_GUEST_PATH &&
+            !guestPath.contains(':') &&
             guestPath.split('/').none { it == ".." }
 
-    /**
-     * Yalnızca doğrulanmış bağlamalar (argv kurucuları bunu kullanır).
-     * Reddedilenler argv'ye ASLA girmez.
-     */
+    /** Yalnızca doğrulanmış bağlamalar (argv kurucuları bunu kullanır). */
     val effectiveExtraBinds: List<Pair<String, String>>
         get() = extraBinds.filter { (h, g) -> isBindAllowed(h) && isSafeGuestPath(g) }
 
@@ -102,16 +98,19 @@ data class SandboxConfig(
         File(guestHomeDir, ".local/share/applications"),
     )
 
-    /** En azından kök dizin + kurulum markerı mevcutsa sandbox "kurulu" sayılır. */
+    /** Rootfs bütünlük denetimi (marker + yapı; ayrıntılı neden içerir). */
+    fun rootfsCheck(): RootfsCheck = RootfsIntegrity.check(rootfsDir)
+
+    /** Sandbox kurulu VE bütünlüklü mü? (asla fırlatmaz.) */
     fun isInstalled(): Boolean = try {
-        rootfsDir.isDirectory && File(rootfsDir, INSTALL_MARKER).isFile
+        rootfsCheck().ok
     } catch (_: Exception) {
         false
     }
 
     /**
-     * Konuk-mutlak yolu (`/usr/bin/x`) host `File` karşılığına çevirir.
-     * `..` bileşeni, göreli yol veya boş girdi → null (red).
+     * Konuk-mutlak yolu host `File` karşılığına çevirir (sözcüksel; sembolik
+     * bağ İZLENMEZ). `..` bileşeni, göreli yol veya boş girdi → null.
      */
     fun guestToHost(guestAbsPath: String): File? {
         if (!guestAbsPath.startsWith("/")) return null
@@ -129,7 +128,7 @@ data class SandboxConfig(
 
         /**
          * Kurulum tamamı markerı: SandboxManager kurulumu bitince yazar.
-         * Marker YOKSA dizin "yarı-kalmış" sayılır ve yeniden kurulur.
+         * İçerik biçimi [RootfsIntegrity] tarafından doğrulanır.
          */
         const val INSTALL_MARKER: String = ".xv-rootfs-ok"
 
@@ -142,18 +141,27 @@ data class SandboxConfig(
             "/dev", "/etc", "/root", "/sbin", "/init", "/metadata", "/config",
         )
 
+        /** PRoot ikili adları (nativeLibraryDir içinde). */
+        const val PROOT_LIB_NAME: String = "libproot.so"
+        const val PROOT_LOADER_LIB_NAME: String = "libproot-loader.so"
+
         /**
          * Uygulama-özel dizin altında varsayılan yerleşim.
-         *
-         * [bindAllowRoots] = `filesDir` → sandbox'a YALNIZCA uygulamanın kendi
-         * özel dizini bağlanabilir (katı allowlist).
+         * [bindAllowRoots] = `filesDir` → katı allowlist.
          */
-        fun default(filesDir: File, distroName: String = "debian"): SandboxConfig {
+        fun default(
+            filesDir: File,
+            distroName: String = "alpine",
+            nativeLibDir: File? = null,
+        ): SandboxConfig {
             val root = File(filesDir, "sandbox/$distroName")
             return SandboxConfig(
                 distroName = distroName,
                 rootfsDir = root,
                 guestHomeDir = File(root, "root"),
+                prootBinary = nativeLibDir?.let { File(it, PROOT_LIB_NAME) },
+                prootLoaderBinary = nativeLibDir?.let { File(it, PROOT_LOADER_LIB_NAME) },
+                prootTmpDir = File(filesDir, "sandbox/tmp"),
                 bindAllowRoots = listOf(filesDir),
             )
         }
