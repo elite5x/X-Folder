@@ -118,10 +118,13 @@ PY
     export PKG_CONFIG_LIBDIR
     export PKG_CONFIG_SYSROOT_DIR=/
   fi
-  pkg-config --exists talloc || fail \
-    "libtalloc-dev bulunamadı ($ABI; pkg-config libdir=${PKG_CONFIG_LIBDIR:-system})"
+  pkg-config --exists talloc libarchive || fail \
+    "libtalloc-dev/libarchive-dev bulunamadı ($ABI; pkg-config libdir=${PKG_CONFIG_LIBDIR:-system})"
 
-  MAKE_ARGS=(CROSS_COMPILE="$CROSS_COMPILE" PKG_CONFIG=pkg-config WITHOUT_PYTHON=1)
+  # The upstream Makefile autodetects SWIG and then tries to include host
+  # Python headers under the target compiler. Disable that optional extension
+  # explicitly; the APK only needs the native PRoot tracer.
+  MAKE_ARGS=(CROSS_COMPILE="$CROSS_COMPILE" PKG_CONFIG=pkg-config HAS_SWIG=)
   make -C "$SRC_DIR/src" clean "${MAKE_ARGS[@]}"
   if [ "$BUILD_M32_LOADER" = 1 ]; then
     make -C "$SRC_DIR/src" loader.elf loader-m32.elf build.h "${MAKE_ARGS[@]}"
