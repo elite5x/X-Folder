@@ -67,22 +67,22 @@ class TerminalDiagnosticScannerTest {
     }
 
     @Test
-    fun optInEmitsOnlyTheRecentSyscallTailWhenTraceeDies() {
+    fun optInEmitsSyscallEntryAndPostTranslationStateWhenTraceeDies() {
         val found = mutableListOf<String>()
         val scanner = TerminalDiagnosticScanner(
             onDiagnostic = found::add,
             captureProotSyscallTail = true,
         )
         val output = (
-            "proot info: vpid 1: sysenter start: openat(0xffffff9c,0x1000) = 0x0\n" +
-                "proot info: vpid 1: sysenter start: read(0x3,0x2000) = 0x8\n" +
+            "proot info: vpid 1: sysenter start: execve(0x1000,0x2000,0x3000)\n" +
+                "proot info: vpid 1: sysenter end: execve(0x4000,0x5000,0x6000)\n" +
                 "proot info: vpid 1: terminated with signal 31\n"
             ).toByteArray()
         scanner.feed(output, 0, output.size)
 
         assertEquals(3, found.size)
-        assertTrue(found[0].contains("syscall trace before failure: vpid 1: sysenter start: openat"))
-        assertTrue(found[1].contains("syscall trace before failure: vpid 1: sysenter start: read"))
+        assertTrue(found[0].contains("(entry): vpid 1: sysenter start: execve"))
+        assertTrue(found[1].contains("(after PRoot translation): vpid 1: sysenter end: execve"))
         assertEquals("proot info: vpid 1: terminated with signal 31", found[2])
     }
 

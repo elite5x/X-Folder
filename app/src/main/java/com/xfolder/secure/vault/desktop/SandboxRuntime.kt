@@ -67,8 +67,8 @@ object SandboxRuntime {
     const val GUEST_PATH: String =
         "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-    /** PRoot level that prints syscall entry registers without verbose exit-register dumps. */
-    const val PROOT_SYSCALL_TRACE_VERBOSE_LEVEL: Int = 3
+    /** PRoot level that prints syscall entry and post-translation registers. */
+    const val PROOT_SYSCALL_TRACE_VERBOSE_LEVEL: Int = 5
 
     /** Konuk PRoot argv'si: `proot -r … -0 … <guestArgv>` (kabuksuz). */
     fun prootArgv(

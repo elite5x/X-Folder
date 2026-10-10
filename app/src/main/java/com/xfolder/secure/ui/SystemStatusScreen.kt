@@ -645,11 +645,12 @@ private fun ProotTraceCard(vm: SystemStatusViewModel) {
     StatusCard(title = "PRoot Syscall Tanılaması (tek oturum)") {
         Text(
             "Açıkken yalnızca bir sonraki Terminal oturumunda PRoot ayrıntılı izleme " +
-                "(-v 3) kullanılır ve istek oturum başlarken otomatik kapanır. PRoot'un " +
-                "son syscall girişleri, süreç hata/sinyalle sonlanırsa X-Folder seçilmiş olaylarına " +
-                "eklenir; ayrıntı terminalde de görünebilir. Sayısal syscall argümanları " +
-                "bellek adresleri içerebilir. Kayıt cihazda kalır, otomatik gönderilmez. " +
-                "X-Folder seccomp filtresi ve ağ kısıtları değişmez.",
+                "(-v 5) kullanılır ve istek oturum başlarken otomatik kapanır. Son syscall " +
+                "girişleri ile PRoot çevirisi sonrası register durumu, süreç hata/sinyalle " +
+                "sonlanırsa X-Folder seçilmiş olaylarına eklenir; ayrıntı terminalde de " +
+                "görünebilir. Sayısal syscall argümanları bellek adresleri içerebilir. Kayıt " +
+                "cihazda kalır, otomatik gönderilmez. X-Folder seccomp filtresi ve ağ " +
+                "kısıtları değişmez.",
             style = MaterialTheme.typography.bodySmall,
             color = XPalette.TextDim,
         )
