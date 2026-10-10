@@ -1,5 +1,3 @@
-import java.net.HttpURLConnection
-import java.net.URL
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -548,88 +546,50 @@ val aliasLegacyReleaseApk = tasks.register("aliasLegacyReleaseApk") {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-//  PROOT — İzole Alan motoru (derleme-zamanı indirme, sha256 pini)
+//  PROOT — İzole Alan motoru (kaynak derlemesi, SHA-256 kaynak pini)
 //
-//  proot ikilisi APK'ya jniLibs/<abi>/libproot.so olarak girer →
-//  nativeLibraryDir'e çıkar → targetSdk 30+ altında filesDir'den
-//  execve YASAK olduğu için yürütülebilir TEK kullanıcı dizini budur.
-//  Kaynak: RESMİ proot-me/proot v5.3.0 release varlıkları (GitHub).
-//  Pin: aşağıdaki PROOT_SHA256 haritası. İlk derlemede hash'ler log'a
-//  yazılır (XVAULT_PROOT_EVIDENCE); SONRAKİ commit'te sabitlenir.
-//  Uyuşmazlık → derleme KIRILIR (fail-closed).
+//  PRoot 5.3.0'ın bulk-memory fallback'lerinde PTRACE_PEEKDATA'dan önce
+//  errno'yu temizlemediği bilinen bir upstream kusurdur (v5.5.0 changelog).
+//  process_vm_readv/writev seccomp nedeniyle reddedilince, errno'yu koruyan
+//  libc'lerde geçerli ptrace sonucu sahte -EFAULT sayılabilir. Kaynak yaması
+//  bunu her PEEKDATA öncesi sıfırlar; seccomp politikası değişmez. Tracer
+//  APK'ya jniLibs/<abi>/libproot.so olarak girer ve nativeLibraryDir'den
+//  çalışır (targetSdk 30+ exec kuralı).
 // ═══════════════════════════════════════════════════════════════════
-val prootVersion = "5.3.0"
-val prootAssetArch = mapOf(
-    "arm64-v8a" to "aarch64",
-    "armeabi-v7a" to "arm",
-    "x86_64" to "x86_64",
-)
-// abi → sha256 (hex). Boş = henüz sabitlenmedi (log'dan alınır).
-val prootSha256 = mapOf<String, String>(
-    // Resmî proot-me/proot v5.3.0 release varlıkları — CI log kanıtından
-    // sabitlendi (run 35691439075; XVAULT_PROOT_EVIDENCE satırları).
-    "arm64-v8a" to "fa10b1a7818c2f5b1dcb5834450570c368c9ecf66d31521509621b95c4538a45",
-    "armeabi-v7a" to "bf186a37c7a19621e5bf3cfdf6bce54bfa2e220f91eb7196318e699ac174cc69",
-    "x86_64" to "d1eb20cb201e6df08d707023efb000623ff7c10d6574839d7bb42d0adba6b4da",
-)
+val prootSourceVersion = "5.3.0"
+val prootAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val prootOutDir = File(projectDir, "src/main/jniLibs")
+val prootBuildScript = rootProject.file("scripts/build_patched_proot.sh")
+val prootErrnoPatch = File(
+    projectDir,
+    "src/main/cpp/third_party/proot-patches/proot-v$prootSourceVersion-peek-errno.patch",
+)
 
-val fetchProot by tasks.registering {
-    outputs.files(prootAssetArch.keys.map { File(prootOutDir, "$it/libproot.so") })
+val buildPatchedProot by tasks.registering {
+    inputs.file(prootBuildScript)
+    inputs.file(prootErrnoPatch)
+    inputs.property("prootSourceVersion", prootSourceVersion)
+    inputs.property(
+        "prootSourceSha256",
+        "7a6438129520d6ee69b271b878dcd00fca2cdf18dbb64826b46a86056c5b3420",
+    )
+    outputs.files(prootAbis.map { File(prootOutDir, "$it/libproot.so") })
     doLast {
-        val outRoot: File = prootOutDir
-        prootAssetArch.forEach { (abi, assetArch) ->
-            val outDir = File(outRoot, abi)
-            val outFile = File(outDir, "libproot.so")
-            if (outFile.isFile && outFile.length() in 300_000L..8_000_000L) {
-                return@forEach // önbellek geçerli
-            }
-            outDir.mkdirs()
-            val url = "https://github.com/proot-me/proot/releases/download/" +
-                "v$prootVersion/proot-v$prootVersion-$assetArch-static"
-            println("XVAULT_PROOT_EVIDENCE indiriliyor abi=$abi url=$url")
-            val conn = URL(url).openConnection() as HttpURLConnection
-            try {
-                conn.connectTimeout = 20_000
-                conn.readTimeout = 60_000
-                conn.instanceFollowRedirects = true
-                conn.inputStream.use { input ->
-                    outFile.outputStream().use { input.copyTo(it) }
-                }
-            } finally {
-                conn.disconnect()
-            }
-            val len = outFile.length()
-            if (len !in 300_000L..8_000_000L) {
-                throw GradleException("proot boyut şüpheli: abi=$abi size=$len")
-            }
-            val head = outFile.inputStream().use { f ->
-                val b = ByteArray(4)
-                f.readNBytes(b, 0, 4)
-                b
-            }
-            if (head[0] != 0x7f.toByte() || head[1] != 'E'.code.toByte() ||
-                head[2] != 'L'.code.toByte() || head[3] != 'F'.code.toByte()
-            ) {
-                throw GradleException("proot ELF değil: abi=$abi")
-            }
-            val md = MessageDigest.getInstance("SHA-256")
-            outFile.inputStream().use { f ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val r = f.read(buf)
-                    if (r < 0) break
-                    md.update(buf, 0, r)
-                }
-            }
-            val hex = md.digest().joinToString("") { b: Byte -> "%02x".format(b) }
-            println("XVAULT_PROOT_EVIDENCE abi=$abi size=$len sha256=$hex")
-            val expected = prootSha256[abi]
-            if (!expected.isNullOrEmpty() && !hex.equals(expected, ignoreCase = true)) {
-                throw GradleException(
-                    "proot sha256 UYUŞMAZLIĞI: abi=$abi beklenen=$expected gerçek=$hex",
-                )
-            }
+        val workDir = File(projectDir, "build/proot-source-build")
+        val process = ProcessBuilder(
+            "bash",
+            prootBuildScript.absolutePath,
+            prootOutDir.absolutePath,
+            workDir.absolutePath,
+        ).directory(rootProject.projectDir).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val exitCode = process.waitFor()
+        if (output.isNotBlank()) println(output.trimEnd())
+        if (exitCode != 0) {
+            throw GradleException(
+                "PRoot $prootSourceVersion kaynak derlemesi başarısız (exit=$exitCode). " +
+                    "Gerekli host/cross derleyicilerini, libtalloc-dev ve uthash-dev paketlerini denetleyin.",
+            )
         }
     }
 }
@@ -731,10 +691,10 @@ val buildProotLoader by tasks.registering {
     }
 }
 
-// jniLib birleştirme görevleri indirmeden önce ikiliyi bekler (tüm varyantlar).
+// jniLib birleştirme görevleri kaynak-tracer derlemesini bekler (tüm varyantlar).
 tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("JniLibFolders")) {
-        dependsOn(fetchProot, buildProotLoader)
+        dependsOn(buildPatchedProot, buildProotLoader)
     }
 }
 

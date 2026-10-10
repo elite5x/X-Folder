@@ -10,7 +10,7 @@ incelemesi önerilir.
 |---|---|---|---|
 | **Xvnc** (TigerVNC 1.15.0, Alpine `community/tigervnc`) | Guest (PRoot içinde), **ayrı süreç** | GPL-2.0 (upstream) / GPL-2.0-or-later (Alpine paketi) | **Hayır.** Kaynak APK'da yok; `apk add` ile guest'e kurulur. |
 | **RFB istemcisi** (`vault/vnc/RfbClient.kt`, `VncView.kt`) | APK (Android) | **Apache-2.0** (proje lisansı), sıfırdan yazıldı | Evet — proje kodu, GPL kodu içermez. |
-| **PRoot** (`libproot.so`, resmî v5.3.0 statik ikili) | APK (`nativeLibraryDir`), exec ile çalışır | **GPL-2.0** (COPYING) | İkili olarak paketlenir (bağlanmaz, çalıştırılır). Kaynak sunumu gerekir. |
+| **PRoot** (`libproot.so`, v5.3.0 kaynak ağacından statik derleme) | APK (`nativeLibraryDir`), exec ile çalışır | **GPL-2.0** (COPYING) | İkili olarak paketlenir (bağlanmaz, çalıştırılır). Kaynak sunumu gerekir. |
 | **PRoot loader** (`libproot-loader.so`, vendor kaynak) | APK, exec ile çalışır | **GPL-2.0** (COPYING) | İkili olarak paketlenir. Kaynak `third_party/proot-loader` içinde. |
 | **Monocypher** (Ed25519) | APK (JNI, statik bağlı) | BSD-2-Clause veya CC0 (ikili seçim) | Evet — izinli lisans. |
 
@@ -47,8 +47,9 @@ ve Alpine paket sayfası.
 ## 4. Yükümlülükler (yayın kontrol listesi)
 
 1. **PRoot (GPL-2.0):** APK'da GPL-2.0 metni (`COPYING`) ve kaynak sunumu: upstream
-   `proot-me/proot` **v5.3.0** etiketi (sha256 pinli; `app/build.gradle.kts` →
-   `fetchProot`) ve vendor edilmiş loader kaynağı (`third_party/proot-loader`).
+   `proot-me/proot` **v5.3.0** etiketi (kaynak arşivi SHA-256 pinli; `app/build.gradle.kts` →
+   `buildPatchedProot`, ptrace errno düzeltme yaması `third_party/proot-patches`) ve vendor
+   edilmiş loader kaynağı (`third_party/proot-loader`).
 2. **Loader kaynağı:** `third_party/proot-loader/COPYING` ve `VENDOR.md` (sha256 tablosu)
    deponun parçasıdır; yayın paketinde de bulunmalıdır.
 3. **Monocypher:** `third_party/monocypher/LICENCE.md` (BSD-2 / CC0 seçimi) korunur.

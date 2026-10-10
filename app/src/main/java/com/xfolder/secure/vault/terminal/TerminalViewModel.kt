@@ -282,7 +282,17 @@ class TerminalViewModel @Inject constructor(
                 session.value = s
                 liveLogs.info("terminal", "PTY/PRoot süreci başlatılıyor")
                 if (s.open(spec, cols, rows)) {
-                    liveLogs.info("terminal-compatibility", "PRoot ptrace(TRACEME) ön denetimi geçti")
+                    if (s.ptracePeekPreservesErrno) {
+                        liveLogs.warning(
+                            "terminal-compatibility",
+                            "ptrace PEEKDATA/POKEDATA geçti; JNI libc başarılı PEEKDATA sonrası errno sentinel'ını korudu. Statik PRoot libc'si farklı olabilir; errno-yamalı tracer kullanılmalı.",
+                        )
+                    } else {
+                        liveLogs.info(
+                            "terminal-compatibility",
+                            "PRoot ptrace(TRACEME/PEEKDATA/POKEDATA) ön denetimi geçti",
+                        )
+                    }
                 }
             } catch (e: Exception) {
                 // Başlatma yolundaki her istisna kullanıcıya nedeniyle gösterilir

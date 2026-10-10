@@ -5,8 +5,9 @@
 - **Lisans:** GPL-2.0 (bkz. `COPYING`, aynı dizin)
 - **Kapsam:** yalnız loader için gereken dosyalar (`src/loader/*`, `src/compat.h`,
   `src/arch.h`, `src/attribute.h`). PRoot'un kendisi (tracer) burada YOKTUR; APK'ya
-  `libproot.so` olarak resmî v5.3.0 statik ikilisi girer (`app/build.gradle.kts`,
-  `fetchProot`, sha256 pinli).
+  `libproot.so` olarak v5.3.0 kaynak ağacından derlenen statik ikili girer
+  (`app/build.gradle.kts`, `buildPatchedProot`; kaynak arşivi SHA-256 pinli ve
+  `third_party/proot-patches` errno yaması uygulanır).
 
 ## Neden vendor?
 

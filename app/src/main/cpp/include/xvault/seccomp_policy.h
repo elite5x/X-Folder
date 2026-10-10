@@ -16,7 +16,8 @@
 //       çekirdekte EPERM. Bu kip ağ kipiyle birlikte kullanılmaz.
 //    4. PRoot izleyici (allowPtrace): yalnızca ptrace.
 //
-//  KASITLI ENGELLENENLER: process_vm_readv/writev (PRoot PEEKDATA'ya düşer),
+//  KASITLI ENGELLENENLER: process_vm_readv/writev (PRoot ptrace bellek
+//  erişimine düşer; tracer PEEKDATA öncesi errno'yu temizleyen yama içerir),
 //  mount/umount2, bpf, userfaultfd, kexec*, init_module, swapon/off,
 //  keyctl, perf_event_open, unshare/setns, seccomp (filtre kurma),
 //  io_uring_*, pidfd_getfd. clone yalnızca ad-alanı bayrağı OLMADAN izinlidir

@@ -41,6 +41,9 @@ jobs:
         shell: bash
         run: python3 scripts/ci_release.py check-version --tag "$GITHUB_REF_NAME"
 
+      - name: PRoot çapraz-derleme araçları (amd64, arm64, armhf)
+        run: sudo bash scripts/install_proot_build_deps.sh
+
       - name: Yayın öncesi testler (host + birim)
         shell: bash
         run: |

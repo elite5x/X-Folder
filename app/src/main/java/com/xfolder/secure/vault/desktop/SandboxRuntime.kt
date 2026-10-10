@@ -57,9 +57,12 @@ data class PreflightResult(
  *    `PROOT_LOADER` (nativeLibraryDir) ve `PROOT_TMP_DIR` ZORUNLUDUR.
  *  - PRoot seçenekleri ilk konumsal argümanda durur; `--` ayırıcısı
  *    kullanılmaz (PRoot onu seçenek sanar).
- *  - `process_vm_readv` seccomp'ta reddedilir; PRoot PEEKDATA'ya düşer.
- *    `PROOT_NO_SECCOMP=1` ile PRoot kendi seccomp hızlandırıcısını
- *    kapatır (iki filtrenin çakışmasını ve "kernel bug" yanıltmasını önler).
+ *  - `process_vm_readv/writev` seccomp'ta reddedilir; PRoot ptrace bellek
+ *    erişimine düşer. Vendored PRoot 5.3.0 tracer'ı, libc'nin önceki errno'yu
+ *    koruyabildiği durumlarda PEEKDATA başarısının sahte EFAULT sayılmaması
+ *    için her PEEKDATA öncesi errno=0 yamasıyla derlenir. Seccomp değişmez.
+ *    `PROOT_NO_SECCOMP=1` PRoot'un kendi seccomp hızlandırıcısını kapatır
+ *    (iki filtrenin çakışmasını ve "kernel bug" yanıltmasını önler).
  */
 object SandboxRuntime {
     const val GUEST_HOME: String = "/root"

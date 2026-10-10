@@ -32,6 +32,11 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: PRoot çapraz-derleme araçları (amd64, arm64, armhf)
+        # Tracer kaynak kodu derlenir; process_vm_* seccomp reddi sonrası
+        # PTRACE_PEEKDATA errno düzeltmesi APK ikilisine dâhil olur.
+        run: sudo bash scripts/install_proot_build_deps.sh
+
       - name: Birim testleri
         shell: bash
         run: |

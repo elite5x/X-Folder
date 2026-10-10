@@ -101,6 +101,11 @@ class PtySession(
     private var readerJob: Job? = null
     private val closed = AtomicBoolean(false)
 
+    /** Bionic/libc PEEKDATA wrapper returned data but left the errno sentinel set. */
+    @Volatile
+    var ptracePeekPreservesErrno: Boolean = false
+        private set
+
     private val callbacks = object : VtCallbacks {
         override fun onTitle(title: String) {
             _title.value = title
@@ -126,15 +131,17 @@ class PtySession(
                 _status.value = Status.Failed("PTY köprüsü kullanılamıyor")
                 return@withContext false
             }
+            ptracePeekPreservesErrno = false
             val ptraceProbe = runCatching { PtyNative.nativeProbePtrace() }
                 .getOrElse { -android.system.OsConstants.EIO }
             if (ptraceProbe < 0) {
                 _status.value = Status.Failed(
-                    "PRoot için ptrace(TRACEME) ön denetimi başarısız " +
+                    "PRoot için ptrace(TRACEME/PEEKDATA/POKEDATA) ön denetimi başarısız " +
                         "(errno ${-ptraceProbe}); cihaz politikası PRoot'u engelliyor olabilir",
                 )
                 return@withContext false
             }
+            ptracePeekPreservesErrno = ptraceProbe == 1
             val w = cols.coerceIn(VtScreen.MIN_DIM, VtScreen.MAX_DIM)
             val h = rows.coerceIn(VtScreen.MIN_DIM, VtScreen.MAX_DIM)
             synchronized(screenLock) {

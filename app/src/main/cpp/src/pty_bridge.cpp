@@ -27,6 +27,7 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>
@@ -92,6 +93,14 @@ bool EnvHas(const std::vector<std::string>& envp, const char* kv) {
     if (s == kv) return true;
   }
   return false;
+}
+
+void KillAndReapProbe(pid_t pid) {
+  if (pid <= 0) return;
+  int status = 0;
+  (void)kill(pid, SIGKILL);
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
 }
 
 SpawnFlags ParseFlags(const std::vector<std::string>& envp) {
@@ -175,13 +184,17 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSystemPageSizeBytes(
 
 JNIEXPORT jint JNICALL
 Java_com_xfolder_secure_vault_terminal_PtyNative_nativeProbePtrace(JNIEnv*, jobject) {
-  // PRoot konuk çocuğunu PTRACE_TRACEME ile izleyebilir kılmak zorunda.
-  // Uygulama süreci izlenmesin diye denemeyi geçici bir çocukta yap.
+  // PRoot needs TRACEME plus PEEKDATA/POKEDATA; test an owned, stopped child
+  // rather than tracing the application process itself.
+  volatile long probe_word = 0x5a13;
+  const long changed_word = 0x5a13 ^ 0x1357;
+  const void* probe_address = const_cast<long*>(&probe_word);
+
   pid_t pid = fork();
   if (pid < 0) return -errno;
   if (pid == 0) {
-    // Terminal çocuğunun politikasıyla aynı: ptrace açık, diğer çağrılar
-    // varsayılan-reddet seccomp profili altında kalır.
+    // Terminal child policy: ptrace is enabled; other calls stay under the
+    // default-deny profile.
     if (xvault::SeccompApply(false, true, false) != 0) _exit(255);
     errno = 0;
     if (ptrace(PTRACE_TRACEME, 0, nullptr, nullptr) != 0) {
@@ -202,24 +215,67 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeProbePtrace(JNIEnv*, jobj
   } while (waited < 0 && errno == EINTR);
   if (waited < 0) {
     const int e = errno;
-    kill(pid, SIGKILL);
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    KillAndReapProbe(pid);
+    return -e;
+  }
+  if (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGSTOP) {
+    if (WIFEXITED(status)) {
+      const int e = WEXITSTATUS(status);
+      return e > 0 && e < 255 ? -e : -EIO;
     }
+    if (WIFSIGNALED(status)) return -EACCES;  // waitpid уже собрал ребёнка.
+    KillAndReapProbe(pid);
+    return -EACCES;
+  }
+
+  // PTRACE_PEEKDATA may return a legitimate -1 word. Seed errno with a
+  // sentinel to detect libc wrappers that leave it stale after successful
+  // peeks—the PRoot 5.3 bulk-memory fallback must explicitly clear it.
+  errno = EPERM;
+  const long initial = ptrace(PTRACE_PEEKDATA, pid,
+                              const_cast<void*>(probe_address), nullptr);
+  const int peek_errno = errno;
+  if (initial == -1 && peek_errno != 0) {
+    KillAndReapProbe(pid);
+    errno = 0;
+    return -peek_errno;
+  }
+  if (initial != probe_word) {
+    KillAndReapProbe(pid);
+    errno = 0;
+    return -EIO;
+  }
+  const bool peek_preserved_errno = peek_errno != 0;
+
+  errno = 0;
+  const long poke_status = ptrace(
+      PTRACE_POKEDATA, pid, const_cast<void*>(probe_address),
+      reinterpret_cast<void*>(static_cast<uintptr_t>(changed_word)));
+  if (poke_status != 0) {
+    const int e = errno > 0 ? errno : EIO;
+    KillAndReapProbe(pid);
+    errno = 0;
     return -e;
   }
 
-  if (WIFSTOPPED(status) && WSTOPSIG(status) == SIGSTOP) {
-    kill(pid, SIGKILL);
-    do {
-      waited = waitpid(pid, &status, 0);
-    } while (waited < 0 && errno == EINTR);
-    return waited == pid ? 0 : -ECHILD;
+  errno = 0;
+  const long verified = ptrace(PTRACE_PEEKDATA, pid,
+                               const_cast<void*>(probe_address), nullptr);
+  const int verify_errno = errno;
+  if (verified == -1 && verify_errno != 0) {
+    KillAndReapProbe(pid);
+    errno = 0;
+    return -verify_errno;
   }
-  if (WIFEXITED(status)) {
-    const int e = WEXITSTATUS(status);
-    return e > 0 && e < 255 ? -e : -EIO;
+  if (verified != changed_word) {
+    KillAndReapProbe(pid);
+    errno = 0;
+    return -EIO;
   }
-  return -EACCES;
+
+  KillAndReapProbe(pid);
+  errno = 0;
+  return peek_preserved_errno ? 1 : 0;
 }
 
 JNIEXPORT jint JNICALL

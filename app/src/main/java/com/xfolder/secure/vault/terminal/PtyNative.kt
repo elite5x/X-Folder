@@ -59,8 +59,8 @@ object PtyNative {
     external fun nativeSystemPageSizeBytes(): Int
 
     /**
-     * Terminal seccomp profili altında PRoot'un PTRACE_TRACEME kullanıp
-     * kullanamayacağını ayrı bir kısa ömürlü çocuk süreçte denetler.
+     * Kısa ömürlü test sürecinde TRACEME/PEEKDATA/POKEDATA yeteneğini denetler.
+     * 0 = geçti; 1 = PEEKDATA geçti ama önceki errno korunuyor; negatif = -errno.
      */
     external fun nativeProbePtrace(): Int
 
