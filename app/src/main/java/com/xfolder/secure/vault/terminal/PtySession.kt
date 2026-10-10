@@ -66,7 +66,7 @@ class PtySession(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val diagnosticScanner = onDiagnostic?.let { callback ->
-        TerminalDiagnosticScanner { line -> runCatching { callback(line) } }
+        TerminalDiagnosticScanner(onDiagnostic = { line -> runCatching { callback(line) } })
     }
     private val screenLock = Any()
     private var screen: VtScreen? = null
