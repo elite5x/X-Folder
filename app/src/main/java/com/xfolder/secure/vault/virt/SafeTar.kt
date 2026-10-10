@@ -158,11 +158,22 @@ object SafeTar {
                     // Mutlak hedefler konuk-içi yollar için olağandır (Alpine: bin/sh → /bin/busybox);
                     // güvenlik, YAZMANIN bağ üzerinden yapılmamasıyla sağlanır (copyFile).
                     requireNoSymlinkAncestor(root, link)
-                    // Üst dizin yoksa oluştur (ata zinciri bağsız doğrulandı); aksi halde
-                    // createSymbolicLink sessizce başarısız olur.
-                    runCatching { link.parent?.let { Files.createDirectories(it) } }
-                    runCatching { Files.deleteIfExists(link) }
-                    runCatching { Files.createSymbolicLink(link, Paths.get(target)) }
+                    // Üst dizin yoksa oluştur (ata zinciri bağsız doğrulandı).
+                    // Bağ oluşturma hatasını yutma: aksi hâlde arşiv "başarılı"
+                    // görünür ama /bin/sh gibi kritik guest yolları eksik kalır.
+                    if (link.toAbsolutePath().normalize() == root.toAbsolutePath().normalize()) {
+                        throw TarPolicyException("rootfs kökü sembolik bağ olamaz: ${entry.name}")
+                    }
+                    try {
+                        link.parent?.let { Files.createDirectories(it) }
+                        Files.deleteIfExists(link)
+                        Files.createSymbolicLink(link, Paths.get(target))
+                    } catch (e: Exception) {
+                        throw TarPolicyException(
+                            "sembolik bağ oluşturulamadı: ${entry.name} -> $target",
+                            e,
+                        )
+                    }
                 }
                 '1' -> { // sert bağ
                     skipFully(input, entry.size)

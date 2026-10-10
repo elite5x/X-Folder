@@ -127,6 +127,21 @@ class SafeTarTest {
     }
 
     @Test
+    fun `sembolik-bag olusturma hatasi sessizce yutulmaz`() {
+        val r = root()
+        val tar = tarEntry("bin", '0', "not-a-directory".toByteArray()) +
+            tarEntry("bin/sh", '2', ByteArray(0), link = "dash")
+
+        try {
+            SafeTar.extract(tar.inputStream(), r)
+            fail("sembolik bağ oluşturma hatası görünür olmalı")
+        } catch (e: TarPolicyException) {
+            assertTrue(e.message.orEmpty().contains("sembolik bağ oluşturulamadı"))
+            assertTrue(e.message.orEmpty().contains("bin/sh"))
+        }
+    }
+
+    @Test
     fun `dosya-dizin-sembolik-bag cikarimi`() {
         val r = root()
         val content = "#!/bin/sh\necho merhaba\n".toByteArray()

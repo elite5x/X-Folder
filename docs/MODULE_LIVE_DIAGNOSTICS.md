@@ -14,6 +14,8 @@ Bu özellik, Terminal/PRoot sorunlarında ADB veya Android'in genel `logcat` eri
 - Anti-tamper uyarıları, OTA/dağıtım işlemlerinin başarı veya hata özeti.
 - Terminal başlangıç/önkoşul hataları, PTY çıkış kodları ve bilinen PRoot/loader tanı satırları (özellikle `proot warning: signal 11 ...`).
 - Terminal açılırken `sysconf(_SC_PAGESIZE)` ile okunan gerçek kernel bellek sayfa boyutu ve `libproot.so`/`libproot-loader.so` ELF `PT_LOAD` hizalama denetimi.
+- Rootfs indiriminin HTTP durumu, bayt sayısı, varsa `Content-Length` ve SHA-256 pin sonucu (URL'nin kendisi kayda yazılmaz); yerel arşivler için bayt sayısı ve pin uygulanmadığı bilgisi.
+- Rootfs yapısı bozuksa `/bin/sh` denetimiyle birlikte üst düzey dosya/dizinler ve olası shell sembolik bağ hedefleri.
 - Yakalanmamış Java istisnaları; varsa bir önceki çalıştırmanın native çökme raporu.
 
 Sayfa boyutu Android API sürümünden çıkarılmaz. ELF denetimi yalnızca mevcut ikililerin hizalamasını raporlar; kernel sayfa boyutunu değiştirmez ve başka PRoot ikilisi seçmez. İkili uyumluluğu kesin değilse kayıt uyarı verir.

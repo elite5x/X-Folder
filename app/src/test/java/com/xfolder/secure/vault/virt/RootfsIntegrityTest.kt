@@ -96,6 +96,7 @@ class RootfsIntegrityTest {
         val check = RootfsIntegrity.check(root)
         assertEquals(RootfsStatus.LAYOUT_BROKEN, check.status)
         assertTrue(check.detail.contains("/bin/sh"))
+        assertTrue(check.detail.contains("bin/sh=bağ→/bin/busybox"))
     }
 
     @Test

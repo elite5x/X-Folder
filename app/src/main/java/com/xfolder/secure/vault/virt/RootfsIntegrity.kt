@@ -140,7 +140,10 @@ object RootfsIntegrity {
         }
         val sh = GuestPath.resolve(rootfs, "/bin/sh")
         if (sh == null || !sh.isFile) {
-            return RootfsCheck(RootfsStatus.LAYOUT_BROKEN, "/bin/sh yok veya bağı bozuk")
+            return RootfsCheck(
+                RootfsStatus.LAYOUT_BROKEN,
+                "/bin/sh yok veya bağı bozuk; ${shellLayoutDetail(rootfs)}",
+            )
         }
         val etc = GuestPath.resolve(rootfs, "/etc")
         if (etc == null || !etc.isDirectory) {
@@ -151,6 +154,40 @@ object RootfsIntegrity {
         }
         return RootfsCheck(RootfsStatus.OK, "hazır")
     }
+
+    /** Hatalı rootfs'te kabuk yolunun hangi bileşeninin eksik olduğunu loglar. */
+    private fun shellLayoutDetail(rootfs: File): String {
+        val topLevel = rootfs.list()
+            ?.sorted()
+            ?.take(16)
+            ?.joinToString(",") { safeDiagnosticText(it, 64) }
+            ?: "okunamadı"
+        val nodes = listOf("bin", "bin/sh", "usr/bin", "usr/bin/sh", "usr/bin/dash", "bin/bash")
+            .joinToString("; ") { path -> "$path=${describeNode(rootfs, path)}" }
+        return "üst=[${topLevel}]; $nodes"
+    }
+
+    private fun describeNode(rootfs: File, relativePath: String): String {
+        val path = File(rootfs, relativePath).toPath()
+        return try {
+            when {
+                Files.isSymbolicLink(path) ->
+                    "bağ→${safeDiagnosticText(Files.readSymbolicLink(path).toString(), 120)}"
+                Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) -> "dosya"
+                Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) -> "dizin"
+                Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) -> "diğer"
+                else -> "yok"
+            }
+        } catch (_: Exception) {
+            "okunamadı"
+        }
+    }
+
+    private fun safeDiagnosticText(value: String, maxLength: Int): String =
+        value.map { char ->
+            val code = char.code
+            if (code < 0x20 || code in 0x7f..0x9f) '?' else char
+        }.joinToString("").take(maxLength)
 
     private fun hasDynamicLoader(rootfs: File): Boolean =
         listOf("/lib", "/usr/lib", "/lib64", "/usr/lib64").any { guestDir ->

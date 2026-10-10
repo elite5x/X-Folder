@@ -235,15 +235,20 @@ class SandboxManager @Inject constructor(
                 }
             }
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            val byteEvidence = "HTTP=$responseCode bytes=$written content-length=${total ?: "bilinmiyor"}"
             if (expectedSha256 == null) {
                 // Pin verilmemiş (kullanıcı URL'i): TLS + kullanıcı sorumluluğu;
                 // uyarı günlüğü — sessiz güven YOK.
                 Log.w(TAG, "sha256 pini yok — doğrulama atlandı (url=$url)")
                 liveLogs.warning("distro", "SHA-256 pini yok; indirilen arşiv bütünlüğü doğrulanmadan kabul ediliyor")
+                liveLogs.warning("distro-download", "$byteEvidence SHA-256=pinsiz")
             } else if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                liveLogs.error("distro-download", "$byteEvidence SHA-256=uyuşmadı")
                 throw IOException(
                     "rootfs sha256 uyuşmazlığı (kurulum REDDEDİLDİ): $actual",
                 )
+            } else {
+                liveLogs.info("distro-download", "$byteEvidence SHA-256=eşleşti")
             }
             onProgress(100)
             completed = true
@@ -287,6 +292,10 @@ class SandboxManager @Inject constructor(
                     if (localTar.length() > MAX_CUSTOM_DOWNLOAD_BYTES) {
                         throw IOException("tar çok büyük (tavan $MAX_CUSTOM_DOWNLOAD_BYTES B)")
                     }
+                    liveLogs.warning(
+                        "distro-download",
+                        "Yerel rootfs arşivi bytes=${localTar.length()} SHA-256=pinsiz",
+                    )
                     localTar
                 } else {
                     val downloadFile = File(context.cacheDir, "custom-rootfs.archive").apply { delete() }
