@@ -32,7 +32,7 @@ class TerminalPrefs @Inject constructor(
         MutableStateFlow(prefs.getBoolean(KEY_PROOT_TRACE_NEXT_SESSION, false))
 
     /**
-     * Bir sonraki terminal oturumunda PRoot ayrıntılı syscall izi (verbose=5).
+     * Bir sonraki terminal oturumunda PRoot ayrıntılı syscall izi (verbose=3).
      * Tek kullanımlıktır; filtreleri değiştirmez ve oturum başlarken tüketilir.
      */
     val prootTraceNextSession: StateFlow<Boolean> = _prootTraceNextSession.asStateFlow()
