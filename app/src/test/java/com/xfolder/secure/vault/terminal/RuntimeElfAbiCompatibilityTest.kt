@@ -62,7 +62,7 @@ class RuntimeElfAbiCompatibilityTest {
     fun missingOrInvalidElfIsUnknownNotAnAbiMismatch() {
         val rootfs = tmp.newFolder("rootfs")
         File(rootfs, "bin").mkdirs()
-        File(rootfs, "bin/sh").writeText("not an ELF")
+        File(rootfs, "bin/sh").writeText("not an ELF, but long enough for the header read")
         val nativeElf = tmp.newFile("native.elf").apply {
             writeBytes(elfHeader(elfClass = 2, machine = 183))
         }
