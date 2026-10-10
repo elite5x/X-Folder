@@ -646,8 +646,10 @@ private fun DistroCenterCard(vm: SystemStatusViewModel) {
         Text(
             "Aktif rootfs'i değiştirir. Kurulu rootfs, uygulamanın özel files/sandbox " +
                 "alanında kalıcıdır ve uygulamayı normal kapatmakla silinmez; ancak " +
-                "X-Vault AES-256 şifreli kasasının içinde değildir. Uygulama verisini " +
-                "temizlemek veya uygulamayı kaldırmak rootfs'i siler. gzip (.tar.gz), " +
+                "X-Vault AES-256-GCM kasasının içinde değildir; Kali `/root` ve `/home` " +
+                "dosyaları da şu anda otomatik şifrelenmez. Yalnızca Güvenli Depolamaya " +
+                "taşınan dosyalar AES-256-GCM ile korunur. Uygulama verisini temizlemek " +
+                "veya uygulamayı kaldırmak rootfs'i siler. gzip (.tar.gz), " +
                 "XZ (.tar.xz — Kali) ve düz tar desteklenir; toplam açma sınırı 2 GiB. " +
                 "Resmî arm64 rootfs'i OLMAYAN dağıtımlar (Linux Mint, Pardus, CachyOS) " +
                 "bu cihazda kullanılamaz — Debian/Ubuntu tabanı önerilir. Andronix vb. " +

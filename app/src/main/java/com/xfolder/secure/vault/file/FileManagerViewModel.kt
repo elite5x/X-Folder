@@ -51,7 +51,7 @@ class FileManagerViewModel @Inject constructor(
 
     sealed interface Event {
         data class Imported(val name: String) : Event
-        data class Exported(val name: String) : Event
+        data class Exported(val name: String, val movedFromVault: Boolean) : Event
         data class Error(val message: String) : Event
         data class LaunchDesktop(val app: DesktopApp) : Event
         data class RunInTerminal(val command: String) : Event
@@ -143,15 +143,17 @@ class FileManagerViewModel @Inject constructor(
     }
 
     /** İçe-aktarma (arayüz belge-seçiciyle baytı verir). */
-    fun importBytes(displayName: String, bytes: ByteArray) {
+    fun importBytes(displayName: String, bytes: ByteArray, sourceUri: Uri) {
         viewModelScope.launch {
             try {
-                val entry = repository.importToVault(displayName, bytes)
+                val entry = repository.importToVault(displayName, bytes, sourceUri)
                 _events.emit(Event.Imported(entry.name))
-                if (_uiState.value.location is BrowserLocation.Vault) refresh()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                emit(Event.Error("içe-aktarılamadı: ${e.message}"))
+                emit(Event.Error("güvenli depolamaya taşıma tamamlanamadı: ${e.message}"))
             } finally {
+                if (_uiState.value.location is BrowserLocation.Vault) refresh()
                 bytes.fill(0) // Hassas kaynak: heap izini azalt.
             }
         }
@@ -160,13 +162,16 @@ class FileManagerViewModel @Inject constructor(
     /** SAF hedefini kullanarak dosyayı dışa aktarır. */
     fun exportFile(entry: VaultEntry, destination: Uri) {
         viewModelScope.launch {
+            val movedFromVault = entry.location is BrowserLocation.Vault
             try {
                 val name = repository.exportFile(entry, destination)
-                _events.emit(Event.Exported(name))
+                _events.emit(Event.Exported(name, movedFromVault))
+                if (movedFromVault && _uiState.value.location is BrowserLocation.Vault) refresh()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                emit(Event.Error("dışa aktarılamadı: ${e.message ?: e.javaClass.simpleName}"))
+                if (movedFromVault && _uiState.value.location is BrowserLocation.Vault) refresh()
+                emit(Event.Error("dışa aktarma/taşıma tamamlanamadı: ${e.message ?: e.javaClass.simpleName}"))
             }
         }
     }

@@ -1,9 +1,12 @@
 package com.xfolder.secure.vault.file.ui
 
 import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,8 +70,9 @@ import kotlinx.coroutines.launch
  * Satıra tıklama türe göre açılır (dizin-iniş / RAM-izleyici / X11
  * başlatma — kararlar `FileManagerViewModel`'dedir).
  *
- * İçe-aktarma: belge-seçici → tavanlı bayt-okuma → `importBytes`
- * (KeyStore/memfd ile şifrelenip `.xvf1` olur).
+ * Taşıma: belge-seçici → tavanlı bayt-okuma → AES-256-GCM ile doğrulanmış
+ * `.xvf1` kopyası → sağlayıcı destekliyorsa kaynak silinir; desteklemezse
+ * işlem geri alınır ve kaynak korunur.
  *
  * NOT: `LaunchDesktop`/`RunInTerminal` olayları burada YOKSAYILIR —
  * onları [VaultWindowManager] tüketip ilgili sekmeye yönlendirir
@@ -86,9 +90,15 @@ fun FileManagerScreen(vm: FileManagerViewModel = hiltViewModel()) {
         vm.events.collect { e ->
             when (e) {
                 is FileManagerViewModel.Event.Imported ->
-                    snackbar.showSnackbar("Kasaya alındı: ${e.name}")
+                    snackbar.showSnackbar("AES-256-GCM ile şifrelenip taşındı; kaynak silindi: ${e.name}")
                 is FileManagerViewModel.Event.Exported ->
-                    snackbar.showSnackbar("Dışa aktarıldı: ${e.name}")
+                    snackbar.showSnackbar(
+                        if (e.movedFromVault) {
+                            "Dışa aktarıldı; kasadaki şifreli kopya silindi: ${e.name}"
+                        } else {
+                            "Dışa aktarıldı: ${e.name}"
+                        },
+                    )
                 is FileManagerViewModel.Event.Error ->
                     snackbar.showSnackbar("Hata: ${e.message}")
                 else -> Unit // Yönlendirme olayları: pencere yöneticisinde.
@@ -97,7 +107,7 @@ fun FileManagerScreen(vm: FileManagerViewModel = hiltViewModel()) {
     }
 
     val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
+        OpenDocumentForMove(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch(Dispatchers.IO) {
@@ -108,12 +118,12 @@ fun FileManagerScreen(vm: FileManagerViewModel = hiltViewModel()) {
                     VaultFileRepository.MAX_IMPORT_BYTES,
                 )
                 if (bytes == null) {
-                    snackbar.showSnackbar("dosya okunamadı ya da çok büyük (>64 MB)")
+                    snackbar.showSnackbar("dosya okunamadı ya da çok büyük (>64 MB); kaynak değişmedi")
                     return@launch
                 }
-                vm.importBytes(name, bytes)
+                vm.importBytes(name, bytes, uri)
             } catch (e: Exception) {
-                snackbar.showSnackbar("içe-aktarılamadı: ${e.message}")
+                snackbar.showSnackbar("güvenli depolamaya taşıma başarısız; kaynak değişmedi: ${e.message}")
             }
         }
     }
@@ -134,7 +144,7 @@ fun FileManagerScreen(vm: FileManagerViewModel = hiltViewModel()) {
             ExtendedFloatingActionButton(
                 onClick = { picker.launch(arrayOf("*/*")) },
             ) {
-                Text("İçe Aktar")
+                Text("Kasaya Taşı")
             }
         },
     ) { padding ->
@@ -397,7 +407,7 @@ private fun EmptyPane(inVault: Boolean) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(
             if (inVault) {
-                "Kasa boş — “İçe Aktar” ile dosya şifreleyip alın."
+                "Kasa boş — “Kasaya Taşı” ile dosyayı AES-256-GCM şifreleyin."
             } else {
                 "Bu dizin boş."
             },
@@ -411,6 +421,28 @@ private fun EmptyPane(inVault: Boolean) {
 // ─────────────────────────────────────────────
 //  Belge-seçici yardımcıları
 // ─────────────────────────────────────────────
+
+/** Okuma + mümkünse yazma/silme izni isteyen belge-seçici. */
+private class OpenDocumentForMove : ActivityResultContract<Array<String>, Uri?>() {
+    override fun createIntent(context: Context, input: Array<String>): Intent =
+        Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = input.singleOrNull() ?: "*/*"
+            if (input.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, input)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION,
+            )
+        }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        if (resultCode == android.app.Activity.RESULT_OK) {
+            intent?.data
+        } else {
+            null
+        }
+}
 
 private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String? {
     return try {
