@@ -11,6 +11,7 @@ import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
 import com.xfolder.secure.vault.virt.SandboxManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Terminal açılamama nedeni (kullanıcıya somut ve eyleme dönük gösterilir).
@@ -186,6 +188,24 @@ class TerminalViewModel @Inject constructor(
         _fault.value = null
 
         viewModelScope.launch {
+            // Kernel page size Android API seviyesinden tahmin edilmez; JNI
+            // sysconf(_SC_PAGESIZE) ve mevcut PRoot ELF segmentleri ölçülür.
+            val pageSizeReport = withContext(Dispatchers.IO) {
+                val pageSize = runCatching { PtyNative.nativeSystemPageSizeBytes() }
+                    .getOrNull()
+                    ?.takeIf { it > 0 }
+                RuntimePageSizeCompatibility.inspect(
+                    pageSizeBytes = pageSize,
+                    prootBinary = config.prootBinary,
+                    loaderBinary = config.prootLoaderBinary,
+                )
+            }
+            if (pageSizeReport.alignmentConfirmed) {
+                liveLogs.info("terminal-compatibility", pageSizeReport.logLine())
+            } else {
+                liveLogs.warning("terminal-compatibility", pageSizeReport.logLine())
+            }
+
             // Motor seçimi: pKVM varsa pVM, yoksa PRoot. Hata düşse de
             // uçbirim akışı kesilmez (fallback zaten politika içinde).
             runCatching { virtEngine.ensureStarted() }

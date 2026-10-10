@@ -35,7 +35,8 @@ dosya yöneticisi (`vault/file`). Pencere yöneticisine üçüncü sekme
 | Dosya | Rol |
 |---|---|
 | `cpp/.../pty_bridge.{h,cpp}` | PTY üretimi + G/Ç + resize/SIGWINCH + bekleme |
-| `terminal/PtyNative.kt` | JNI bildirimi + bulunabilirlik yoklaması |
+| `terminal/PtyNative.kt` | JNI bildirimi + bulunabilirlik yoklaması + çekirdek sayfa-boyutu sorgusu |
+| `terminal/RuntimePageSizeCompatibility.kt` | Gerçek sayfa boyutu ve PRoot/loader ELF PT_LOAD hizalama tanılaması |
 | `terminal/VtScreen.kt` | VT100/XTerm tampon + ayrıştırıcı (saf Kotlin) |
 | `terminal/PtySession.kt` | oturum yaşam-döngüsü + kare-kısma |
 | `terminal/TerminalViewModel.kt` | Hilt VM (kabuk-kurucu + akışlar) |

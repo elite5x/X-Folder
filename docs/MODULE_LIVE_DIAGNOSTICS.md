@@ -13,7 +13,10 @@ Bu özellik, Terminal/PRoot sorunlarında ADB veya Android'in genel `logcat` eri
 - Uygulama açılışı, Android API/ABI bilgisi ve önyükleme adımlarının sonucu.
 - Anti-tamper uyarıları, OTA/dağıtım işlemlerinin başarı veya hata özeti.
 - Terminal başlangıç/önkoşul hataları, PTY çıkış kodları ve bilinen PRoot/loader tanı satırları (özellikle `proot warning: signal 11 ...`).
+- Terminal açılırken `sysconf(_SC_PAGESIZE)` ile okunan gerçek kernel bellek sayfa boyutu ve `libproot.so`/`libproot-loader.so` ELF `PT_LOAD` hizalama denetimi.
 - Yakalanmamış Java istisnaları; varsa bir önceki çalıştırmanın native çökme raporu.
+
+Sayfa boyutu Android API sürümünden çıkarılmaz. ELF denetimi yalnızca mevcut ikililerin hizalamasını raporlar; kernel sayfa boyutunu değiştirmez ve başka PRoot ikilisi seçmez. İkili uyumluluğu kesin değilse kayıt uyarı verir.
 
 Terminale yazılan komutlar ve olağan terminal çıktısı kaydedilmez. PTY tarayıcısı yalnızca bilinen runtime/PRoot hata imzalarını seçer.
 

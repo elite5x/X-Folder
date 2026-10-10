@@ -163,6 +163,16 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativePing(JNIEnv*,
 }
 
 JNIEXPORT jint JNICALL
+Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSystemPageSizeBytes(
+    JNIEnv*, jobject) {
+  // Kernel page size is a device/runtime property, not an Android API-level
+  // property. Read it directly so callers never infer 4 KiB/16 KiB from SDK.
+  const long page_size = sysconf(_SC_PAGESIZE);
+  if (page_size <= 0 || page_size > 1024L * 1024L) return -EINVAL;
+  return static_cast<jint>(page_size);
+}
+
+JNIEXPORT jint JNICALL
 Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSpawn(
     JNIEnv* env, jobject, jobjectArray argvArr, jobjectArray envArr,
     jstring cwdStr, jint rows, jint cols) {
