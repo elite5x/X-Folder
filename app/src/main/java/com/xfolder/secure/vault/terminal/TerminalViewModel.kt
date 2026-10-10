@@ -230,7 +230,9 @@ class TerminalViewModel @Inject constructor(
                 }
                 session.value = s
                 liveLogs.info("terminal", "PTY/PRoot süreci başlatılıyor")
-                s.open(spec, cols, rows)
+                if (s.open(spec, cols, rows)) {
+                    liveLogs.info("terminal-compatibility", "PRoot ptrace(TRACEME) ön denetimi geçti")
+                }
             } catch (e: Exception) {
                 // Başlatma yolundaki her istisna kullanıcıya nedeniyle gösterilir
                 // (uygulama çökmez). CancellationException yukarı iletilir.

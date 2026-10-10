@@ -59,6 +59,12 @@ object PtyNative {
     external fun nativeSystemPageSizeBytes(): Int
 
     /**
+     * Terminal seccomp profili altında PRoot'un PTRACE_TRACEME kullanıp
+     * kullanamayacağını ayrı bir kısa ömürlü çocuk süreçte denetler.
+     */
+    external fun nativeProbePtrace(): Int
+
+    /**
      * PTY üretir ve çocuğu başlatır (fork + execve, kabuk YOK).
      * @return master FD (≥0) ya da negatif `-errno`.
      */

@@ -138,6 +138,14 @@ object RootfsIntegrity {
         if (!MARKER_RE.matches(firstLine)) {
             return RootfsCheck(RootfsStatus.LAYOUT_BROKEN, "işaret dosyası biçimi tanınmıyor")
         }
+        return checkLayout(rootfs)
+    }
+
+    /** Marker gerektirmeyen Linux rootfs yapısı denetimi (arşiv kökünü bulmak için). */
+    internal fun checkLayout(rootfs: File): RootfsCheck {
+        if (!rootfs.isDirectory) {
+            return RootfsCheck(RootfsStatus.MISSING, "rootfs dizini yok")
+        }
         val sh = GuestPath.resolve(rootfs, "/bin/sh")
         if (sh == null || !sh.isFile) {
             return RootfsCheck(

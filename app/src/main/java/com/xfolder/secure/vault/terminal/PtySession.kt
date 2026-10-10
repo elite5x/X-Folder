@@ -122,6 +122,15 @@ class PtySession(
                 _status.value = Status.Failed("PTY köprüsü kullanılamıyor")
                 return@withContext false
             }
+            val ptraceProbe = runCatching { PtyNative.nativeProbePtrace() }
+                .getOrElse { -android.system.OsConstants.EIO }
+            if (ptraceProbe < 0) {
+                _status.value = Status.Failed(
+                    "PRoot için ptrace(TRACEME) ön denetimi başarısız " +
+                        "(errno ${-ptraceProbe}); cihaz politikası PRoot'u engelliyor olabilir",
+                )
+                return@withContext false
+            }
             val w = cols.coerceIn(VtScreen.MIN_DIM, VtScreen.MAX_DIM)
             val h = rows.coerceIn(VtScreen.MIN_DIM, VtScreen.MAX_DIM)
             synchronized(screenLock) {

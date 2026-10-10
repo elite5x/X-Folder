@@ -10,6 +10,9 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -318,9 +321,26 @@ class SandboxManager @Inject constructor(
                 }
                 Log.i(TAG, "özel rootfs açıldı (atlanan=$skipped)")
 
-                File(staging, SandboxConfig.INSTALL_MARKER).writeText(
-                    RootfsIntegrity.markerLine("custom-$label", "custom", null),
-                    Charsets.UTF_8,
+                val markerPath = File(staging, SandboxConfig.INSTALL_MARKER).toPath()
+                // Arşiv içindeki marker güvenilir değildir; varsa (symlink olsa
+                // bile hedefini izlemeyerek) sil ve yalnızca biz oluşturduktan
+                // sonra kurulum doğrulamasına geç.
+                Files.deleteIfExists(markerPath)
+                val wrapper = RootfsArchiveLayout.unwrapSingleRootfsDirectory(staging)
+                if (wrapper != null) {
+                    val safeWrapper = wrapper
+                        .filter { it.isLetterOrDigit() || it in "._-" }
+                        .take(80)
+                    liveLogs.info("distro", "Rootfs arşivinin tek üst dizini açıldı: $safeWrapper")
+                }
+                Files.deleteIfExists(markerPath)
+                Files.write(
+                    markerPath,
+                    RootfsIntegrity.markerLine("custom-$label", "custom", null)
+                        .toByteArray(Charsets.UTF_8),
+                    StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE,
+                    LinkOption.NOFOLLOW_LINKS,
                 )
                 val customCheck = RootfsIntegrity.check(staging)
                 if (!customCheck.ok) {

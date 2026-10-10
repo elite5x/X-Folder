@@ -34,6 +34,7 @@
 
 #include <sys/ioctl.h>
 #include <sys/poll.h>
+#include <sys/ptrace.h>
 #include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -170,6 +171,55 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSystemPageSizeBytes(
   const long page_size = sysconf(_SC_PAGESIZE);
   if (page_size <= 0 || page_size > 1024L * 1024L) return -EINVAL;
   return static_cast<jint>(page_size);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_xfolder_secure_vault_terminal_PtyNative_nativeProbePtrace(JNIEnv*, jobject) {
+  // PRoot konuk çocuğunu PTRACE_TRACEME ile izleyebilir kılmak zorunda.
+  // Uygulama süreci izlenmesin diye denemeyi geçici bir çocukta yap.
+  pid_t pid = fork();
+  if (pid < 0) return -errno;
+  if (pid == 0) {
+    // Terminal çocuğunun politikasıyla aynı: ptrace açık, diğer çağrılar
+    // varsayılan-reddet seccomp profili altında kalır.
+    if (xvault::SeccompApply(false, true, false) != 0) _exit(255);
+    errno = 0;
+    if (ptrace(PTRACE_TRACEME, 0, nullptr, nullptr) != 0) {
+      const int e = errno;
+      _exit(e > 0 && e < 255 ? e : 255);
+    }
+    if (kill(getpid(), SIGSTOP) != 0) {
+      const int e = errno;
+      _exit(e > 0 && e < 255 ? e : 255);
+    }
+    _exit(0);
+  }
+
+  int status = 0;
+  pid_t waited;
+  do {
+    waited = waitpid(pid, &status, WUNTRACED);
+  } while (waited < 0 && errno == EINTR);
+  if (waited < 0) {
+    const int e = errno;
+    kill(pid, SIGKILL);
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    return -e;
+  }
+
+  if (WIFSTOPPED(status) && WSTOPSIG(status) == SIGSTOP) {
+    kill(pid, SIGKILL);
+    do {
+      waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    return waited == pid ? 0 : -ECHILD;
+  }
+  if (WIFEXITED(status)) {
+    const int e = WEXITSTATUS(status);
+    return e > 0 && e < 255 ? -e : -EIO;
+  }
+  return -EACCES;
 }
 
 JNIEXPORT jint JNICALL
