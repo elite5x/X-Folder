@@ -118,22 +118,31 @@ PY
     export PKG_CONFIG_LIBDIR
     export PKG_CONFIG_SYSROOT_DIR=/
   fi
-  pkg-config --exists talloc libarchive || fail \
-    "libtalloc-dev/libarchive-dev bulunamadı ($ABI; pkg-config libdir=${PKG_CONFIG_LIBDIR:-system})"
+  pkg-config --exists talloc || fail \
+    "libtalloc-dev bulunamadı ($ABI; pkg-config libdir=${PKG_CONFIG_LIBDIR:-system})"
+  TALLOC_CFLAGS="$(pkg-config --cflags talloc)"
+  TALLOC_LIBS="$(pkg-config --libs talloc)"
 
   # The upstream Makefile autodetects SWIG and then tries to include host
   # Python headers under the target compiler. Disable that optional extension
-  # explicitly; the APK only needs the native PRoot tracer.
-  MAKE_ARGS=(CROSS_COMPILE="$CROSS_COMPILE" PKG_CONFIG=pkg-config HAS_SWIG=)
+  # explicitly. The APK only needs the PRoot tracer: libarchive is used by the
+  # separate CARE target, which is not built here, so query talloc only.
+  MAKE_ARGS=(
+    CROSS_COMPILE="$CROSS_COMPILE"
+    PKG_CONFIG=pkg-config
+    HAS_SWIG=
+    CFLAGS="-g -Wall -Wextra -O2 $TALLOC_CFLAGS"
+    LDFLAGS="-static -Wl,-z,noexecstack $TALLOC_LIBS"
+  )
   make -C "$SRC_DIR/src" clean "${MAKE_ARGS[@]}"
   if [ "$BUILD_M32_LOADER" = 1 ]; then
     make -C "$SRC_DIR/src" loader.elf loader-m32.elf build.h "${MAKE_ARGS[@]}"
   else
     make -C "$SRC_DIR/src" loader.elf build.h "${MAKE_ARGS[@]}"
   fi
-  # LDFLAGS is an environment variable so the upstream Makefile can append
-  # pkg-config's -ltalloc while still producing a fully static tracer.
-  env LDFLAGS="-static" make -C "$SRC_DIR/src" proot "${MAKE_ARGS[@]}"
+  # Makefile variables are supplied on the command line to restrict the
+  # tracer's static link to libtalloc (the unused CARE target needs libarchive).
+  make -C "$SRC_DIR/src" proot "${MAKE_ARGS[@]}"
 
   BUILT="$SRC_DIR/src/proot"
   [ -s "$BUILT" ] || fail "PRoot çıktısı boş ($ABI)"

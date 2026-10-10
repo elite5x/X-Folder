@@ -588,7 +588,7 @@ val buildPatchedProot by tasks.registering {
         if (exitCode != 0) {
             throw GradleException(
                 "PRoot $prootSourceVersion kaynak derlemesi başarısız (exit=$exitCode). " +
-                    "Gerekli host/cross derleyicilerini, libtalloc-dev/libarchive-dev ve uthash-dev paketlerini denetleyin.",
+                    "Gerekli host/cross derleyicilerini, libtalloc-dev ve uthash-dev paketlerini denetleyin.",
             )
         }
     }

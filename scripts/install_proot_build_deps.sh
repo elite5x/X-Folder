@@ -41,9 +41,6 @@ apt-get install -y \
   build-essential \
   crossbuild-essential-arm64 \
   crossbuild-essential-armhf \
-  libarchive-dev \
-  libarchive-dev:arm64 \
-  libarchive-dev:armhf \
   libtalloc-dev \
   libtalloc-dev:arm64 \
   libtalloc-dev:armhf \
