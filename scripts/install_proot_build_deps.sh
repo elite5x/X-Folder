@@ -36,8 +36,8 @@ deb [arch=arm64,armhf] http://ports.ubuntu.com/ubuntu-ports ${CODENAME}-security
 EOF
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -qq -y \
+apt-get update
+apt-get install -y \
   build-essential \
   crossbuild-essential-arm64 \
   crossbuild-essential-armhf \
