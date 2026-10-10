@@ -45,11 +45,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.xfolder.secure.ui.theme.XPalette
 import com.xfolder.secure.ui.theme.XSpace
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -61,7 +66,7 @@ import kotlinx.coroutines.withContext
  *  1. Sanallaştırma motoru: seçilen motor (pVM/pKVM veya PRoot), gerekçe,
  *     cihaz yetenekleri, "yeniden tara" eylemi.
  *  2. Önyükleme adımları: hangi adım düştü (anti-tamper, servis, …).
- *  3. Canlı X-Folder kayıtları — açılış, hata ve Terminal/PRoot olayları; ADB'siz kopyalanabilir.
+ *  3. X-Folder UID/PID ile filtrelenmiş gerçek Android logcat'i ve sınırlı olay tanılaması.
  *
  * Erişilebilirlik: durum renkleri TEK başına anlam taşımaz; her satırda
  * metin etiketi vardır.
@@ -75,15 +80,26 @@ fun SystemStatusScreen(
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val liveLogState by vm.liveLogState.collectAsStateWithLifecycle()
+    val appProcessLogState by vm.appProcessLogState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val clipboardManager = remember(context) {
         context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
     }
     var liveLogText by remember { mutableStateOf("") }
     var copiedLogs by remember { mutableStateOf(false) }
+    var copiedAppLogs by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.refresh() }
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                vm.refreshAppProcessLogs()
+                delay(5_000L)
+            }
+        }
+    }
     LaunchedEffect(liveLogState.entries) {
         liveLogText = withContext(Dispatchers.Default) { vm.displayLiveLogs() }
     }
@@ -247,10 +263,85 @@ fun SystemStatusScreen(
             )
         }
 
-        StatusCard(title = "Canlı X-Folder Kayıtları") {
+        StatusCard(title = "X-Folder Gerçek Android Logcat'i") {
             Text(
-                "Açılış, güvenlik, güncelleme/dağıtım ve Terminal/PRoot olayları burada görünür. " +
-                    "Komutların ve normal terminal çıktısının tamamı kaydedilmez; kayıtlar cihazda kalır ve otomatik gönderilmez.",
+                "Android'in gerçek logcat tamponu okunur; önce X-Folder UID'siyle tüm uygulama süreçleri " +
+                    "filtrelenir, gerekirse yalnız X-Folder PID'leri sorgulanır. OneUI veya başka uygulamaların " +
+                    "loglarını isteyen filtresiz bir komut çalıştırılmaz. Root/ADB gerekmez; satırlar kronolojiktir ve yeniler aşağıdadır.",
+                style = MaterialTheme.typography.bodySmall,
+                color = XPalette.TextDim,
+            )
+            Text(
+                "Filtre: ${appProcessLogState.filterDescription.ifBlank { "hazırlanıyor" }} · " +
+                    "çalışan X-Folder PID'leri: ${appProcessLogState.runningPids.joinToString().ifBlank { "—" }} · " +
+                    "${appProcessLogState.lineCount} satır" +
+                    (if (appProcessLogState.truncated) " · eski satırlar boyut sınırında kesildi" else ""),
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
+            if (appProcessLogState.loading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (appProcessLogState.text.isBlank()) {
+                    Text("X-Folder süreç kayıtları okunuyor…", color = XPalette.TextDim)
+                }
+            }
+            appProcessLogState.error?.let { error ->
+                Text(error, style = MaterialTheme.typography.bodySmall, color = XPalette.Warning)
+            }
+            if (appProcessLogState.text.isBlank()) {
+                if (appProcessLogState.error == null && !appProcessLogState.loading) {
+                    Text("Bu tamponda X-Folder kaydı yok; yeni kayıtlar geldikçe otomatik yenilenir.", color = XPalette.TextDim)
+                }
+            } else {
+                Text(
+                    appProcessLogState.text,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = XPalette.Text,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 72.dp, max = 360.dp)
+                        .background(XPalette.Void)
+                        .verticalScroll(rememberScrollState())
+                        .padding(XSpace.s),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(XSpace.s)) {
+                OutlinedButton(
+                    enabled = !appProcessLogState.loading,
+                    onClick = {
+                        copiedAppLogs = false
+                        vm.refreshAppProcessLogs()
+                    },
+                ) { Text(if (appProcessLogState.loading) "Okunuyor…" else "Yenile") }
+                OutlinedButton(
+                    enabled = appProcessLogState.updatedAtEpochMs != null,
+                    onClick = {
+                        copiedAppLogs = false
+                        scope.launch {
+                            val text = withContext(Dispatchers.Default) { vm.exportAppProcessLogs() }
+                            copiedAppLogs = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    clipboardManager.setPrimaryClip(
+                                        android.content.ClipData.newPlainText("X-Folder Android logcat", text),
+                                    )
+                                }.isSuccess
+                            }
+                        }
+                    },
+                ) { Text(if (copiedAppLogs) "Kopyalandı" else "Uygulama Logcat'ini Kopyala") }
+            }
+            Text(
+                "Bu gerçek kayıtlar gizli bilgi içerebilir. Diske yazılmaz veya gönderilmez; panoya yalnızca " +
+                    "kopyalama düğmesine bastığında alınır.",
+                style = MaterialTheme.typography.labelSmall,
+                color = XPalette.TextDim,
+            )
+        }
+
+        StatusCard(title = "X-Folder Seçilmiş Olay Tanılaması") {
+            Text(
+                "Açılış, güvenlik, güncelleme/dağıtım ve Terminal/PRoot için uygulamanın seçilmiş tanı olayları. " +
+                    "Gerçek Android logcat'i yukarıdaki karttadır; bu ayrı akış cihazda tutulur ve otomatik gönderilmez.",
                 style = MaterialTheme.typography.bodySmall,
                 color = XPalette.TextDim,
             )
@@ -294,17 +385,17 @@ fun SystemStatusScreen(
                             }
                         }
                     },
-                ) { Text(if (copiedLogs) "Kopyalandı" else "Kayıtları Kopyala") }
+                ) { Text(if (copiedLogs) "Kopyalandı" else "Olayları Kopyala") }
                 OutlinedButton(
                     enabled = liveLogState.entries.isNotEmpty(),
                     onClick = {
                         vm.clearLiveLogs()
                         copiedLogs = false
                     },
-                ) { Text("Temizle") }
+                ) { Text("Olayları Temizle") }
             }
             Text(
-                "Kopyalama için en fazla son 200 kayıt kullanılır; arayüz ve dosya boyutu sınırlıdır.",
+                "Bu olay akışında en fazla son 200 kayıt kullanılır; gerçek logcat kartından ayrıdır.",
                 style = MaterialTheme.typography.labelSmall,
                 color = XPalette.TextDim,
             )

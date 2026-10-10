@@ -29,7 +29,7 @@ internal data class ElfPageAlignment(
     }
 }
 
-/** Runtime kernel page size and ELF load-segment alignment summary for PRoot. */
+/** Runtime kernel page size and ELF load-segment alignment for terminal binaries. */
 internal data class RuntimePageSizeReport(
     val pageSizeBytes: Int?,
     val binaries: List<ElfPageAlignment>,
@@ -80,6 +80,7 @@ internal object RuntimePageSizeCompatibility {
         pageSizeBytes: Int?,
         prootBinary: File?,
         loaderBinary: File?,
+        additionalBinaries: List<Pair<String, File?>> = emptyList(),
     ): RuntimePageSizeReport {
         val pageSize = pageSizeBytes
             ?.takeIf { it > 0 }
@@ -91,7 +92,7 @@ internal object RuntimePageSizeCompatibility {
             binaries = listOf(
                 inspectElf("libproot.so", prootBinary, pageSize),
                 inspectElf("libproot-loader.so", loaderBinary, pageSize),
-            ),
+            ) + additionalBinaries.map { (label, file) -> inspectElf(label, file, pageSize) },
         )
     }
 

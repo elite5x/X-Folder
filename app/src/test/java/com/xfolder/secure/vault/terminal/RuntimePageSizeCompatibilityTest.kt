@@ -45,6 +45,21 @@ class RuntimePageSizeCompatibilityTest {
         assertTrue(report.logLine().contains("sayfa-boyutu-bilinmiyor"))
     }
 
+    @Test
+    fun alsoChecksTheSelectedGuestExecutableAlignment() {
+        val elf = createElf64(alignment = 16 * 1024L)
+
+        val report = RuntimePageSizeCompatibility.inspect(
+            pageSizeBytes = 16 * 1024,
+            prootBinary = elf,
+            loaderBinary = elf,
+            additionalBinaries = listOf("konuk:/bin/bash" to elf),
+        )
+
+        assertTrue(report.alignmentConfirmed)
+        assertTrue(report.logLine().contains("konuk:/bin/bash PT_LOAD=1"))
+    }
+
     private fun createElf64(alignment: Long): File {
         val bytes = ByteBuffer.allocate(64 + 56).order(ByteOrder.LITTLE_ENDIAN)
         bytes.put(byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()))

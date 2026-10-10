@@ -7,7 +7,7 @@
 
 ## ADB'siz tanılama
 
-Uygulama açılışı, başlatma hataları ve Terminal/PRoot olaylarını **Sistem Durumu → Canlı X-Folder Kayıtları** kartından okuyup kopyalayabilirsiniz. Kapsam ve gizlilik sınırları için [`MODULE_LIVE_DIAGNOSTICS.md`](MODULE_LIVE_DIAGNOSTICS.md) belgesine bakın.
+X-Folder'ın gerçek Android logcat kayıtlarını **Sistem Durumu → X-Folder Gerçek Android Logcat'i** kartında uygulama UID/PID filtresiyle okuyup kopyalayabilirsiniz. Seçilmiş başlangıç/Terminal tanı olayları ayrı karttadır. Kapsam ve gizlilik sınırları için [`MODULE_LIVE_DIAGNOSTICS.md`](MODULE_LIVE_DIAGNOSTICS.md) belgesine bakın.
 
 ---
 
@@ -137,7 +137,7 @@ CharArray bellekte sıfırlanır.
    kayıt sonrası önceki handler'a devredilir → tombstone bozulmaz).
 2. **Launcher→Kasa yolu fail-safe:** `GuiDesktopActivity` çökerse süreç
    ÖLMEZ; düz-View güvenli moda düşer + kayıt yazar + "Sistem Durumunu aç".
-3. Açılış ve Terminal/PRoot kanıtları için **Sistem Durumu → Canlı X-Folder Kayıtları → Kayıtları Kopyala**'yı kullanın. Bu, seçilmiş uygulama olaylarını ve varsa önceki çökme raporunu içerir; genel Android `logcat` değildir.
+3. Android logcat'ten X-Folder süreçlerine ait gerçek kayıtlar için **Sistem Durumu → X-Folder Gerçek Android Logcat'i → Uygulama Logcat'ini Kopyala**'yı kullanın. Yalnız X-Folder UID/PID'si filtrelenir; OneUI/diğer uygulama logları sorgulanmaz. Seçilmiş olay akışını ve varsa önceki çökme raporunu ayrıca **X-Folder Seçilmiş Olay Tanılaması → Olayları Kopyala** ile alabilirsiniz.
 4. Önce **en son APK'yı kurduğunuzdan** emin olun: run `35637783432`
    (`BUILD SUCCESSFUL in 6m 21s`; APK 2.472.420 B; sha256 `017a7efd…`;
    `apksigner Verifies (v2)`; launcher ✓; `sharedUserId=yok`). Eski

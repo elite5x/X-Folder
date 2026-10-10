@@ -7,9 +7,11 @@ import com.xfolder.secure.vault.desktop.GuestCommand
 import com.xfolder.secure.vault.desktop.PreflightProblem
 import com.xfolder.secure.vault.desktop.SandboxConfig
 import com.xfolder.secure.vault.desktop.SandboxRuntime
+import com.xfolder.secure.vault.virt.GuestPath
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
 import com.xfolder.secure.vault.virt.SandboxManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -189,21 +191,55 @@ class TerminalViewModel @Inject constructor(
 
         viewModelScope.launch {
             // Kernel page size Android API seviyesinden tahmin edilmez; JNI
-            // sysconf(_SC_PAGESIZE) ve mevcut PRoot ELF segmentleri ölçülür.
-            val pageSizeReport = withContext(Dispatchers.IO) {
-                val pageSize = runCatching { PtyNative.nativeSystemPageSizeBytes() }
-                    .getOrNull()
-                    ?.takeIf { it > 0 }
-                RuntimePageSizeCompatibility.inspect(
-                    pageSizeBytes = pageSize,
-                    prootBinary = config.prootBinary,
-                    loaderBinary = config.prootLoaderBinary,
+            // sysconf(_SC_PAGESIZE) ile runtime ELF'leri ölçülür. ELF ABI
+            // başlıkları uygulamanın kendi UID'siyle salt-okunur incelenir.
+            val diagnosticReports = try {
+                withContext(Dispatchers.IO) {
+                    val guestShell = SandboxRuntime.terminalShellGuestPath(config)
+                    val guestExecutable = GuestPath.resolve(config.rootfsDir, guestShell)
+                    val seccompLibrary = config.prootBinary?.parentFile?.let { File(it, "libxvault.so") }
+                    val pageSize = runCatching { PtyNative.nativeSystemPageSizeBytes() }
+                        .getOrNull()
+                        ?.takeIf { it > 0 }
+                    val pageReport = RuntimePageSizeCompatibility.inspect(
+                        pageSizeBytes = pageSize,
+                        prootBinary = config.prootBinary,
+                        loaderBinary = config.prootLoaderBinary,
+                        additionalBinaries = listOf("konuk:$guestShell" to guestExecutable),
+                    )
+                    val abiReport = RuntimeElfAbiCompatibility.inspect(
+                        rootfs = config.rootfsDir,
+                        guestPath = guestShell,
+                        seccompLibrary = seccompLibrary,
+                        prootBinary = config.prootBinary,
+                        loaderBinary = config.prootLoaderBinary,
+                    )
+                    pageReport to abiReport
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                liveLogs.warning(
+                    "terminal-compatibility",
+                    "ELF/sayfa uyumluluk tanılaması yapılamadı; başlatma sürdürülecek",
+                    e,
                 )
+                null
             }
-            if (pageSizeReport.alignmentConfirmed) {
-                liveLogs.info("terminal-compatibility", pageSizeReport.logLine())
-            } else {
-                liveLogs.warning("terminal-compatibility", pageSizeReport.logLine())
+            diagnosticReports?.let { (pageSizeReport, elfAbiReport) ->
+                if (pageSizeReport.alignmentConfirmed) {
+                    liveLogs.info("terminal-compatibility", pageSizeReport.logLine())
+                } else {
+                    liveLogs.warning("terminal-compatibility", pageSizeReport.logLine())
+                }
+                when {
+                    elfAbiReport.hasMismatch ->
+                        liveLogs.warning("terminal-compatibility", elfAbiReport.logLine())
+                    elfAbiReport.complete ->
+                        liveLogs.info("terminal-compatibility", elfAbiReport.logLine())
+                    else ->
+                        liveLogs.warning("terminal-compatibility", elfAbiReport.logLine())
+                }
             }
 
             // Motor seçimi: pKVM varsa pVM, yoksa PRoot. Hata düşse de

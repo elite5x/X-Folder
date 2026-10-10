@@ -101,7 +101,7 @@ class GuiDesktopActivity : ComponentActivity() {
         val detail = TextView(ctx).apply {
             text = "Kasa kabuğu (Terminal/Masaüstü) başlatılamadı; uygulama " +
                 "ÇÖKMEDİ.\n\n${t.javaClass.simpleName}: ${t.message ?: "-"}\n\n" +
-                "Ayrıntı: Sistem Durumu → Canlı X-Folder Kayıtları."
+                "Ayrıntı: Sistem Durumu → X-Folder Gerçek Android Logcat'i / Seçilmiş Olay Tanılaması."
             setTextColor(Color.parseColor("#E6EAF2"))
             textSize = 14f
             setPadding(0, 32, 0, 48)

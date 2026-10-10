@@ -1,14 +1,28 @@
-# X-Folder uygulama içi canlı kayıtlar
+# X-Folder uygulama içi logcat ve tanılama kayıtları
 
-Bu özellik, Terminal/PRoot sorunlarında ADB veya Android'in genel `logcat` erişimi olmadan X-Folder'ın kendi tanılama olaylarını görmeyi sağlar.
+Sistem Durumu ekranında iki ayrı kayıt akışı bulunur:
+
+1. **X-Folder Gerçek Android Logcat'i**: Android'in gerçek log tamponundaki X-Folder kayıtlarını gösterir. Önce X-Folder uygulama UID'siyle filtreler (ana süreç ve aynı UID'deki X-Folder servis süreçleri); cihazdaki `logcat` sürümü UID filtresini desteklemiyorsa yalnızca X-Folder'a ait çalışan PID'leri tek tek sorgular. Filtresiz `logcat -d` çalıştırılmaz; OneUI ve diğer uygulamaların logları istenmez.
+2. **X-Folder Seçilmiş Olay Tanılaması**: X-Folder'ın hata/başlangıç/terminal olaylarından oluşturduğu sınırlı, kalıcı tanı günlüğüdür.
 
 ## Kullanım
 
 1. X-Folder'da **Sistem Durumu** sekmesini açın.
-2. **Canlı X-Folder Kayıtları** kartında son olayları inceleyin (en yeniler üstte).
-3. **Kayıtları Kopyala** ile son tanılama paketini panoya alın. Kart içindeki **Temizle**, canlı kayıt dosyasını ve önceki Java/native çökme raporlarını siler.
+2. **X-Folder Gerçek Android Logcat'i** kartı görünürken kayıtlar yaklaşık beş saniyede bir yenilenir. **Yenile** ile elle de okunabilir.
+3. **Uygulama Logcat'ini Kopyala**, yalnızca Android'in X-Folder UID/PID filtresinden dönen anlık görüntüyü panoya alır. **Olayları Kopyala**, seçilmiş tanı olaylarını kopyalar.
+4. **Olayları Temizle** yalnızca seçilmiş tanı akışını ve önceki çökme raporunu temizler; Android logcat tamponunu silmez.
 
-## Neler kaydedilir
+Gerçek logcat akışı cihazda kalır, X-Folder tarafından dosyaya yazılmaz veya otomatik gönderilmez. Log satırları gizli bilgi içerebileceğinden panoya yalnızca kullanıcı kopyalama düğmesine bastığında alınır. Android kendi UID/PID kayıtlarına erişimi reddederse ekranda hata gösterilir; uygulama daha geniş logları okumaya çalışmaz.
+
+## Gerçek Android logcat akışının kapsamı
+
+- `logcat -b all -d -v threadtime --uid=<X-Folder UID>` ile tamponun X-Folder UID'sine ait satırları istenir. Bu, uygulamanın ana süreci ve aynı uygulama UID'sindeki `:xfolder_core` / `:xfolder_crypto` süreçlerini kapsar.
+- `--uid` seçeneği yoksa, ActivityManager'dan X-Folder paketine ait çalışan PID'ler alınır ve her biri için ayrı `--pid=<PID>` filtresi kullanılır. Bu eski sürüm geri dönüşü yalnız çalışan PID'leri kapsayabilir.
+- Hiçbir durumda UID/PID filtresi olmadan genel logcat dökümü alınmaz; `READ_LOGS`, root veya ADB izni istenmez.
+- Ekran/bellek kullanımı sınırlıdır: en fazla 3.000 satır veya 350.000 karakter tutulur; sınır aşılırsa eski satırlar atılır ve arayüzde belirtilir. Bu, Android'in kendi halka log tamponunun dışında ayrıca oluşturulmuş kalıcı bir arşiv değildir.
+- Android sürümünün kendi süreç kayıtlarını okuma erişimini vermediği cihazlarda gerçek logcat kartı açık hata gösterir. Bu durumda seçilmiş tanı olayı akışı kullanılabilir; genel logları okumak için izin yükseltilmez.
+
+## Seçilmiş olay akışında neler kaydedilir
 
 - Uygulama açılışı, Android API/ABI bilgisi ve önyükleme adımlarının sonucu.
 - Anti-tamper uyarıları, OTA/dağıtım işlemlerinin başarı veya hata özeti.
@@ -20,12 +34,11 @@ Bu özellik, Terminal/PRoot sorunlarında ADB veya Android'in genel `logcat` eri
 
 Sayfa boyutu Android API sürümünden çıkarılmaz. ELF denetimi yalnızca mevcut ikililerin hizalamasını raporlar; kernel sayfa boyutunu değiştirmez ve başka PRoot ikilisi seçmez. İkili uyumluluğu kesin değilse kayıt uyarı verir.
 
-Terminale yazılan komutlar ve olağan terminal çıktısı kaydedilmez. PTY tarayıcısı yalnızca bilinen runtime/PRoot hata imzalarını seçer.
+Terminale yazılan komutlar ve olağan terminal çıktısı seçilmiş olay dosyasına kaydedilmez. PTY tanı akışı yalnızca bilinen runtime/PRoot hata imzalarını seçer. Android logcat kartı ise cihazın gerçek Android logcat satırlarını gösterir; bu iki akış farklı amaçlar içindir.
 
-## Kaynak ve sınırlar
+## Seçilmiş olay akışının kaynak ve sınırları
 
 - Kayıtlar uygulamanın özel `files/diag/live_xfolder.log` dosyasındadır; ağ üzerinden gönderilmez.
-- X-Folder genel Android `logcat`'ini okuyamaz ve bu özellik de onu okumaz. Yalnızca uygulamanın açıkça kaydettiği olayları içerir.
-- Ana süreçte yazılır; dosya I/O'su tek arka plan iş parçacığındadır. UI, en fazla 80 girdiyi ve 24 KiB metni gösterir; kopya en fazla 200 girdiyi ve 64 KiB metni içerir. Bellek halkası 200 girdide, disk dosyası 256 KiB'ta döndürülür.
-- Uzun hata metinleri ve istisna yığınları kısaltılır; yaygın parola/token/Authorization alanları ve URL kullanıcı bilgileri kaydedilmeden önce maskelenir. Tanılama kopyası kullanıcı eylemiyle panoya yazılır.
-- ADB `logcat`, kernel tombstone'ları veya X-Folder tarafından yakalanmayan native süreç çökmeleri bu kartta görünmeyebilir.
+- Ana süreçte yazılır; dosya I/O'su tek arka plan iş parçacığındadır. UI en fazla 80 girdiyi ve 24 KiB metni gösterir; olay kopyası en fazla 200 girdiyi ve 64 KiB metni içerir. Bellek halkası 200 girdide, disk dosyası 256 KiB'ta döndürülür.
+- Uzun hata metinleri ve istisna yığınları kısaltılır; yaygın parola/token/Authorization alanları ve URL kullanıcı bilgileri kaydedilmeden önce maskelenir.
+- ADB `logcat`, kernel tombstone'ları veya X-Folder tarafından yakalanmayan native süreç çökmeleri seçilmiş olay akışında görünmeyebilir; gerçek logcat kartı yalnızca X-Folder UID/PID kayıtlarına erişebildiği ölçüde bunları gösterebilir.

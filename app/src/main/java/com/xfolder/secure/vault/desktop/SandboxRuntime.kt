@@ -153,13 +153,28 @@ object SandboxRuntime {
     )
 
     /**
+     * Seçilen etkileşimli konuk kabuğunun rootfs içindeki mutlak yolu.
+     * Kurulu rootfs'te Bash yoksa PRoot'un kullanacağı `/bin/sh` döner.
+     */
+    fun terminalShellGuestPath(config: SandboxConfig): String =
+        if (GuestPath.resolve(config.rootfsDir, "/bin/bash")?.isFile == true) {
+            "/bin/bash"
+        } else {
+            "/bin/sh"
+        }
+
+    /**
      * Etkileşimli kabuk: `/bin/bash --login` (varsa) yoksa `/bin/sh -l`.
      * PRoot ya da rootfs hazır değilse null (çağıran [preflight] ile nedeni verir).
      */
     fun terminalShell(config: SandboxConfig, netShell: Boolean = false): GuestCommand? {
         if (config.prootBinary == null || !config.isInstalled()) return null
-        val hasBash = GuestPath.resolve(config.rootfsDir, "/bin/bash")?.isFile == true
-        val shell = if (hasBash) listOf("/bin/bash", "--login") else listOf("/bin/sh", "-l")
+        val shellPath = terminalShellGuestPath(config)
+        val shell = if (shellPath == "/bin/bash") {
+            listOf(shellPath, "--login")
+        } else {
+            listOf(shellPath, "-l")
+        }
         return command(
             config,
             shell,
