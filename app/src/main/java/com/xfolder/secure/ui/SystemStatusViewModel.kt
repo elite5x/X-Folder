@@ -109,6 +109,7 @@ class SystemStatusViewModel @Inject constructor(
 
     private val _devNetShell = MutableStateFlow(false)
     val devNetShell: StateFlow<Boolean> = _devNetShell.asStateFlow()
+    val prootTraceNextSession: StateFlow<Boolean> = terminalPrefs.prootTraceNextSession
 
     init {
         // Başlangıç görüntüsünü derle (bayat veri gösterme).
@@ -134,6 +135,11 @@ class SystemStatusViewModel @Inject constructor(
     /** Ağlı geliştirici kabuğu — yalnız YENİ oturumlara düşer. */
     fun setDevNetShell(enabled: Boolean) {
         terminalPrefs.setDevNetShell(enabled)
+    }
+
+    /** Bir sonraki Terminal oturumu için tek kullanımlık PRoot syscall tanılaması. */
+    fun setProotTraceNextSession(enabled: Boolean) {
+        terminalPrefs.setProotTraceNextSession(enabled)
     }
 
     // ── OTA GÜNCELLEMELERİ — yerleşik kaynak, tek düğme (rapor §10.2) ──

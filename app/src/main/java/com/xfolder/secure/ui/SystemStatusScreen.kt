@@ -401,6 +401,9 @@ fun SystemStatusScreen(
             )
         }
 
+        // ── Tek oturumluk PRoot syscall tanılaması ───────────────────
+        ProotTraceCard(vm)
+
         // ── Geliştirici kabuğu ───────────────────────────────────────
         DevShellCard(vm)
 
@@ -634,6 +637,39 @@ private fun RecoveryPassphraseDialog(
     )
 }
 
+
+/** PRoot syscall izi — kullanıcı opt-in'iyle yalnızca tek terminal oturumu. */
+@Composable
+private fun ProotTraceCard(vm: SystemStatusViewModel) {
+    val armed by vm.prootTraceNextSession.collectAsStateWithLifecycle()
+    StatusCard(title = "PRoot Syscall Tanılaması (tek oturum)") {
+        Text(
+            "Açıkken yalnızca bir sonraki Terminal oturumunda PRoot ayrıntılı izleme " +
+                "(-v 5) kullanılır ve istek oturum başlarken otomatik kapanır. PRoot'un " +
+                "son syscall girişleri, süreç sonlanırsa X-Folder seçilmiş olaylarına " +
+                "eklenir; ayrıntı terminalde de görünebilir. Sayısal syscall argümanları " +
+                "bellek adresleri içerebilir. Kayıt cihazda kalır, otomatik gönderilmez. " +
+                "X-Folder seccomp filtresi ve ağ kısıtları değişmez.",
+            style = MaterialTheme.typography.bodySmall,
+            color = XPalette.TextDim,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                if (armed) "Bir sonraki Terminal oturumu için izleme AÇIK" else "İzleme kapalı (önerilen)",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (armed) XPalette.Warning else XPalette.Success,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = armed,
+                onCheckedChange = vm::setProotTraceNextSession,
+            )
+        }
+    }
+}
 
 /** Geliştirici kabuğu (ağ) kartı — opt-in, varsayılan KAPALI. */
 @Composable

@@ -67,6 +67,9 @@ object SandboxRuntime {
     const val GUEST_PATH: String =
         "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+    /** PRoot level that prints syscall entry registers (explicit, one-shot diagnostics only). */
+    const val PROOT_SYSCALL_TRACE_VERBOSE_LEVEL: Int = 5
+
     /** Konuk PRoot argv'si: `proot -r … -0 … <guestArgv>` (kabuksuz). */
     fun prootArgv(
         config: SandboxConfig,
@@ -167,7 +170,11 @@ object SandboxRuntime {
      * Etkileşimli kabuk: `/bin/bash --login` (varsa) yoksa `/bin/sh -l`.
      * PRoot ya da rootfs hazır değilse null (çağıran [preflight] ile nedeni verir).
      */
-    fun terminalShell(config: SandboxConfig, netShell: Boolean = false): GuestCommand? {
+    fun terminalShell(
+        config: SandboxConfig,
+        netShell: Boolean = false,
+        traceSyscalls: Boolean = false,
+    ): GuestCommand? {
         if (config.prootBinary == null || !config.isInstalled()) return null
         val shellPath = terminalShellGuestPath(config)
         val shell = if (shellPath == "/bin/bash") {
@@ -175,12 +182,16 @@ object SandboxRuntime {
         } else {
             listOf(shellPath, "-l")
         }
+        val verboseLevel = when {
+            traceSyscalls -> PROOT_SYSCALL_TRACE_VERBOSE_LEVEL
+            BuildConfig.DEBUG -> 1 // Debug APK'da yalnız PRoot yaşam döngüsü izi.
+            else -> null
+        }
         return command(
             config,
             shell,
             net = if (netShell) GuestNet.FULL else GuestNet.NONE,
-            // Debug APK'da yalnız PRoot başlatma izi; release kipinde kapalı.
-            verboseLevel = if (BuildConfig.DEBUG) 1 else null,
+            verboseLevel = verboseLevel,
         )
     }
 

@@ -65,4 +65,37 @@ class TerminalDiagnosticScannerTest {
         assertEquals(1, found.size)
         assertTrue(found.single().contains("cannot link executable"))
     }
+
+    @Test
+    fun optInEmitsOnlyTheRecentSyscallTailWhenTraceeDies() {
+        val found = mutableListOf<String>()
+        val scanner = TerminalDiagnosticScanner(
+            onDiagnostic = found::add,
+            captureProotSyscallTail = true,
+        )
+        val output = (
+            "proot info: vpid 1: sysenter start: openat(0xffffff9c,0x1000) = 0x0\n" +
+                "proot info: vpid 1: sysenter start: read(0x3,0x2000) = 0x8\n" +
+                "proot info: vpid 1: terminated with signal 31\n"
+            ).toByteArray()
+        scanner.feed(output, 0, output.size)
+
+        assertEquals(3, found.size)
+        assertTrue(found[0].contains("syscall trace before failure: vpid 1: sysenter start: openat"))
+        assertTrue(found[1].contains("syscall trace before failure: vpid 1: sysenter start: read"))
+        assertEquals("proot info: vpid 1: terminated with signal 31", found[2])
+    }
+
+    @Test
+    fun syscallTraceIsIgnoredUnlessExplicitlyArmed() {
+        val found = mutableListOf<String>()
+        val scanner = TerminalDiagnosticScanner(found::add)
+        val output = (
+            "proot info: vpid 1: sysenter start: openat(0xffffff9c,0x1000) = 0x0\n" +
+                "proot info: vpid 1: terminated with signal 31\n"
+            ).toByteArray()
+        scanner.feed(output, 0, output.size)
+
+        assertEquals(listOf("proot info: vpid 1: terminated with signal 31"), found)
+    }
 }

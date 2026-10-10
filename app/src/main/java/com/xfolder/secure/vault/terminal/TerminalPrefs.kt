@@ -28,9 +28,33 @@ class TerminalPrefs @Inject constructor(
     /** Ağlı geliştirici kabuğu (XV_SECCOMP_NET=1). Varsayılan KAPALI. */
     val devNetShell: StateFlow<Boolean> = _devNetShell.asStateFlow()
 
+    private val _prootTraceNextSession =
+        MutableStateFlow(prefs.getBoolean(KEY_PROOT_TRACE_NEXT_SESSION, false))
+
+    /**
+     * Bir sonraki terminal oturumunda PRoot ayrıntılı syscall izi (verbose=5).
+     * Tek kullanımlıktır; filtreleri değiştirmez ve oturum başlarken tüketilir.
+     */
+    val prootTraceNextSession: StateFlow<Boolean> = _prootTraceNextSession.asStateFlow()
+
     fun setDevNetShell(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_DEV_NET_SHELL, enabled).apply()
         _devNetShell.value = enabled
+    }
+
+    @Synchronized
+    fun setProotTraceNextSession(armed: Boolean) {
+        prefs.edit().putBoolean(KEY_PROOT_TRACE_NEXT_SESSION, armed).apply()
+        _prootTraceNextSession.value = armed
+    }
+
+    /** Atomically consumes the one-shot PRoot trace request. */
+    @Synchronized
+    fun consumeProotTraceNextSession(): Boolean {
+        if (!_prootTraceNextSession.value) return false
+        prefs.edit().putBoolean(KEY_PROOT_TRACE_NEXT_SESSION, false).apply()
+        _prootTraceNextSession.value = false
+        return true
     }
 
     // ── URL kalıcılığı (Dağıtım Merkezi) — StateFlow'suz; yalnız açılışta
@@ -49,5 +73,6 @@ class TerminalPrefs @Inject constructor(
 
     private companion object {
         const val KEY_DEV_NET_SHELL = "dev_net_shell"
+        const val KEY_PROOT_TRACE_NEXT_SESSION = "proot_trace_next_session"
     }
 }

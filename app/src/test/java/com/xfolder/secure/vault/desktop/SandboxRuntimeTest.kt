@@ -98,6 +98,24 @@ class SandboxRuntimeTest {
     }
 
     @Test
+    fun optInSyscallTraceDoesNotChangeSeccompOrNetworkPolicy() {
+        val cfg = installed()
+        val command = SandboxRuntime.terminalShell(cfg, traceSyscalls = true)!!
+        val verbose = command.argv.indexOf("-v")
+
+        assertTrue("ayrıntılı iz yalnız açık opt-in ile açılır", verbose > 0)
+        assertEquals(
+            SandboxRuntime.PROOT_SYSCALL_TRACE_VERBOSE_LEVEL.toString(),
+            command.argv[verbose + 1],
+        )
+        assertEquals("1", command.env["XV_SECCOMP"])
+        assertEquals("1", command.env["XV_SECCOMP_PTRACE"])
+        assertEquals("0", command.env["XV_SECCOMP_NET"])
+        assertEquals("0", command.env["XV_SECCOMP_UNIX"])
+        assertEquals("1", command.env["PROOT_NO_SECCOMP"])
+    }
+
+    @Test
     fun sysBaglanmaz() {
         val cfg = installed()
         val argv = SandboxRuntime.prootArgv(cfg, listOf("/bin/sh"))

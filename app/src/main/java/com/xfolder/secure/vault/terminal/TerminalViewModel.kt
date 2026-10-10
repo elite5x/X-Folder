@@ -247,7 +247,14 @@ class TerminalViewModel @Inject constructor(
             runCatching { virtEngine.ensureStarted() }
                 .onFailure { liveLogs.warning("terminal", "Sanallaştırma motoru seçilemedi; fallback denenecek", it) }
             try {
-                val spec = buildSpec()
+                val traceSyscalls = terminalPrefs.consumeProotTraceNextSession()
+                if (traceSyscalls) {
+                    liveLogs.warning(
+                        "terminal",
+                        "Tek kullanımlık PRoot syscall tanılaması açık; seccomp ve ağ politikası değişmedi",
+                    )
+                }
+                val spec = buildSpec(traceSyscalls)
                 if (spec == null) {
                     liveLogs.error("terminal", "Kabuk yapılandırması oluşturulamadı")
                     _fault.value = TerminalFault.RuntimeProblem(
@@ -256,7 +263,11 @@ class TerminalViewModel @Inject constructor(
                     )
                     return@launch
                 }
-                val s = PtySession(cols, rows) { line ->
+                val s = PtySession(
+                    initialCols = cols,
+                    initialRows = rows,
+                    captureProotSyscallTail = traceSyscalls,
+                ) { line ->
                     val severe = line.contains("signal 11", ignoreCase = true) ||
                         line.contains("segmentation fault", ignoreCase = true) ||
                         line.contains("cannot link executable", ignoreCase = true) ||
@@ -333,6 +344,10 @@ class TerminalViewModel @Inject constructor(
         super.onCleared()
     }
 
-    private fun buildSpec(): GuestCommand? =
-        SandboxRuntime.terminalShell(config, netShell = terminalPrefs.devNetShell.value)
+    private fun buildSpec(traceSyscalls: Boolean): GuestCommand? =
+        SandboxRuntime.terminalShell(
+            config,
+            netShell = terminalPrefs.devNetShell.value,
+            traceSyscalls = traceSyscalls,
+        )
 }

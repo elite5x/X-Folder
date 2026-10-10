@@ -47,6 +47,7 @@ fun defaultShellSpec(
 class PtySession(
     initialCols: Int = 80,
     initialRows: Int = 24,
+    private val captureProotSyscallTail: Boolean = false,
     private val onDiagnostic: ((String) -> Unit)? = null,
 ) {
 
@@ -66,7 +67,10 @@ class PtySession(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val diagnosticScanner = onDiagnostic?.let { callback ->
-        TerminalDiagnosticScanner(onDiagnostic = { line -> runCatching { callback(line) } })
+        TerminalDiagnosticScanner(
+            onDiagnostic = { line -> runCatching { callback(line) } },
+            captureProotSyscallTail = captureProotSyscallTail,
+        )
     }
     private val screenLock = Any()
     private var screen: VtScreen? = null

@@ -1,5 +1,6 @@
 package com.xfolder.secure.vault.terminal
 
+import java.util.ArrayDeque
 import java.util.Locale
 
 /**
@@ -8,10 +9,12 @@ import java.util.Locale
  */
 internal class TerminalDiagnosticScanner(
     private val onDiagnostic: (String) -> Unit,
+    private val captureProotSyscallTail: Boolean = false,
     private val maxDiagnostics: Int = MAX_DIAGNOSTICS,
     private val maxLineChars: Int = MAX_LINE_CHARS,
 ) {
     private val currentLine = StringBuilder()
+    private val recentSyscallEntries = ArrayDeque<String>()
     private var escapeState = ESCAPE_NONE
     private var diagnosticCount = 0
     private var lastDiagnostic = ""
@@ -66,14 +69,62 @@ internal class TerminalDiagnosticScanner(
     private fun finishLine() {
         val line = currentLine.toString().trim()
         currentLine.setLength(0)
-        if (line.isEmpty() || diagnosticCount >= maxDiagnostics || !isRuntimeDiagnostic(line)) return
+        if (line.isEmpty()) return
 
+        if (captureProotSyscallTail && isProotSyscallEntry(line)) {
+            if (recentSyscallEntries.size >= MAX_SYSCALL_TAIL_LINES) {
+                recentSyscallEntries.removeFirst()
+            }
+            recentSyscallEntries.addLast(line.take(maxLineChars))
+            return
+        }
+
+        if (captureProotSyscallTail && isFailureBoundary(line)) {
+            emitRecentSyscallTail()
+        }
+        if (diagnosticCount >= maxDiagnostics || !isRuntimeDiagnostic(line)) return
+        emitDiagnostic(line)
+    }
+
+    /** Syscall detayları bellekte tutulur; yalnız hata/ölüm sınırında son pencere çıkarılır. */
+    private fun emitRecentSyscallTail() {
+        while (recentSyscallEntries.isNotEmpty() && diagnosticCount < maxDiagnostics) {
+            val trace = recentSyscallEntries.removeFirst()
+            emitDiagnostic("proot info: syscall trace before failure: ${trace.removePrefix("proot info: ")}")
+        }
+        recentSyscallEntries.clear()
+    }
+
+    private fun emitDiagnostic(line: String) {
+        if (diagnosticCount >= maxDiagnostics) return
         val now = System.currentTimeMillis()
         if (line == lastDiagnostic && now - lastDiagnosticAtMs < DUPLICATE_WINDOW_MS) return
         lastDiagnostic = line
         lastDiagnosticAtMs = now
         diagnosticCount++
         runCatching { onDiagnostic(line.take(maxLineChars)) }
+    }
+
+    private fun isProotSyscallEntry(line: String): Boolean {
+        val lower = line.lowercase(Locale.ROOT)
+        return lower.startsWith("proot info: vpid ") && lower.contains(": sysenter start: ")
+    }
+
+    private fun isFailureBoundary(line: String): Boolean {
+        val lower = line.lowercase(Locale.ROOT)
+        if (lower.contains("signal 11 received") ||
+            lower.contains("segmentation fault") ||
+            lower.contains("fatal signal") ||
+            lower.contains("proot error:") ||
+            lower.contains("xvault: güvenlik filtresi kurulamadı") ||
+            (lower.startsWith("proot info: vpid ") && lower.contains(": terminated with signal "))
+        ) {
+            return true
+        }
+        val exitStatus = lower.substringAfter(": exited with status ", "")
+            .substringBefore(' ')
+            .toIntOrNull()
+        return lower.startsWith("proot info: vpid ") && exitStatus != null && exitStatus != 0
     }
 
     private fun isRuntimeDiagnostic(line: String): Boolean {
@@ -98,6 +149,7 @@ internal class TerminalDiagnosticScanner(
         const val MAX_DIAGNOSTICS = 24
         const val MAX_LINE_CHARS = 2_048
         const val DUPLICATE_WINDOW_MS = 5_000L
+        const val MAX_SYSCALL_TAIL_LINES = 8
         const val ESCAPE_NONE = 0
         const val ESCAPE_START = 1
         const val ESCAPE_CSI = 2

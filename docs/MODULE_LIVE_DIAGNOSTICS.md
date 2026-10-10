@@ -27,6 +27,7 @@ Gerçek logcat akışı cihazda kalır, X-Folder tarafından dosyaya yazılmaz v
 - Uygulama açılışı, Android API/ABI bilgisi ve önyükleme adımlarının sonucu.
 - Anti-tamper uyarıları, OTA/dağıtım işlemlerinin başarı veya hata özeti.
 - Terminal başlangıç/önkoşul hataları, PTY çıkış kodları ve bilinen PRoot/loader tanı satırları (özellikle `proot warning: signal 11 ...`).
+- Sistem Durumu'ndan açıkça etkinleştirilen tek oturumluk PRoot izi: yalnız son sekiz `sysenter` kaydı bellekte tutulur ve süreç sonlanınca seçilmiş olaylara eklenir. PRoot `-v 5` terminalde ek çıktı üretebilir; istek bir oturum sonra otomatik sıfırlanır. X-Folder seccomp/ağ politikası değişmez; iz otomatik gönderilmez.
 - Terminal açılırken `sysconf(_SC_PAGESIZE)` ile okunan gerçek kernel bellek sayfa boyutu ve `libproot.so`/`libproot-loader.so` ELF `PT_LOAD` hizalama denetimi.
 - Rootfs indiriminin HTTP durumu, bayt sayısı, varsa `Content-Length` ve SHA-256 pin sonucu (URL'nin kendisi kayda yazılmaz); yerel arşivler için bayt sayısı ve pin uygulanmadığı bilgisi.
 - Rootfs yapısı bozuksa `/bin/sh` denetimiyle birlikte üst düzey dosya/dizinler ve olası shell sembolik bağ hedefleri.
@@ -34,7 +35,7 @@ Gerçek logcat akışı cihazda kalır, X-Folder tarafından dosyaya yazılmaz v
 
 Sayfa boyutu Android API sürümünden çıkarılmaz. ELF denetimi yalnızca mevcut ikililerin hizalamasını raporlar; kernel sayfa boyutunu değiştirmez ve başka PRoot ikilisi seçmez. İkili uyumluluğu kesin değilse kayıt uyarı verir.
 
-Terminale yazılan komutlar ve olağan terminal çıktısı seçilmiş olay dosyasına kaydedilmez. PTY tanı akışı yalnızca bilinen runtime/PRoot hata imzalarını seçer. Android logcat kartı ise cihazın gerçek Android logcat satırlarını gösterir; bu iki akış farklı amaçlar içindir.
+Terminale yazılan komutlar ve olağan terminal çıktısı seçilmiş olay dosyasına kaydedilmez. PTY tanı akışı varsayılan olarak yalnızca bilinen runtime/PRoot hata imzalarını seçer; tek oturumluk syscall izi kapalıdır. İz kullanıcı tarafından açılırsa son syscall girişleri yalnızca sonlanma sınırında ve belirtilen sayıyla kaydedilir. Android logcat kartı ise cihazın gerçek Android logcat satırlarını gösterir; bu iki akış farklı amaçlar içindir.
 
 ## Seçilmiş olay akışının kaynak ve sınırları
 
