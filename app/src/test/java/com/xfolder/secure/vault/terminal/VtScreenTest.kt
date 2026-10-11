@@ -291,4 +291,31 @@ class VtScreenTest {
         assertEquals("XY", lines(s)[0])
         assertEquals(4, s.snapshot(0).cols)
     }
+
+    @Test
+    fun `resize imlec satirini gorunur tutar`() {
+        // IME açılışı senaryosu: 5 satır → 2 satır. İstem en alttaydı
+        // (imleç satır 4); küçülmede kaybolmamalı, imleç de görünür
+        // bölgede kalmalı. Aksi halde "root@localhost gözükmüyor".
+        val s = screen(cols = 20, rows = 5)
+        s.feedStr("L1\r\nL2\r\nL3\r\nL4\r\nroot@localhost")
+        assertEquals(4, s.snapshot(0).cursorY)
+        s.resize(20, 2)
+        val after = s.snapshot(0)
+        assertEquals(2, after.rowsCount)
+        assertEquals(1, after.cursorY)
+        assertEquals("root@localhost", lines(s)[1])
+    }
+
+    @Test
+    fun `resize ustteki ciktiyi korur imlec yeterince yukardaysa`() {
+        // İmleç satır 1'deyken 5 → 3 satıra küçültme hiç kaydırmamalı:
+        // üstteki çıktı gereksizce atılmamalı.
+        val s = screen(cols = 20, rows = 5)
+        s.feedStr("L1\r\nL2")
+        assertEquals(1, s.snapshot(0).cursorY)
+        s.resize(20, 3)
+        assertEquals("L1", lines(s)[0])
+        assertEquals("L2", lines(s)[1])
+    }
 }

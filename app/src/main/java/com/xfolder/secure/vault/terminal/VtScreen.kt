@@ -928,14 +928,21 @@ class VtScreen(
         grid = newGrid(w, h)
         val cw = minOf(w, cols)
         val ch = minOf(h, rows)
+        // İmleç satırı görünür kalsın: küçülmede (IME açılışı, döndürme)
+        // içerik yalnızca gerektiği kadar yukarı kaydırılır. Kaydırma
+        // olmazsa istem ekran dışına itilir ("klavye açılınca root@localhost
+        // gözükmüyor"); tam alt-koruma ise üstteki çıktıyı gereksiz atar.
+        val shift = (cy - (h - 1)).coerceAtLeast(0)
         for (y in 0 until ch) {
-            for (x in 0 until cw) grid[y][x] = old[y][x].copy()
+            val src = shift + y
+            if (src >= rows) break
+            for (x in 0 until cw) grid[y][x] = old[src][x].copy()
         }
         cols = w
         rows = h
         altGrid = null
         cx = cx.coerceIn(0, w - 1)
-        cy = cy.coerceIn(0, h - 1)
+        cy = (cy - shift).coerceIn(0, h - 1)
         scrollTop = 0
         scrollBottom = h - 1
         tabStops = BooleanArray(w) { it % 8 == 0 }

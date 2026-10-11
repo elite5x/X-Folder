@@ -167,17 +167,28 @@ fun TerminalScreen(
                     onResize = { c, r -> vm.resize(c, r) },
                     onTap = gridTap,
                 )
-                // Görünmez giriş alanı (değer hep "" — değişim PTY'ye akar).
+                // Görünmez giriş alanı (değer takip edilir — değişim PTY'ye akar).
+                var fieldText by remember { mutableStateOf("") }
                 BasicTextField(
-                    value = "",
+                    value = fieldText,
                     onValueChange = { v ->
-                        if (v.isNotEmpty()) {
-                            val cr = v.replace("\n", "\r")
+                        // Yazılım klavyesinin geri-silmesi KeyEvent ÜRETMEZ;
+                        // yalnızca alanın kısalması olarak görünür. Silinen her
+                        // karakter için DEL (0x7F) gönderilir — aksi halde
+                        // yazılanlar düzeltilemez ("silme yok").
+                        if (v.length < fieldText.length) {
+                            repeat(fieldText.length - v.length) {
+                                vm.sendBytes(byteArrayOf(0x7F))
+                            }
+                        } else if (v.length > fieldText.length) {
+                            val added = v.substring(fieldText.length)
+                            val cr = added.replace("\n", "\r")
                             vm.sendText(
                                 applyKeyModifiers(cr, ctrl, alt),
-                                paste = v.length > 1,
+                                paste = added.length > 1,
                             )
                         }
+                        fieldText = v
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.None),
                     modifier = Modifier

@@ -73,12 +73,18 @@ fun TerminalGrid(
 
         drawRect(Color(VtTheme.DEFAULT_BG))
         val f = frame ?: return@Canvas
-        for (y in f.rows.indices) {
-            if (y >= rows) break
+        // Çerçeve görünür alandan uzunsa (boyut değişimi ile emit arasındaki
+        // geçici uyumsuzluk) SON satırlar çizilir — aksi halde istem ve son
+        // çıktı ekran dışında kalır.
+        val skip = (f.rows.size - rows).coerceAtLeast(0)
+        val cursorRow = f.cursorY - skip
+        for (y in 0 until rows) {
+            val src = y + skip
+            if (src >= f.rows.size) break
             val top = y * cellH
             val baseline = top - fm.ascent
             var x = 0f
-            for (span in f.rows[y]) {
+            for (span in f.rows[src]) {
                 val spanW = cellW * span.text.length
                 if (x >= size.width) break
                 drawRect(
@@ -96,10 +102,10 @@ fun TerminalGrid(
             }
         }
         // İmleç: yarı-saydam blok (altındaki glif kısmen okunur).
-        if (f.cursorVisible && f.cursorX in 0 until cols && f.cursorY in 0 until rows) {
+        if (f.cursorVisible && f.cursorX in 0 until cols && cursorRow in 0 until rows) {
             drawRect(
                 color = Color(VtTheme.CURSOR).copy(alpha = 0.55f),
-                topLeft = Offset(f.cursorX * cellW, f.cursorY * cellH),
+                topLeft = Offset(f.cursorX * cellW, cursorRow * cellH),
                 size = Size(cellW, cellH),
             )
         }
