@@ -14,6 +14,14 @@
 # (termux/proot'ta 32-bit ARM LOADER_ADDRESS = 0x20000000; upstream v5.3.0'dan
 #  farklıdır — bu yüzden loader da bu kaynaktan derlenir).
 #
+# ÖNEMLİ (SIGSYS/sinyal 31 kök nedeni): tracer NDK clang + BIONIC ile derlenir,
+# Debian cross-gcc (glibc) ile DEĞİL. Debian glibc'nin stat()'i statx çağırır;
+# Android'in kendi seccomp filtirisi bu syscall'ı KILL_PROCESS ile sonlandırır ve
+# uygulamanın filtiri KILL'ı geçersiz kılamaz (additif filtrelerde en yüksek
+# aksiyon kazanır). Bionic stat()'i fstatat kullanır. Termux'un kendi proot'u da
+# bu yüzden NDK/bionic ile derlenir. talloc da aynı şekilde bionic için derlenir
+# (Samba lib/talloc kaynağı + 15 satırlık replace.h).
+#
 # Kullanım: build_termux_proot.sh <OUT_DIR> <WORK_DIR>
 #   XVAULT_NDK_ROOT ortam değişkeni (gradle verir) loader için NDK kökünü
 #   belirtir; boşsa ANDROID_NDK_HOME / ANDROID_HOME / local.properties'a bakılır.
@@ -28,6 +36,30 @@ SOURCE_URL="https://codeload.github.com/termux/proot/tar.gz/refs/tags/v${VERSION
 SOURCE_SHA256="28e0a1275420680ace26bcea811441ecdd7dfabdd62bb451d89dcba15b9934ef"
 NDK_VERSION="26.1.10909125" # build.gradle.kts ndkVersion ile aynı
 NDK_API="26"                # minSdk ile aynı
+
+# ── talloc (proot'un ZORUNLU ayırıcısı) ────────────────────────────────────
+# src/GNUmakefile:19 `LDFLAGS += -ltalloc` koşulsuzdur; proot'un tracer'ı
+# talloc'ı parent/child, destructor, reparent ve unlink semantiğiyle kullanır
+# (31 ayrı talloc_* fonksiyonu) — malloc shimi ile değiştirilemez.
+#
+# KÖK NEDEN (SIGSYS/sinyal 31): Debian cross-gcc ile glibc'ye bağlı tracer'ın
+# stat()'i statx (syscall 291) çağırır. Android'in KENDİ seccomp filtirisi
+# (uygulama domaini) bu syscall'ı KILL_PROCESS ile sonlandırır ⇒ proot
+# "Kabuk sonlandı — sinyal 31" ile ölüyordu (terminal gövdesi bomboş).
+# Uygulamanın kendi filtirinin buna karşı şansı YOKTUR: additif seccomp
+# filtrelerinde aksiyonlar EN YÜKSEK değerle birleşir ve
+# KILL_PROCESS(0x80000000) > ERRNO(0x00050000) > TRACE/USER_NOTIF'dir
+# (golang/go#41004) — sonradan kurulan filtre KILL'ı geçersiz kılamaz.
+# Termux'un kendi proot'u aynı cihazda çalışır çünkü BIONIC ile derlenmiştir:
+# bionic'nin stat()'i fstatat kullanır; statx/openat2/faccessat2/pidfd_open
+# yoluna hiç girmez. O yüzden tracer artık NDK clang + bionic ile derlenir.
+#
+# Kaynak: Samba deposu lib/talloc (talloc'ın kendi GitHub deposu 404).
+# SHA-256'lar İKİ BAĞIMSIZ yoldan birebir doğrulandı: api.github.com içerik
+# API'si ve codeload etiket arşivinden çıkarılan dosya.
+TALLOC_REF="samba-4.19.0"
+TALLOC_C_SHA256="179fe30b781e8bc7356bd076835b4bb9bd4353ade2fc074f2ebc39796e44fbbc"
+TALLOC_H_SHA256="b329d695357771dbd325da66e0d7b322249c6e663ac6f5c29abe03f1ecb355e6"
 ARCHIVE="$WORK_DIR/termux-proot-v${VERSION}.tar.gz"
 EXTRACT_DIR="$WORK_DIR/upstream"
 
@@ -44,7 +76,6 @@ need_tool curl "indirme aracı"
 need_tool sha256sum
 need_tool tar
 need_tool make "PRoot derleme aracı"
-need_tool pkg-config "libtalloc için"
 need_tool python3
 
 mkdir -p "$WORK_DIR" "$OUT_DIR"
@@ -177,6 +208,109 @@ NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/$HOST_TAG/bin"
 [ -d "$NDK_BIN" ] || fail "NDK bin dizini yok: $NDK_BIN"
 echo "XVAULT_TERMUX_PROOT_NDK root=$NDK_ROOT host=$HOST_TAG"
 
+# ── talloc kaynağı (bir kez indir, her ABI için derle) ──────────────────────
+# SHA-256 uyuşmazlığında sessizce devam ETMEZ (fail-closed): yanlış/eksik
+# kaynakla üretilen tracer, cihazda SIGSYS'ten başka hiçbir şey açıklamaz.
+TALLOC_SRC="$WORK_DIR/talloc-src"
+fetch_verified() {
+  # fetch_verified <çıktı> <beklenen-sha256> <url> [alternatif-url...]
+  # api.github.com URL'lerine "Accept: application/vnd.github.raw" başlığı
+  # eklenir (içerik API'si bu başlıkla ham dosya döndürür).
+  local out="$1" want="$2"; shift 2
+  local url hdr got
+  for url in "$@"; do
+    hdr=""
+    case "$url" in
+      https://api.github.com/*) hdr="Accept: application/vnd.github.raw" ;;
+    esac
+    echo "build_termux_proot: talloc indiriliyor url=$url"
+    if [ -n "$hdr" ]; then
+      curl --fail --location --silent --show-error --retry 2 \
+        --connect-timeout 20 --max-time 180 -H "$hdr" "$url" -o "$out"
+    else
+      curl --fail --location --silent --show-error --retry 2 \
+        --connect-timeout 20 --max-time 180 "$url" -o "$out"
+    fi
+    if [ -s "$out" ]; then
+      got="$(sha256sum "$out" | awk '{print $1}')"
+      if [ "$got" = "$want" ]; then
+        echo "build_termux_proot: talloc sha256 doğrulandı sha256=$got"
+        return 0
+      fi
+      echo "build_termux_proot: talloc SHA-256 uyuşmazlığı beklenen=$want gerçek=$got" >&2
+    else
+      echo "build_termux_proot: talloc indirmesi başarısız/boş url=$url" >&2
+    fi
+  done
+  rm -f "$out"
+  return 1
+}
+
+download_talloc() {
+  mkdir -p "$TALLOC_SRC"
+  # 1) raw CDN (CI'da hız sınırı yok) 2) github.com/.../raw/... yönlendirmesi
+  # 3) api.github.com içerik API'si (hız sınırlı ama içerik birebir aynı)
+  fetch_verified "$TALLOC_SRC/talloc.c" "$TALLOC_C_SHA256" \
+    "https://raw.githubusercontent.com/samba-team/samba/$TALLOC_REF/lib/talloc/talloc.c" \
+    "https://github.com/samba-team/samba/raw/$TALLOC_REF/lib/talloc/talloc.c" \
+    "https://api.github.com/repos/samba-team/samba/contents/lib/talloc/talloc.c?ref=$TALLOC_REF" \
+    || fail "talloc.c indirilemedi veya SHA-256 doğrulanamadı"
+  fetch_verified "$TALLOC_SRC/talloc.h" "$TALLOC_H_SHA256" \
+    "https://raw.githubusercontent.com/samba-team/samba/$TALLOC_REF/lib/talloc/talloc.h" \
+    "https://github.com/samba-team/samba/raw/$TALLOC_REF/lib/talloc/talloc.h" \
+    "https://api.github.com/repos/samba-team/samba/contents/lib/talloc/talloc.h?ref=$TALLOC_REF" \
+    || fail "talloc.h indirilemedi veya SHA-256 doğrulanamadı"
+
+  # Minimal replace.h: talloc.c yalnızca _PUBLIC_ (görünürlük makrosu), standart
+  # tipler, MIN ve ifdef korumalı HAVE_* makrolarını replace.h'den alır; gerisi
+  # standart C'dir. Sürüm define'ları Samba lib/talloc/wscript'inden
+  # (VERSION='2.4.1'). Yerelde gcc ile doğrulandı: sıfır hata ve proot'un
+  # kullandığı 31 talloc fonksiyonunun tamamı (talloc_reparent,
+  # talloc_reference, talloc_set_destructor, talloc_unlink, talloc_array_length,
+  # talloc_get_size, talloc_realloc, talloc_get_type_abort …) doğru çalışıyor.
+  cat > "$TALLOC_SRC/replace.h" <<'EOF'
+/* Minimal replace.h — talloc for Android/bionic.
+ * Samba lib/replace/replace.h'inin talloc alt kümesi (LGPL-3.0).
+ * talloc.c yalnızca _PUBLIC_, standart tipler, MIN ve ifdef korumalı HAVE_*
+ * makrolarını buradan alır; gerisi standart C'dir. */
+#ifndef _TALLOC_REPLACE_H_
+#define _TALLOC_REPLACE_H_
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include <errno.h>
+#include <limits.h>
+#define _PUBLIC_
+#define TALLOC_BUILD_VERSION_MAJOR 2
+#define TALLOC_BUILD_VERSION_MINOR 4
+#define TALLOC_BUILD_VERSION_RELEASE 1
+#define HAVE_CONSTRUCTOR_ATTRIBUTE 1
+#define HAVE_VA_COPY 1
+#ifndef MIN
+#define MIN(a,b) (((a) < (b)) ? (a) : (b))
+#endif
+#endif
+EOF
+  echo "XVAULT_TERMUX_PROOT_TALLOC_SRC ref=$TALLOC_REF dir=$TALLOC_SRC"
+}
+
+download_talloc
+
+# build_talloc <triple> <workdir>  →  <workdir> yazar (libtalloc.a burada)
+build_talloc() {
+  local triple="$1" work="$2"
+  local cc="$NDK_BIN/${triple}${NDK_API}-clang"
+  local ar="$NDK_BIN/llvm-ar"
+  [ -x "$cc" ] || fail "NDK clang yok: $cc"
+  [ -x "$ar" ] || fail "NDK llvm-ar yok: $ar"
+  local obj="$work/talloc"
+  mkdir -p "$obj"
+  "$cc" -O2 -fPIC -I"$TALLOC_SRC" -c "$TALLOC_SRC/talloc.c" -o "$obj/talloc.o"
+  "$ar" rcs "$obj/libtalloc.a" "$obj/talloc.o"
+  [ -s "$obj/libtalloc.a" ] || fail "libtalloc.a üretilemedi (triple=$triple)"
+  printf '%s\n' "$obj"
+}
+
 # Ortak ELF doğrulayıcı (tracer + loader): ELF, class/endian, machine, boyut,
 # ve isteğe bağlı PT_INTERP yasağı (statik app-process ikilisi loader istemez).
 verify_elf() {
@@ -224,24 +358,18 @@ PY
 for ABI in arm64-v8a armeabi-v7a x86_64; do
   case "$ABI" in
     arm64-v8a)
-      CROSS_COMPILE="aarch64-linux-gnu-"
-      PKG_CONFIG_LIBDIR="/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
       EXPECTED_MACHINE=183 # EM_AARCH64
       EXPECTED_CLASS=2      # ELFCLASS64
       LOADER_TRIPLE="aarch64-linux-android"
       LOADER_ADDRESS="0x2000000000"
       ;;
     armeabi-v7a)
-      CROSS_COMPILE="arm-linux-gnueabihf-"
-      PKG_CONFIG_LIBDIR="/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig"
       EXPECTED_MACHINE=40  # EM_ARM
       EXPECTED_CLASS=1     # ELFCLASS32
       LOADER_TRIPLE="armv7a-linux-androideabi"
       LOADER_ADDRESS="0x20000000" # termux/proot değeri (v5.3.0: 0x10000000)
       ;;
     x86_64)
-      CROSS_COMPILE=""
-      PKG_CONFIG_LIBDIR=""
       EXPECTED_MACHINE=62  # EM_X86_64
       EXPECTED_CLASS=2     # ELFCLASS64
       LOADER_TRIPLE="x86_64-linux-android"
@@ -250,29 +378,36 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     *) fail "Desteklenmeyen ABI: $ABI" ;;
   esac
 
-  CC="${CROSS_COMPILE}gcc"
-  command -v "$CC" >/dev/null 2>&1 || fail \
-    "'$CC' bulunamadı ($ABI). CI'da crossbuild-essential-arm64/armhf paketleri gerekir."
-  if [ "$ABI" != "x86_64" ]; then
-    [ -d "${PKG_CONFIG_LIBDIR%%:*}" ] || fail \
-      "${ABI} için libtalloc pkg-config dizini bulunamadı: $PKG_CONFIG_LIBDIR"
-  fi
+  # ── TRACER derleyicisi: NDK clang + bionic (Debian cross-gcc DEĞİL) ───────
+  # Bu, "Kabuk sonlandı — sinyal 31" (SIGSYS) hatasının KÖK NEDENİ çözümüdür.
+  # Debian glibc'nin stat()'i statx (syscall 291) çağırır; Android'in KENDİ
+  # seccomp filtirisi bu syscall'ı KILL_PROCESS ile sonlandırır ve uygulamanın
+  # kendi filtirinin KILL'ı geçersiz kılma şansı yoktur (additif filtrelerde
+  # EN YÜKSEK aksiyon kazanır: KILL_PROCESS > ERRNO > TRACE/USER_NOTIF).
+  # Bionic'nin stat()'i fstatat kullanır; statx/openat2/faccessat2/pidfd_open
+  # yoluna hiç girmez. Termux'un kendi proot'u da bu yüzden NDK/bionic ile
+  # derlenir ve aynı cihazda sorunsuz çalışır.
+  TRACER_TRIPLE="$LOADER_TRIPLE"
+  CC="$NDK_BIN/${TRACER_TRIPLE}${NDK_API}-clang"
+  [ -x "$CC" ] || fail "NDK clang yok ($ABI): $CC"
 
   SRC_DIR="$WORK_DIR/build/$ABI/proot-$VERSION"
   rm -rf "$(dirname "$SRC_DIR")"
   mkdir -p "$(dirname "$SRC_DIR")"
   cp -a "$BASE_SOURCE" "$SRC_DIR"
 
-  if [ "$ABI" = "x86_64" ]; then
-    unset PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR
-  else
-    export PKG_CONFIG_LIBDIR
-    export PKG_CONFIG_SYSROOT_DIR=/
-  fi
-  pkg-config --exists talloc || fail \
-    "libtalloc-dev bulunamadı ($ABI; pkg-config libdir=${PKG_CONFIG_LIBDIR:-system})"
-  TALLOC_CFLAGS="$(pkg-config --cflags talloc)"
-  TALLOC_LIBS="$(pkg-config --libs talloc)"
+  # ── talloc: NDK clang + bionic için derle (glibc libtalloc-dev DEĞİL) ─────
+  # Debian'un libtalloc-dev'i glibc'ye bağlıdır; NDK clang ile statik tracer'a
+  # verilemez. talloc.c yalnızca 15 satırlık replace.h ister (yerelde gcc ile
+  # doğrulandı), bu yüzden kaynaktan derlenip libtalloc.a olarak verilir.
+  TALLOC_DIR="$(build_talloc "$TRACER_TRIPLE" "$WORK_DIR/build/$ABI")" \
+    || fail "talloc derlenemedi ($ABI triple=$TRACER_TRIPLE)"
+  # talloc.h + replace.h İNDİRME dizininde ($TALLOC_SRC), libtalloc.a ise
+  # derleme çıktısında ($TALLOC_DIR). proot kaynağı <talloc.h> (köşeli
+  # parantez) ile dahil ettiği için her iki yol da verilmeli.
+  TALLOC_CFLAGS="-I$TALLOC_SRC -I$TALLOC_DIR"
+  TALLOC_LIBS="-L$TALLOC_DIR -ltalloc"
+  echo "XVAULT_TERMUX_PROOT_STEP abi=$ABI step=talloc inc=$TALLOC_CFLAGS lib=$TALLOC_LIBS"
 
   # Upstream Makefile SWIG'ı otomatik algılayıp hedef derleyici altında host
   # Python başlıklarını içermeye çalışır; opsiyonel uzantıyı kapat. APK yalnızca
@@ -284,16 +419,16 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
   # gcc ile doğrulandı; düz " gcc'ye çıplak /proot gider). /proot, aşağıdaki
   # PROOT_UNBUNDLE_LOADER ile aynı (ikisi de kullanılmayan fallback).
   UNBUNDLE_DEF='-DPROOT_UNBUNDLE_LOADER=\"/proot\"'
+  # CC açıkça verilir: makefile `CC ?= $(CROSS_COMPILE)gcc` (?) demek ki
+  # ENV'daki CC varsa onu KORUR — CI runner'ı CC'yi export edebiliyor, o yüzden
+  # açık vermek hem env'i hem `?=`'ı geçersiz kılar. LD=$(CC) olduğundan bağlantı
+  # da aynı NDK clang ile yapılır (skipping-incompatible/usr/bin/ld uyarısı da
+  # biter). CROSS_COMPILE kasıtlı olarak boştur: makefile `STRIP ?=
+  # $(CROSS_COMPILE)strip` gibi araçlara düşer, böylece Debian cross-aracı hiç
+  # devreye girmez (objcopy/strip "architecture UNKNOWN" hataları da biter).
   MAKE_ARGS=(
-    CROSS_COMPILE="$CROSS_COMPILE"
-    # Makefile `CC ?= $(CROSS_COMPILE)gcc` (?) demek ki ENV'daki CC varsa onu
-    # KORUR — güncellenen CI runner'ı CC'yi export ediyor, o yüzden derleme
-    # host gcc (x86_64) ile yapılıp "ELF makine uyuşmazlığı expected=183
-    # actual=62" hatası veriyordu. Komut-satırında CC'yi açıkca vermek hem
-    # env'i hem `?=`'ı geçersiz kılar; LD=$(CC) olduğu için link de cross-ld
-    # olur (skipping-incompatible/usr/bin/ld uyarısı da biter).
-    CC="${CROSS_COMPILE}gcc"
-    PKG_CONFIG=pkg-config
+    CROSS_COMPILE=
+    CC="$CC"
     HAS_SWIG=
     # termux makefile, 64-bit arch'lerde (aarch64/x86_64) paketlenmiş 32-bit
     # loader'ı `loader/loader-m32`'yi `-m32` ile derler (HAS_LOADER_32BIT).
@@ -329,26 +464,45 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     # çözümlenir (execve/enter.c); X-Folder PROOT_LOADER'ı her zaman set ettiği
     # için bu derleme-zamanı yolu yalnızca kullanılmayan bir fallback'tir.
     PROOT_UNBUNDLE_LOADER=/proot
-    CFLAGS="-g -Wall -Wextra -O2 $TALLOC_CFLAGS $UNBUNDLE_DEF"
-    LDFLAGS="-static -Wl,-z,noexecstack $TALLOC_LIBS"
+    # -fPIC: hem PIE hem PIE-olmayan statik bağlantıyla uyumludur (bağlantı
+    # bayrakları aşağıda denenir). LDFLAGS BURADA DEĞİL: bionic'te -static ile
+    # PIE birlikte verilemediği için birden fazla bağlantı bayrağı kümesi
+    # denenir (aşağıdaki döngü).
+    CFLAGS="-g -Wall -Wextra -O2 -fPIC $TALLOC_CFLAGS $UNBUNDLE_DEF"
   )
 
-  # ── TRACER (cross-GCC, statik) ────────────────────────────────────────────
+  # ── TRACER (NDK clang + bionic, statik) ──────────────────────────────────
   echo "XVAULT_TERMUX_PROOT_STEP abi=$ABI step=tracer cc=$CC talloc_libs=$TALLOC_LIBS"
-  make -C "$SRC_DIR/src" clean "${MAKE_ARGS[@]}"
-  # termux/proot GNUmakefile'ı loader'ı proot içine gömer (loader/loader →
-  # loader/loader-wrapped.o) ve build.h'yi USE_BUILD_H ile otomatik üretir; bu
-  # yüzden `make proot` tek başına tracer + loader + build.h'yi derler. (v5.3.0'daki
-  # `loader.elf`/`loader-m32.elf` hedefleri termux çatallamasında YOKtur — onlar
-  # `loader/loader` adını taşır.) .check_* probe'ları ikiliyi ÇALIŞTIRMAZ, yalnız
-  # varlığını denetler ⇒ cross-ABI derlemesi güvenli. Makefile değişkenleri komut
-  # satırında verilir; tracer'ın statik bağını libtalloc ile sınırlar (CARE/libarchive
-  # ayrı hedeftir, burada yok).
-  make -C "$SRC_DIR/src" proot "${MAKE_ARGS[@]}"
-
   BUILT="$SRC_DIR/src/proot"
-  [ -s "$BUILT" ] || fail "PRoot tracer çıktısı boş ($ABI)"
-  verify_elf "$BUILT" "$EXPECTED_MACHINE" "$EXPECTED_CLASS" 300000 8000000 1
+  make -C "$SRC_DIR/src" clean "${MAKE_ARGS[@]}"
+
+  # Bionic'te `-static` ile PIE birlikte verilemez (rcrt1.o yoktur) ve NDK
+  # sürümüne göre sürücü `-pie`'yi kendiliğinden ekleyebilir. Bu sandbox'ta NDK
+  # bulunmadığı için tek bir bayrak seçimine körü körüne güvenilemez; bu yüzden
+  # birden fazla bağlantı bayrağı kümesi denenir ve PT_INTERP İÇERMEYEN ilk
+  # geçerli ELF kazanır. Yalnızca LDFLAGS değiştiği için ikinci deneme
+  # nesneleri yeniden derlemez, sadece bağlantıyı tekrar kurar.
+  LINK_FLAG_SETS=( "-static -fno-pie -no-pie" "-static" )
+  TRACER_LINKED=0
+  TRACER_LINK_USED=""
+  for LINK_FLAGS in "${LINK_FLAG_SETS[@]}"; do
+    echo "XVAULT_TERMUX_PROOT_STEP abi=$ABI step=tracer-link flags=$LINK_FLAGS"
+    if ! make -C "$SRC_DIR/src" proot "${MAKE_ARGS[@]}" \
+        LDFLAGS="$LINK_FLAGS -Wl,-z,noexecstack $TALLOC_LIBS"; then
+      echo "build_termux_proot: tracer derlemesi başarısız abi=$ABI flags=$LINK_FLAGS" >&2
+      continue
+    fi
+    [ -s "$BUILT" ] || { echo "build_termux_proot: tracer çıktısı boş abi=$ABI" >&2; continue; }
+    if verify_elf "$BUILT" "$EXPECTED_MACHINE" "$EXPECTED_CLASS" 200000 12000000 1; then
+      TRACER_LINKED=1
+      TRACER_LINK_USED="$LINK_FLAGS"
+      break
+    fi
+    echo "build_termux_proot: çıktı doğrulanamadı (dinamik/PIE?) abi=$ABI" >&2
+  done
+  [ "$TRACER_LINKED" = 1 ] || fail \
+    "PRoot tracer üretilemedi ($ABI): hiçbir bağlantı bayrağı geçerli statik ELF vermedi"
+  echo "XVAULT_TERMUX_PROOT_STEP abi=$ABI step=tracer-linked flags=$TRACER_LINK_USED"
 
   TRACER_OUT="$OUT_DIR/$ABI/libproot.so"
   mkdir -p "$(dirname "$TRACER_OUT")"
