@@ -259,7 +259,15 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     # çözümlenir (execve/enter.c); X-Folder PROOT_LOADER'ı her zaman set ettiği
     # için bu derleme-zamanı yolu yalnızca kullanılmayan bir fallback'tir.
     PROOT_UNBUNDLE_LOADER=/proot
-    CFLAGS="-g -Wall -Wextra -O2 $TALLOC_CFLAGS"
+    # Komut-satırı CFLAGS, makefile'in `CFLAGS += -DPROOT_UNBUNDLE_LOADER=...`
+    # eklemesini EZER (make kuralı: komut-satırı ataması +='ı geçersiz kılar).
+    # Bu yüzden -D'yi doğru kaçışla kendimiz veririz: UNBUNDLE_DEF'teki \" ,
+    # make tarifinde $(CFLAGS) → sh → gcc zincirinde bir "/proot" dizge sabitine
+    # dönüşür (yerelde gcc ile doğrulandı; düz " kullanılırsa gcc çıplak /proot
+    # görüp "expected expression before '/'" hatası verir). /proot, yukarıdaki
+    # PROOT_UNBUNDLE_LOADER ile aynı olmalı (ikisi de kullanılmayan fallback).
+    UNBUNDLE_DEF='-DPROOT_UNBUNDLE_LOADER=\"/proot\"'
+    CFLAGS="-g -Wall -Wextra -O2 $TALLOC_CFLAGS $UNBUNDLE_DEF"
     LDFLAGS="-static -Wl,-z,noexecstack $TALLOC_LIBS"
   )
 
