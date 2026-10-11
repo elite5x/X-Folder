@@ -175,6 +175,45 @@ else:
     sys.stderr.write("build_termux_proot: arch.h ARM_cpsr/PSR_T_BIT zaten mevcut\n")
 PY
 
+# ── bionic uyumluluğu: ashmem_memfd.c <string.h> ────────────────────────────
+# NDK clang + bionic derlemesinde ashmem_memfd.c, glibc'de başlıkların
+# DOLAYLI olarak sağladığı strcmp/memset bildirimlerini alamıyor: glibc'nin
+# <signal.h>/<unistd.h> zinciri <string.h>'yi çeker, bionic çekmez ⇒
+# "call to undeclared library function 'strcmp'/'memset'" hatası (CI'da
+# doğrulandı). Yalnızca satır EKLER, mevcut koda dokunmaz.
+python3 - "$BASE_SOURCE/src/extension/ashmem_memfd/ashmem_memfd.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+lines = path.read_text().split("\n")
+if any(line.strip().startswith("#include <string.h>") for line in lines):
+    sys.stderr.write("build_termux_proot: ashmem_memfd.c <string.h> zaten mevcut\n")
+else:
+    out = []
+    inserted = False
+    for line in lines:
+        if not inserted and line.startswith("#include"):
+            out.append("#include <string.h>")
+            inserted = True
+        out.append(line)
+    if not inserted:
+        raise SystemExit("ashmem_memfd.c: #include satırı bulunamadı")
+    path.write_text("\n".join(out))
+    sys.stderr.write("build_termux_proot: ashmem_memfd.c <string.h> eklendi\n")
+PY
+
+# doğrulama: <string.h> gerçekten var
+python3 - "$BASE_SOURCE/src/extension/ashmem_memfd/ashmem_memfd.c" <<'PY'
+from pathlib import Path
+import sys
+
+lines = Path(sys.argv[1]).read_text().splitlines()
+if not any(line.strip().startswith("#include <string.h>") for line in lines):
+    raise SystemExit("ashmem_memfd.c icinde <string.h> yok")
+sys.stderr.write("build_termux_proot: ashmem_memfd.c <string.h> dogrulandi\n")
+PY
+
 # ── NDK çözümle (yalnızca loader için) ──────────────────────────────────────
 resolve_ndk() {
   local cand sdk lp
@@ -468,6 +507,12 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     # bayrakları aşağıda denenir). LDFLAGS BURADA DEĞİL: bionic'te -static ile
     # PIE birlikte verilemediği için birden fazla bağlantı bayrağı kümesi
     # denenir (aşağıdaki döngü).
+    # NOT: buraya "-include string.h" GÜVENLİK AĞI olarak EKLENMEZ. proot'un
+    # loader/loader.c'si kendi `basename`'ini tanımlar (static inline word_t
+    # basename(word_t)) ve -D_GNU_SOURCE ile <string.h>'nin POSIX basename'i
+    # çakışır ⇒ "conflicting types for 'basename'" hatası (yerelde doğrulandı).
+    # Eksik <string.h> gerektiği BİLİNEN tek dosyaya (ashmem_memfd.c) yama
+    # uygulanır; toplu -include kullanılmaz.
     CFLAGS="-g -Wall -Wextra -O2 -fPIC $TALLOC_CFLAGS $UNBUNDLE_DEF"
   )
 
