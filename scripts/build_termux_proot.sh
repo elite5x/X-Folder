@@ -303,6 +303,22 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     # ifdef HAS_LOADER_32BIT'i kapat (yerelde doğrulandı: makefile'in
     # `HAS_LOADER_32BIT := $(shell ...)` atamasını geçersiz kılar).
     HAS_LOADER_32BIT=
+    # SIGSYS (sinyal 31) KÖK NEDENİ — process_vm. termux tracer, konuk belleğini
+    # process_vm_readv/writev ile okur/yazar (mem.c, #if HAVE_PROCESS_VM). Bu
+    # syscall'lara bir seccomp filtiri KILL uygularsa (SIGSYS) tracer, mem.c:244
+    # "Fallback to ptrace if something went wrong" dalına ÇOK geç kalır — önce
+    # ölür. Uygulamanın kendi filtresi bu syscall'a yalnızca EPERM verir (o zaman
+    # fallback çalışırdı); SIGSYS görüldüğüne göre KILL Android'in kendi seccomp'u
+    # (uygulama domaini) ve uygulama bunu geçersiz kılamaz (KILL, ALLOW'dan üstün
+    # öncelikli — additif filtrelerde en yüksek aksiyon kazanır). O yüzden
+    # tracer'ı process_vm KULLANMAYA zorlamayı bırak: makefile'in CHECK_FEATURES
+    # listesinden process_vm'i çıkar (komut-satırı geçersiz kılması) ⇒ build.h'de
+    # HAVE_PROCESS_VM tanımlanmaz ⇒ mem.c ptrace (PEEKDATA/POKEDATA) dalını
+    # kullanır. Uygulamanın seccomp'u ptrace'i açıkça İZİN VERİR (allowPtrace) ve
+    # ön denetimde çalıştığı doğrulandı. Daha yavaş ama KILL YOK. seccomp_filter
+    # korunuyor (tracer kendi seccomp'unu PROOT_NO_SECCOMP=1 ile kapatıyor ve
+    # ön denetim onayladı).
+    CHECK_FEATURES=seccomp_filter
     # X-Folder AYRI bir loader kullanır (PROOT_LOADER → nativeLibraryDir/
     # libproot-loader.so; SandboxRuntime.kt). PROOT_UNBUNDLE_LOADER, proot'un
     # GÖMÜLÜ loader'ini (loader-wrapped.o) DERLEMEMESİNİ söyler; böylece
