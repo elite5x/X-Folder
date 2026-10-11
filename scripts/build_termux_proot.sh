@@ -410,30 +410,161 @@ if text.count("{") != text.count("}"):
 sys.stderr.write("build_termux_proot: mem.c untag yardimcisi doğrulandi\n")
 PY
 
+
+
+# ── ARM64 TBI/MTE etiket sıyırma + read_string dürüst errno + tanı ──────────
+# KÖK NEDEN (cihazda KANITLANDI):
+#     XF:a1src src=0xb40000788c8b7c00 fail=-5 nr=221
+# nr=221 (execve) => register okuması doğru. Adres iki çalıştırmada farklı
+# (ASLR) => gerçek bir gösterici. AMA üst byte 0xb4 = ARM64 TBI/MTE etiketi.
+#
+# ptrace(PTRACE_PEEKDATA) ve process_vm_* bu etiketi YOK SAYMAZ: find_vma()
+# adresi TASK_SIZE dışına iter ve EIO döner. Çekirdek normal bellek erişiminde
+# untagged_addr() ile etiketi kendisi sıyırir, fakat ptrace/process_vm yolu
+# sıyırmaz. Ayrıca read_string her errno'yu -EFAULT olarak maskeliyordu.
+#
+# YAMALAR SIRASIYLA:
+#   (1) xf_untag yardımcı (tüm PEEKDATA'dan ÖNCE — read_data önce gelir)
+#   (2) read_string: gerçek errno + süslü parantez + xf_untag
+#   (3) read_data'daki kalan PEEKDATA'lar + process_vm_readv uzak adresi
+#   (4) KESİN TANI: neden başarısız? (kısa, ekrana sığan satırlar)
+
+# (1) xf_untag
 python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
 from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
 text = path.read_text()
-if "xf_untag(tracee->pid, src + i)" in text:
-    sys.stderr.write("build_termux_proot: PEEKDATA untag yamasi zaten mevcut\n")
+if "static inline void *xf_untag" in text:
+    sys.stderr.write("build_termux_proot: mem.c xf_untag zaten mevcut\n")
+    sys.exit(0)
+
+helper = (
+    "/* XF: ARM64 TBI/MTE etiketini sıyır. Çekirdeğin untagged_addr()\n"
+    " * yaptığının aynısı; ptrace/process_vm_* için gerekli. */\n"
+    "static inline void *xf_untag(const void *p)\n"
+    "{\n"
+    "\treturn (void *)((uintptr_t)p & (uintptr_t)0x00FFFFFFFFFFFFFFULL);\n"
+    "}\n"
+    "\n"
+)
+inc = '#include "arch.h"            /* word_t, NO_MISALIGNED_ACCESS */\n'
+if inc not in text:
+    raise SystemExit("mem.c: arch.h include çapasi bulunamadi")
+text = text.replace(inc, inc + "\n" + helper, 1)
+
+if "#include <stdint.h>" not in text:
+    text = text.replace(
+        "#include <errno.h>      /* errno, */",
+        "#include <errno.h>      /* errno, */\n"
+        "#include <stdint.h>     /* uintptr_t, */", 1)
+
+path.write_text(text)
+sys.stderr.write("build_termux_proot: mem.c xf_untag yardimcisi eklendi\n")
+PY
+
+python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+if "static inline void *xf_untag" not in text:
+    raise SystemExit("mem.c: xf_untag tanimi yok")
+if text.count("{") != text.count("}"):
+    raise SystemExit("mem.c: parantez dengesiz")
+sys.stderr.write("build_termux_proot: mem.c xf_untag doğrulandi\n")
+PY
+
+# (2) read_string: gerçek errno + süslü parantez + xf_untag
+python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+if "read_string: gerçek errno" in text:
+    sys.stderr.write("build_termux_proot: mem.c errno yamasi zaten mevcut\n")
     sys.exit(0)
 
 reps = [
-    # döngü içindeki PEEKDATA (2 sekme)
+    # read_string döngü PEEKDATA (2 sekme)
+    (
+        "\t\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n"
+        "\t\tif (errno != 0)\n"
+        "\t\t\treturn -EFAULT;\n",
+        "\t\tword = ptrace(PTRACE_PEEKDATA, tracee->pid,\n"
+        "\t\t             xf_untag(src + i), NULL);\n"
+        "\t\tif (errno != 0) {\n"
+        "\t\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
+        "\t\t\treturn -errno;\n"
+        "\t\t}\n",
+    ),
+    # read_string son kısmi kelime PEEKDATA (1 sekme)
+    (
+        "\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n"
+        "\tif (errno != 0)\n"
+        "\t\treturn -EFAULT;\n",
+        "\tword = ptrace(PTRACE_PEEKDATA, tracee->pid,\n"
+        "\t     xf_untag(src + i), NULL);\n"
+        "\tif (errno != 0) {\n"
+        "\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
+        "\t\treturn -errno;\n"
+        "\t}\n",
+    ),
+]
+
+n = 0
+for old, new in reps:
+    if old in text:
+        text = text.replace(old, new, 1)
+        n += 1
+if n != 2:
+    raise SystemExit("mem.c: errno yamasi hedefleri bulunamadi (%d/2)" % n)
+
+path.write_text(text)
+sys.stderr.write("build_termux_proot: mem.c errno+untag yamasi eklendi (2/2)\n")
+PY
+
+python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+if text.count("read_string: gerçek errno") != 2:
+    raise SystemExit("mem.c: 2 errno yamasi bekleniyor, %d var"
+                     % text.count("read_string: gerçek errno"))
+# 2 (ilk tur) veya 4 (read_data da yamalandiktan sonra) kabul edilir.
+if text.count("xf_untag(src + i)") not in (2, 4):
+    raise SystemExit("mem.c: read_string untag bekleniyor, %d var"
+                     % text.count("xf_untag(src + i)"))
+if text.count("{") != text.count("}"):
+    raise SystemExit("mem.c: parantez dengesiz")
+sys.stderr.write("build_termux_proot: mem.c errno+untag doğrulandi (2/2)\n")
+PY
+
+# (3) read_data'daki kalan PEEKDATA'lar + process_vm_readv uzak adresi
+python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+if "xf_untag((uint8_t *)src + offset)" in text:
+    sys.stderr.write("build_termux_proot: mem.c kalan untag zaten mevcut\n")
+    sys.exit(0)
+
+reps = [
     (
         "\t\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n",
         "\t\tword = ptrace(PTRACE_PEEKDATA, tracee->pid,\n"
         "\t\t             xf_untag(src + i), NULL);\n",
     ),
-    # son kısmi kelime PEEKDATA (1 sekme)
     (
         "\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n",
         "\tword = ptrace(PTRACE_PEEKDATA, tracee->pid,\n"
         "\t     xf_untag(src + i), NULL);\n",
     ),
-    # process_vm_readv uzak adresi (birincil yol)
     (
         "\t\tremote.iov_base = (uint8_t *)src + offset;\n",
         "\t\tremote.iov_base = (uint8_t *)xf_untag((uint8_t *)src + offset);\n",
@@ -444,11 +575,11 @@ n = 0
 for old, new in reps:
     n += text.count(old)
     text = text.replace(old, new)
-if n != 5:
-    raise SystemExit("mem.c: untag hedefleri bulunamadi (%d/5)" % n)
+if n != 3:
+    raise SystemExit("mem.c: kalan untag hedefleri bulunamadi (%d/3)" % n)
 
 path.write_text(text)
-sys.stderr.write("build_termux_proot: mem.c PEEKDATA/PVMRV untag eklendi (3/3)\n")
+sys.stderr.write("build_termux_proot: mem.c kalan untag eklendi (3/3)\n")
 PY
 
 python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
@@ -469,65 +600,17 @@ if text.count("{") != text.count("}"):
 sys.stderr.write("build_termux_proot: mem.c untag yamasi doğrulandi (5/5)\n")
 PY
 
-# ── tanı yaması: read_string GERÇEK errno'yu döndürsün ──────────────────────
-# KÖK NEDEN TESPİTİNDE KRİTİK: tracee/mem.c read_string, ptrace(PEEKDATA)
-# başarısız olduğunda HANGİ errno olursa olsun sabit -EFAULT döner:
-#
-#     word = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);
-#     if (errno != 0)
-#         return -EFAULT;          ← EPERM de EIO da EFAULT da hep -EFAULT
-#
-# Bu maskeleme yüzünden "Bad address" görünürken asıl neden izin reddi
-# (dumpable=0 ⇒ ptrace reddi) olabilir; ayırt edilemez. Gerçek errno'yu
-# döndür ki hata mesajı dürüst olsun (EPERM → "Permission denied").
+# (4) KESİN TANI — kısa, telefon ekranına sığan satırlar.
 python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
 from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
 text = path.read_text()
-if "read_string: gerçek errno" in text:
-    sys.stderr.write("build_termux_proot: mem.c errno tanı yaması zaten mevcut\n")
+if "xf_report_peek_fail" in text:
+    sys.stderr.write("build_termux_proot: mem.c tani yamasi zaten mevcut\n")
     sys.exit(0)
 
-reps = [
-    # döngü içindeki PEEKDATA (2 sekme) — süslü parantez ZORUNLU:
-    # aksi halde "return -errno" if gövdesi dışına çıkıp KOŞULSUZ çalışır.
-    (
-        "\t\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n"
-        "\t\tif (errno != 0)\n"
-        "\t\t\treturn -EFAULT;\n",
-        "\t\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n"
-        "\t\tif (errno != 0) {\n"
-        "\t\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
-        "\t\t\treturn -errno;\n"
-        "\t\t}\n",
-    ),
-    # son kısmi kelime PEEKDATA (1 sekme)
-    (
-        "\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n"
-        "\tif (errno != 0)\n"
-        "\t\treturn -EFAULT;\n",
-        "\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n"
-        "\tif (errno != 0) {\n"
-        "\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
-        "\t\treturn -errno;\n"
-        "\t}\n",
-    ),
-]
-
-n = 0
-for old, new in reps:
-    if old in text:
-        text = text.replace(old, new, 1)
-        n += 1
-if n != 2:
-    raise SystemExit("mem.c: errno tanı yaması hedefleri bulunamadı (%d/2)" % n)
-
-# KESİN TANI: PEEKDATA neden başarısız? errno + konuk adresi + tracee'nin
-# GERÇEK dumpable durumu (non-dumpable süreçlerde /proc/<pid>/status
-# "Uid:" satırı sıfırlanır — güvenilir proxy). Mesajlar telefon ekranına
-# sığsın diye kısa tutuldu.
 diag = (
     "\t\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
     "\t\t\treturn -errno;\n"
@@ -537,67 +620,69 @@ diag_new = (
     "\t\t\txf_report_peek_fail(tracee, src + i, errno);\n"
     "\t\t\treturn -errno;\n"
 )
-if diag in text and "xf_report_peek_fail" not in text:
-    text = text.replace(diag, diag_new, 1)
-    # yardımcı fonksiyon: kısa mesaj + process_vm_readv errno'su
-    helper = (
-        "/* XF: PEEKDATA/process_vm_readv neden başarısız? Kısa, telefon\n"
-        " * ekranına sığan tanı. Uid satırı non-dumpable süreçlerde sıfırlanır. */\n"
-        "static void xf_report_peek_fail(const Tracee *tracee, const void *addr, int err)\n"
-        "{\n"
-        "\tchar p[64];\n"
-        "\tchar b[1024];\n"
-        "\tconst char *uid = \"?\";\n"
-        "\tint fd;\n"
-        "\tsnprintf(p, sizeof(p), \"/proc/%d/status\", (int)tracee->pid);\n"
-        "\tfd = open(p, O_RDONLY);\n"
-        "\tif (fd >= 0) {\n"
-        "\t\tssize_t r = read(fd, b, sizeof(b) - 1);\n"
-        "\t\tclose(fd);\n"
-        "\t\tif (r > 0) {\n"
-        "\t\t\tchar *u;\n"
-        "\t\t\tb[r] = '\\0';\n"
-        "\t\t\tu = strstr(b, \"\\nUid:\");\n"
-        "\t\t\tif (u != NULL) {\n"
-        "\t\t\t\tchar *e = strchr(u, '\\n');\n"
-        "\t\t\t\tif (e != NULL) *e = '\\0';\n"
-        "\t\t\t\tuid = u + 1;\n"
-        "\t\t\t}\n"
-        "\t\t}\n"
-        "\t}\n"
-        "\tfprintf(stderr, \"XF:PTRACE errno=%d addr=%p %s\\n\", err,\n"
-        "\t        (void *)addr, uid);\n"
-        "}\n"
-        "\n"
-        "int read_string(const Tracee *tracee, char *dest_tracer, word_t src_tracee, word_t max_size)\n"
-    )
-    text = text.replace(
-        "int read_string(const Tracee *tracee, char *dest_tracer, word_t src_tracee, word_t max_size)\n",
-        helper, 1)
-    text = text.replace(
-        "#include <sys/uio.h>    /* process_vm_*, struct iovec, */",
-        "#include <sys/uio.h>    /* process_vm_*, struct iovec, */\n"
-        "#include <fcntl.h>      /* open(2), O_RDONLY, */\n"
-        "#include <stdio.h>      /* fprintf(3), snprintf(3), */",
-        1,
-    )
-    # process_vm_readv başarısızlığını da görünür kıl
-    text = text.replace(
-        "\t\tstatus = process_vm_readv(tracee->pid, &local, 1, &remote, 1, 0);\n"
-        "\t\tif ((size_t) status != size)\n"
-        "\t\t\tgoto fallback;\n",
-        "\t\tstatus = process_vm_readv(tracee->pid, &local, 1, &remote, 1, 0);\n"
-        "\t\tif ((size_t) status != size) {\n"
-        "\t\t\t/* XF: PVMRV errno=%d (birincil yol) */\n"
-        "\t\t\tfprintf(stderr, \"XF:PVMRV errno=%d addr=%p\\n\", errno,\n"
-        "\t\t\t        (void *)((uint8_t *)src + offset));\n"
-        "\t\t\tgoto fallback;\n"
-        "\t\t}\n",
-        1,
-    )
+if diag not in text:
+    raise SystemExit("mem.c: tani yamasi hedefi bulunamadi")
+text = text.replace(diag, diag_new, 1)
+
+helper = (
+    '/* XF: PEEKDATA/process_vm_readv neden basarisiz? Kisa, telefon\n'
+    ' * ekranina sigan tani. Uid satiri non-dumpable sureclerde sifirlanir. */\n'
+    'static void xf_report_peek_fail(const Tracee *tracee, const void *addr, int err)\n'
+    '{\n'
+    '\tchar p[64];\n'
+    '\tchar b[1024];\n'
+    '\tconst char *uid = "?";\n'
+    '\tint fd;\n'
+    '\tsnprintf(p, sizeof(p), "/proc/%d/status", (int)tracee->pid);\n'
+    '\tfd = open(p, O_RDONLY);\n'
+    '\tif (fd >= 0) {\n'
+    '\t\tssize_t r = read(fd, b, sizeof(b) - 1);\n'
+    '\t\tclose(fd);\n'
+    '\t\tif (r > 0) {\n'
+    '\t\t\tchar *u;\n'
+    "\t\t\tb[r] = '\\0';\n"
+    '\t\t\tu = strstr(b, "\\nUid:");\n'
+    '\t\t\tif (u != NULL) {\n'
+    "\t\t\t\tchar *e = strchr(u, '\\n');\n"
+    '\t\t\t\tif (e != NULL) *e = \'\\0\';\n'
+    '\t\t\t\tuid = u + 1;\n'
+    '\t\t\t}\n'
+    '\t\t}\n'
+    '\t}\n'
+    '\tfprintf(stderr, "XF:PTRACE errno=%d addr=%p %s\\n", err,\n'
+    '\t        (void *)addr, uid);\n'
+    '}\n'
+    '\n'
+    'static inline void *xf_untag(const void *p)\n'
+)
+text = text.replace('static inline void *xf_untag(const void *p)\n', helper, 1)
+
+old_p = (
+    "\t\tstatus = process_vm_readv(tracee->pid, &local, 1, &remote, 1, 0);\n"
+    "\t\tif ((size_t) status != size)\n"
+    "\t\t\tgoto fallback;\n"
+)
+new_p = (
+    "\t\tstatus = process_vm_readv(tracee->pid, &local, 1, &remote, 1, 0);\n"
+    "\t\tif ((size_t) status != size) {\n"
+    '\t\t\t/* XF: PVMRV errno=%d (birincil yol) */\n'
+    '\t\t\tfprintf(stderr, "XF:PVMRV errno=%d addr=%p\\n", errno,\n'
+    '\t\t\t        (void *)((uint8_t *)src + offset));\n'
+    '\t\t\tgoto fallback;\n'
+    '\t\t}\n'
+)
+if old_p in text:
+    text = text.replace(old_p, new_p, 1)
+
+for inc, anchor in (
+    ("#include <fcntl.h>", "#include <sys/uio.h>    /* process_vm_*, struct iovec, */"),
+    ("#include <stdio.h>", "#include <sys/uio.h>    /* process_vm_*, struct iovec, */"),
+):
+    if inc not in text:
+        text = text.replace(anchor, anchor + "\n" + inc, 1)
 
 path.write_text(text)
-sys.stderr.write("build_termux_proot: mem.c errno tanı yaması eklendi (2/2)\n")
+sys.stderr.write("build_termux_proot: mem.c tani yamasi eklendi\n")
 PY
 
 python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
@@ -605,9 +690,16 @@ from pathlib import Path
 import sys
 
 text = Path(sys.argv[1]).read_text()
-if text.count("read_string: gerçek errno") != 2:
-    raise SystemExit("mem.c: errno tanı yaması doğrulanamadı")
-sys.stderr.write("build_termux_proot: mem.c errno tanı yaması doğrulandi (2/2)\n")
+if "xf_report_peek_fail" not in text:
+    raise SystemExit("mem.c: xf_report_peek_fail yok")
+if "XF:PVMRV" not in text:
+    raise SystemExit("mem.c: XF:PVMRV yok")
+for h in ("fcntl.h", "stdio.h"):
+    if "#include <" + h + ">" not in text:
+        raise SystemExit("mem.c: %s include'u yok" % h)
+if text.count("{") != text.count("}"):
+    raise SystemExit("mem.c: parantez dengesiz")
+sys.stderr.write("build_termux_proot: mem.c tani yamasi dogrulandi\n")
 PY
 
 # ── tanı yaması: translate_execve_enter BAŞINDA tracer ölçümü ───────────────
