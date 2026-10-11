@@ -1,3 +1,10 @@
+> **⚠️ SUPERSEDED:** Bu vendored v5.3.0 loader artık kullanılmıyor. Motor
+> `termux/proot` v5.1.107.96'ya taşındı; loader da **tracer ile aynı**
+> termux/proot kaynağından `scripts/build_termux_proot.sh` ile derleniyor
+> (termux armeabi-v7a `LOADER_ADDRESS = 0x20000000`, buradaki v5.3.0 değeri
+> `0x10000000`'den farklı). Güncel kayıt: `../termux-proot/VENDOR.md`.
+> Aşağıdaki içerik yalnızca tarihsel referans içindir.
+
 # PRoot konuk yükleyicisi (loader) — vendor kaydı
 
 - **Upstream:** https://github.com/proot-me/proot

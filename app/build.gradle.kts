@@ -545,73 +545,34 @@ val aliasLegacyReleaseApk = tasks.register("aliasLegacyReleaseApk") {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════
-//  PROOT — İzole Alan motoru (kaynak derlemesi, SHA-256 kaynak pini)
+// ═══════════════════════════════════════════════════════════════
+//  PROOT — İzole Alan motoru (termux/proot, BAĞIMSIZ ikili kaynak derlemesi)
 //
-//  PRoot 5.3.0'ın bulk-memory fallback'lerinde PTRACE_PEEKDATA'dan önce
-//  errno'yu temizlemediği bilinen bir upstream kusurdur (v5.5.0 changelog).
-//  process_vm_readv/writev seccomp nedeniyle reddedilince, errno'yu koruyan
-//  libc'lerde geçerli ptrace sonucu sahte -EFAULT sayılabilir. Kaynak yaması
-//  bunu her PEEKDATA öncesi sıfırlar; seccomp politikası değişmez. Tracer
-//  APK'ya jniLibs/<abi>/libproot.so olarak girer ve nativeLibraryDir'den
-//  çalışır (targetSdk 30+ exec kuralı).
-// ═══════════════════════════════════════════════════════════════════
-val prootSourceVersion = "5.3.0"
+//  Motor: termux/proot (PRoot'un Termux çatallaması, GPL-2.0). NEDEN: Termux
+//  proot-distro bu sürümle S25 FE'de çalışıyor; ayrıca termux/proot PEEKDATA
+//  sonrası errno'yu koruyan libc'lerde sahte -EFAULT'a yol açan kusuru kısmen
+//  guard'lı — build_termux_proot.sh kalanını koşulsuz sıfırlar + doğrular.
+//  CI başarısı cihaz kanıtı DEĞİLDİR; gerçek cihaz testi ayrıca gerekir.
+//
+//  LİSANS (ZORUNLU): termux/proot GPL-2.0; X-Folder Apache-2.0. PRoot ASLA
+//  libxvault.so (JNI) içine BAĞLANMAZ — pty_bridge.cpp onu ayrı bir süreç
+//  olarak execve eder. Bu görev yalnızca nativeLibraryDir'e konan, ayrı
+//  çalıştırılabilir STATİK ikilileri üretir (CMake XVAULT_SOURCES'e
+//  dokunulmaz; bkz. VENDOR.md):
+//    jniLibs/<abi>/libproot.so          — tracer (PT_INTERP yok)
+//    jniLibs/<abi>/libproot-loader.so   — loader (-Ttext=LOADER_ADDRESS)
+//  Tracer VE loader AYNI termux/proot kaynağından derlenir; termux/proot'ta
+//  32-bit ARM LOADER_ADDRESS = 0x20000000 (upstream v5.3.0: 0x10000000),
+//  bu yüzden ikisi de bu kaynaktan üretilir (tracer↔loader uyumu).
+// ═══════════════════════════════════════════════════════════════
+val prootSourceVersion = "5.1.107.96"
 val prootAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val prootOutDir = File(projectDir, "src/main/jniLibs")
-val prootBuildScript = rootProject.file("scripts/build_patched_proot.sh")
-val prootErrnoPatch = File(
-    projectDir,
-    "src/main/cpp/third_party/proot-patches/proot-v$prootSourceVersion-peek-errno.patch",
-)
+val prootBuildScript = rootProject.file("scripts/build_termux_proot.sh")
+val prootSourceSha256 = "28e0a1275420680ace26bcea811441ecdd7dfabdd62bb451d89dcba15b9934ef"
+val prootNdkVersion = "26.1.10909125" // ndkVersion ile aynı (loader NDK clang için)
 
-val buildPatchedProot by tasks.registering {
-    inputs.file(prootBuildScript)
-    inputs.file(prootErrnoPatch)
-    inputs.property("prootSourceVersion", prootSourceVersion)
-    inputs.property(
-        "prootSourceSha256",
-        "7a6438129520d6ee69b271b878dcd00fca2cdf18dbb64826b46a86056c5b3420",
-    )
-    outputs.files(prootAbis.map { File(prootOutDir, "$it/libproot.so") })
-    doLast {
-        val workDir = File(projectDir, "build/proot-source-build")
-        val process = ProcessBuilder(
-            "bash",
-            prootBuildScript.absolutePath,
-            prootOutDir.absolutePath,
-            workDir.absolutePath,
-        ).directory(rootProject.projectDir).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        val exitCode = process.waitFor()
-        if (output.isNotBlank()) println(output.trimEnd())
-        if (exitCode != 0) {
-            throw GradleException(
-                "PRoot $prootSourceVersion kaynak derlemesi başarısız (exit=$exitCode). " +
-                    "Gerekli host/cross derleyicilerini, libtalloc-dev ve uthash-dev paketlerini denetleyin.",
-            )
-        }
-    }
-}
-
-// ═══════════════════════════════════════════════════════════════════
-//  PROOT LOADER — konuk yükleyicisi (NDK clang ile derlenir)
-//  Kaynak: third_party/proot-loader (PRoot v5.3.0, GPL-2.0; VENDOR.md).
-//  Çıktı: jniLibs/<abi>/libproot-loader.so → nativeLibraryDir (yürütülebilir).
-//  PROOT_LOADER bu dosyayı gösterir; PRoot onu /tmp'ye yazmayı denemez.
-//  Hata → derleme KIRILIR (fail-closed; yükleyicisiz terminal çalışmaz).
-// ═══════════════════════════════════════════════════════════════════
-val prootLoaderSrcDir = File(projectDir, "src/main/cpp/third_party/proot-loader/src")
-val prootLoaderNdkApi = 26 // minSdk ile aynı
-val prootLoaderNdkVersion = "26.1.10909125" // ndkVersion ile aynı (build.gradle üstünde)
-// abi → (clang hedef öneki, PRoot arch.h LOADER_ADDRESS)
-val prootLoaderTargets = mapOf(
-    "arm64-v8a" to ("aarch64-linux-android" to "0x2000000000"),
-    "armeabi-v7a" to ("armv7a-linux-androideabi" to "0x10000000"),
-    "x86_64" to ("x86_64-linux-android" to "0x600000000000"),
-)
-
-fun resolveNdkRootForLoader(): File? {
+fun resolveNdkRootForProot(): File? {
     System.getenv("ANDROID_NDK_HOME")?.takeIf { it.isNotBlank() }?.let { p ->
         val f = File(p)
         if (File(f, "toolchains/llvm/prebuilt").isDirectory) return f
@@ -624,77 +585,56 @@ fun resolveNdkRootForLoader(): File? {
         ?: System.getenv("ANDROID_SDK_ROOT")
         ?: localProps.getProperty("sdk.dir")
     if (sdk != null) {
-        val f = File(sdk, "ndk/$prootLoaderNdkVersion")
+        val f = File(sdk, "ndk/$prootNdkVersion")
         if (File(f, "toolchains/llvm/prebuilt").isDirectory) return f
     }
     return null
 }
 
-fun runLoaderTool(cmd: List<String>) {
-    val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
-    val text = p.inputStream.bufferedReader().readText()
-    val rc = p.waitFor()
-    if (rc != 0) throw GradleException("komut başarısız (rc=$rc): ${cmd.first()}\n$text")
-}
-
-val buildProotLoader by tasks.registering {
-    inputs.dir(prootLoaderSrcDir)
-    outputs.files(prootLoaderTargets.keys.map { File(prootOutDir, "$it/libproot-loader.so") })
+val buildTermuxProot by tasks.registering {
+    inputs.file(prootBuildScript)
+    inputs.property("prootSourceVersion", prootSourceVersion)
+    inputs.property("prootSourceSha256", prootSourceSha256)
+    // Tracer + loader aynı scriptten üretilir; ikisini de çıktı olarak bildir.
+    outputs.files(
+        prootAbis.flatMap { abi ->
+            listOf(
+                File(prootOutDir, "$abi/libproot.so"),
+                File(prootOutDir, "$abi/libproot-loader.so"),
+            )
+        },
+    )
     doLast {
-        val ndk = resolveNdkRootForLoader() ?: throw GradleException(
-            "PRoot loader için NDK bulunamadı (ANDROID_NDK_HOME veya SDK/ndk/$prootLoaderNdkVersion)",
-        )
-        val hostTag = if (System.getProperty("os.name").lowercase().contains("mac")) {
-            "darwin-x86_64"
-        } else {
-            "linux-x86_64"
+        val workDir = File(projectDir, "build/termux-proot-build")
+        val process = ProcessBuilder(
+            "bash",
+            prootBuildScript.absolutePath,
+            prootOutDir.absolutePath,
+            workDir.absolutePath,
+        ).directory(rootProject.projectDir).redirectErrorStream(true)
+        // Loader NDK clang ile derlenir; script XVAULT_NDK_ROOT ortam değişkenini kullanır.
+        resolveNdkRootForProot()?.let { ndk ->
+            process.environment()["XVAULT_NDK_ROOT"] = ndk.absolutePath
         }
-        val bin = File(ndk, "toolchains/llvm/prebuilt/$hostTag/bin")
-        val workDir = File(projectDir, "build/proot-loader").apply { mkdirs() }
-        val src = prootLoaderSrcDir.absolutePath
-        for ((abi, target) in prootLoaderTargets) {
-            val (triple, address) = target
-            val cc = File(bin, "$triple$prootLoaderNdkApi-clang").absolutePath
-            val objC = File(workDir, "$abi-loader.o").absolutePath
-            val objS = File(workDir, "$abi-assembly.o").absolutePath
-            val out = File(prootOutDir, "$abi/libproot-loader.so")
-            out.parentFile.mkdirs()
-            runLoaderTool(
-                listOf(
-                    cc, "-O2", "-fPIC", "-ffreestanding", "-fno-stack-protector",
-                    "-I", src, "-c", "$src/loader/loader.c", "-o", objC,
-                ),
+        val started = process.start()
+        val output = started.inputStream.bufferedReader().use { it.readText() }
+        val exitCode = started.waitFor()
+        if (output.isNotBlank()) println(output.trimEnd())
+        if (exitCode != 0) {
+            throw GradleException(
+                "termux/proot $prootSourceVersion kaynak derlemesi başarısız (exit=$exitCode). " +
+                    "Gerekli host/cross derleyicilerini (crossbuild-essential-arm64/armhf), " +
+                    "libtalloc-dev ve NDK $prootNdkVersion'ü denetleyin.",
             )
-            runLoaderTool(listOf(cc, "-fPIC", "-I", src, "-c", "$src/loader/assembly.S", "-o", objS))
-            runLoaderTool(
-                listOf(
-                    cc, "-static", "-nostdlib",
-                    "-Wl,--build-id=none,-Ttext=$address,-z,noexecstack",
-                    "-o", out.absolutePath, objC, objS,
-                ),
-            )
-            val strip = File(bin, "llvm-strip")
-            if (strip.isFile) runLoaderTool(listOf(strip.absolutePath, "--strip-unneeded", out.absolutePath))
-            val bytes = out.readBytes()
-            val isElf = bytes.size > 4 && bytes[0] == 0x7f.toByte() &&
-                bytes[1] == 'E'.code.toByte() && bytes[2] == 'L'.code.toByte() &&
-                bytes[3] == 'F'.code.toByte()
-            // Alt sınır yalnız "boş/bozuk" çıktıyı yakalar: ayıklanmış 32-bit ARM
-            // yükleyicisi 8 KB'nin altında olabilir (x86_64 ana makine: 8872 B).
-            if (!isElf || bytes.size !in 2_000..4_000_000) {
-                throw GradleException("proot-loader geçersiz çıktı: abi=$abi size=${bytes.size}")
-            }
-            val hex = MessageDigest.getInstance("SHA-256").digest(bytes)
-                .joinToString("") { "%02x".format(it) }
-            println("XVAULT_LOADER_EVIDENCE abi=$abi size=${bytes.size} sha256=$hex")
         }
     }
 }
 
-// jniLib birleştirme görevleri kaynak-tracer derlemesini bekler (tüm varyantlar).
+
+// jniLib birleştirme görevleri termux/proot tracer+loader derlemesini bekler (tüm varyantlar).
 tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("JniLibFolders")) {
-        dependsOn(buildPatchedProot, buildProotLoader)
+        dependsOn(buildTermuxProot)
     }
 }
 

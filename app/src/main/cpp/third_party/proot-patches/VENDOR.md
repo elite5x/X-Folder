@@ -1,3 +1,10 @@
+> **⚠️ SUPERSEDED:** Bu v5.3.0 errno yaması ve onu uygulayan
+> `scripts/build_patched_proot.sh` artık kullanılmıyor. Motor `termux/proot`
+> v5.1.107.96'ya taşındı; aynı errno guard'ı `scripts/build_termux_proot.sh`
+> kaynak üzerinde **koşulsuz uygulayıp doğruluyor** (harici `.patch` yok).
+> Güncel kayıt: `../termux-proot/VENDOR.md`. Aşağıdaki içerik yalnızca tarihsel
+> referans içindir.
+
 # PRoot tracer errno patch
 
 - **Upstream:** https://github.com/proot-me/proot
