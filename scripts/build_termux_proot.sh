@@ -268,6 +268,78 @@ if "(void) enable_syscall_filtering" in text:
 sys.stderr.write("build_termux_proot: seccomp tanı yaması doğrulandi\n")
 PY
 
+# ── düzeltme: tracee çocuk dalında dumpable bayrağını geri al ──────────────
+# KÖK NEDEN (cihazda kanıtlandı): X-Folder uygulaması init'inde
+# anti_tamper.cpp:174 → HardenProcess() → prctl(PR_SET_DUMPABLE, 0)
+# uygular. BU BAYRAK fork() VE execve() ÜZERİNDEN MİRAS ALINIR ve çekirdek,
+# dumpable=0 bir süreç üzerinde ptrace(PTRACE_PEEKDATA) /
+# process_vm_readv'i CAP_SYS_PTRACE olmadan REDDEDER (yerel testle
+# doğrulandı: dumpable=1 → PEEKDATA çalıştı; dumpable=0 → errno=5 EIO).
+#
+# PRoot konuk yolunu okumak için bu yolu kullandığından
+# (tracee/mem.c read_string) ilk execve -EFAULT alıyordu; hata maskelendiği
+# için "Bad address" yazıyordu. Artık maskelenmiyor: cihaz "I/O error"
+# (EIO=5) diyor — bu da tam olarak dumpable=0 PEEKDATA ret hatası.
+#
+# Düzeltme en sağlam yerde: TRACEE'nin kendisi, TRACEME'den hemen önce.
+# Böylece prctl ile execve arasında hiçbir ara adım (PTY köprüsü, seccomp
+# kurulumu) bayrağı sıfırlayamaz. Uygulamanın kendi süreci dumpable=0
+# kaldığı için anti-tamper etkilenmez.
+python3 - "$BASE_SOURCE/src/tracee/event.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+if "XF: tracee dumpable" in text:
+    sys.stderr.write("build_termux_proot: event.c dumpable yaması zaten mevcut\n")
+    sys.exit(0)
+
+old = (
+    "\tcase 0: /* child */\n"
+    "\t\t/* SIG_IGN survives fork(2) and execve(2), so an ignored\n"
+)
+new = (
+    "\tcase 0: /* child */\n"
+    "\t\t/* XF: tracee dumpable bayrağını geri al. Üst süreç (X-Folder)\n"
+    "\t\t * prctl(PR_SET_DUMPABLE, 0) uyguladığı için bu bayrak miras\n"
+    "\t\t * alındı; çekirdek dumpable=0 süreçte PTRACE_PEEKDATA'yi\n"
+    "\t\t * reddeder (EIO) ⇒ ilk execve -EFAULT alıyordu. */\n"
+    "\t\t#ifdef PR_SET_DUMPABLE\n"
+    "\t\tprctl(PR_SET_DUMPABLE, 1, 0, 0, 0);\n"
+    "\t\t#endif\n"
+    "\n"
+    "\t\t/* SIG_IGN survives fork(2) and execve(2), so an ignored\n"
+)
+if old not in text:
+    raise SystemExit("event.c: dumpable yaması hedefi bulunamadı")
+text = text.replace(old, new, 1)
+
+# <sys/prctl.h> include'u
+if "#include <sys/prctl.h>" not in text:
+    lines = text.split("\n")
+    idx = next(i for i, l in enumerate(lines) if l.startswith("#include <sys/ptrace.h>"))
+    lines.insert(idx, "#include <sys/prctl.h>   /* PR_SET_DUMPABLE, PR_GET_DUMPABLE, */")
+    text = "\n".join(lines)
+
+path.write_text(text)
+sys.stderr.write("build_termux_proot: event.c dumpable yaması eklendi\n")
+PY
+
+python3 - "$BASE_SOURCE/src/tracee/event.c" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+if "XF: tracee dumpable" not in text:
+    raise SystemExit("event.c: dumpable yaması uygulanmadi")
+if "#include <sys/prctl.h>" not in text:
+    raise SystemExit("event.c: sys/prctl.h include'u eklenmedi")
+if "prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);" not in text:
+    raise SystemExit("event.c: prctl çağrısı yok")
+sys.stderr.write("build_termux_proot: event.c dumpable yaması doğrulandi\n")
+PY
+
 # ── tanı yaması: read_string GERÇEK errno'yu döndürsün ──────────────────────
 # KÖK NEDEN TESPİTİNDE KRİTİK: tracee/mem.c read_string, ptrace(PEEKDATA)
 # başarısız olduğunda HANGİ errno olursa olsun sabit -EFAULT döner:
@@ -319,6 +391,28 @@ for old, new in reps:
         n += 1
 if n != 2:
     raise SystemExit("mem.c: errno tanı yaması hedefleri bulunamadı (%d/2)" % n)
+
+# KESİN TANI: PEEKDATA neden başarısız? dumpable bayrağını ve errno'yu bas.
+diag = (
+    "\t\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
+    "\t\t\treturn -errno;\n"
+)
+diag_new = (
+    "\t\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
+    "\t\t\tfprintf(stderr, \"%s warning: XF: PEEKDATA basarisiz \"\n"
+    "\t\t\t\t\"errno=%d dumpable=%d\\n\", tracee->tool_name, errno,\n"
+    "\t\t\t\tprctl(PR_GET_DUMPABLE, 0, 0, 0, 0));\n"
+    "\t\t\treturn -errno;\n"
+)
+if diag in text and "PEEKDATA basarisiz" not in text:
+    text = text.replace(diag, diag_new, 1)
+    text = text.replace(
+        "#include <sys/uio.h>    /* process_vm_*, struct iovec, */",
+        "#include <sys/uio.h>    /* process_vm_*, struct iovec, */\n"
+        "#include <sys/prctl.h>  /* PR_GET_DUMPABLE, */\n"
+        "#include <stdio.h>      /* fprintf(3), */",
+        1,
+    )
 
 path.write_text(text)
 sys.stderr.write("build_termux_proot: mem.c errno tanı yaması eklendi (2/2)\n")
