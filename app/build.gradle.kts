@@ -621,6 +621,11 @@ val buildTermuxProot by tasks.registering {
         val exitCode = started.waitFor()
         if (output.isNotBlank()) println(output.trimEnd())
         if (exitCode != 0) {
+            // Ham iş günlüğü bazı ortamlarda erişilemez; gerçek make/clang hatasını
+            // doğrudan check-run annotation'ı olarak yüzeye çıkar (REST API'den okunabilir).
+            val tail = output.trimEnd().takeLast(3500)
+                .replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            println("::error title=termux/proot build FAILED exit=$exitCode::$tail")
             throw GradleException(
                 "termux/proot $prootSourceVersion kaynak derlemesi başarısız (exit=$exitCode). " +
                     "Gerekli host/cross derleyicilerini (crossbuild-essential-arm64/armhf), " +

@@ -254,6 +254,7 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
   )
 
   # ── TRACER (cross-GCC, statik) ────────────────────────────────────────────
+  echo "XVAULT_TERMUX_PROOT_STEP abi=$ABI step=tracer cc=$CC talloc_libs=$TALLOC_LIBS"
   make -C "$SRC_DIR/src" clean "${MAKE_ARGS[@]}"
   # termux/proot GNUmakefile'ı loader'ı proot içine gömer (loader/loader →
   # loader/loader-wrapped.o) ve build.h'yi USE_BUILD_H ile otomatik üretir; bu
@@ -280,6 +281,7 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
   # eşleşir. Tracer derlemesi build.h'yi üretmiş olur (loader.c onu istemez,
   # ama compat.h/arch.h zinciri isteyebilir — güvenli tarafta kalmak için aynı
   # SRC_DIR kullanılır).
+  echo "XVAULT_TERMUX_PROOT_STEP abi=$ABI step=loader triple=${LOADER_TRIPLE}${NDK_API} addr=$LOADER_ADDRESS"
   LOADER_CC="$NDK_BIN/${LOADER_TRIPLE}${NDK_API}-clang"
   [ -x "$LOADER_CC" ] || fail "NDK clang yok: $LOADER_CC"
   LWORK="$WORK_DIR/loader/$ABI"
@@ -303,9 +305,7 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
   TRACER_SHA="$(sha256sum "$TRACER_OUT" | awk '{print $1}')"
   LOADER_SIZE="$(wc -c < "$LOADER_OUT" | tr -d ' ')"
   LOADER_SHA="$(sha256sum "$LOADER_OUT" | awk '{print $1}')"
-  echo "XVAULT_TERMUX_PROOT_EVIDENCE abi=$ABI version=$VERSION \\"
-  echo "  tracer_size=$TRACER_SIZE tracer_sha256=$TRACER_SHA \\"
-  echo "  loader_size=$LOADER_SIZE loader_addr=$LOADER_ADDRESS loader_sha256=$LOADER_SHA"
+  echo "XVAULT_TERMUX_PROOT_EVIDENCE abi=$ABI version=$VERSION tracer_size=$TRACER_SIZE tracer_sha256=$TRACER_SHA loader_size=$LOADER_SIZE loader_addr=$LOADER_ADDRESS loader_sha256=$LOADER_SHA"
 done
 
 echo "XVAULT_TERMUX_PROOT_DONE version=$VERSION out=$OUT_DIR"
