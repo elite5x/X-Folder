@@ -494,6 +494,84 @@ if text.count("read_string: gerçek errno") != 2:
 sys.stderr.write("build_termux_proot: mem.c errno tanı yaması doğrulandi (2/2)\n")
 PY
 
+# ── tanı yaması: translate_execve_enter BAŞINDA tracer ölçümü ───────────────
+# Dar telefon ekranında kesilen uzun satırlar yüzünden tanılar görünmüyordu.
+# Bu yama hatanın HEMEN YANINA, tracer tarafından tek kısa satır basar:
+# tracee'nin gerçek dumpable durumu (/proc/<pid>/status "Uid:" satırı
+# non-dumpable süreçlerde sıfırlanır — güvenilir proxy).
+python3 - "$BASE_SOURCE/src/execve/enter.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+if "XF:E pid=" in text:
+    sys.stderr.write("build_termux_proot: execve tracer tanı yaması zaten mevcut\n")
+    sys.exit(0)
+
+anchor = "int translate_execve_enter(Tracee *tracee)\n{\n"
+if anchor not in text:
+    raise SystemExit("execve/enter.c: translate_execve_enter bulunamadi")
+
+inject = (
+    "int translate_execve_enter(Tracee *tracee)\n"
+    "{\n"
+    "\t/* XF:E - hata satirinin hemen yaninda, tracer tarafi olcum. */\n"
+    "\t{\n"
+    "\t\tchar xf_p[64];\n"
+    "\t\tchar xf_b[1024];\n"
+    "\t\tconst char *xf_uid = \"?\";\n"
+    "\t\tint xf_fd;\n"
+    "\t\tsnprintf(xf_p, sizeof(xf_p), \"/proc/%d/status\", (int)tracee->pid);\n"
+    "\t\txf_fd = open(xf_p, O_RDONLY);\n"
+    "\t\tif (xf_fd >= 0) {\n"
+    "\t\t\tssize_t xf_r = read(xf_fd, xf_b, sizeof(xf_b) - 1);\n"
+    "\t\t\tclose(xf_fd);\n"
+    "\t\t\tif (xf_r > 0) {\n"
+    "\t\t\t\tchar *u;\n"
+    "\t\t\t\txf_b[xf_r] = '\\0';\n"
+    "\t\t\t\tu = strstr(xf_b, \"\\nUid:\");\n"
+    "\t\t\t\tif (u != NULL) {\n"
+    "\t\t\t\t\tchar *e = strchr(u, '\\n');\n"
+    "\t\t\t\t\tif (e != NULL) *e = '\\0';\n"
+    "\t\t\t\t\txf_uid = u + 1;\n"
+    "\t\t\t\t}\n"
+    "\t\t\t}\n"
+    "\t\t}\n"
+    "\t\tfprintf(stderr, \"XF:E pid=%d %s\\n\", (int)tracee->pid, xf_uid);\n"
+    "\t}\n"
+)
+text = text.replace(anchor, inject, 1)
+
+if "#include <fcntl.h>" not in text:
+    text = text.replace(
+        "#include <sys/types.h>  /* lstat(2), lseek(2), */",
+        "#include <fcntl.h>      /* open(2), O_RDONLY, */\n"
+        "#include <sys/types.h>  /* lstat(2), lseek(2), */", 1)
+if "#include <stdio.h>" not in text:
+    text = text.replace(
+        "#include <string.h>     /* strlen(3), strcpy(3), */",
+        "#include <stdio.h>      /* fprintf(3), snprintf(3), */\n"
+        "#include <string.h>     /* strlen(3), strcpy(3), */", 1)
+
+path.write_text(text)
+sys.stderr.write("build_termux_proot: execve tracer tanı yaması eklendi\n")
+PY
+
+python3 - "$BASE_SOURCE/src/execve/enter.c" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+if "XF:E pid=" not in text:
+    raise SystemExit("execve/enter.c: XF:E tanı satırı yok")
+if "#include <fcntl.h>" not in text or "#include <stdio.h>" not in text:
+    raise SystemExit("execve/enter.c: fcntl.h/stdio.h include'lari yok")
+if text.count("{") != text.count("}"):
+    raise SystemExit("execve/enter.c: parantez dengesiz")
+sys.stderr.write("build_termux_proot: execve tracer tanı yaması doğrulandi\n")
+PY
+
 # ── tanı yaması: translate_execve_enter adım adım ───────────────────────────
 # Cihazda: execve("/usr/bin/bash"): Bad address (EFAULT), çıkış 1. Bu hata
 # print_execve_help'tan gelir (cli.c:488) yani launch_process başarısız olmuştur;
