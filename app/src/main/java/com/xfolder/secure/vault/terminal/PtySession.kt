@@ -163,11 +163,16 @@ class PtySession(
                 val stageLabel =
                     if (stage == PtyNative.PTRACE_STAGE_OK) "bilinmiyor"
                     else PtyNative.ptraceStageName(stage)
-                _status.value = Status.Failed(
-                    "PRoot ptrace ön-denetimi başarısız — aşama=$stageLabel, " +
-                        "errno=$err (${PtyNative.errnoName(err)}), ham=$raw",
+                // Ön-denetim artık ÖLÜMCÜL DEĞİL (Termux ön-kontrol yapmadan
+                // doğrudan proot'u çalıştırır). Probe'un kendi PEEKDATA'sı
+                // (ebeveyn-yığıt adresi) cihazda EIO verebiliyor; bu proot'un
+                // GERÇEK yeteneğini yansıtmaz. Yine de proot'u dene; başarısız
+                // olursa proot'un KENDİ hatası görünsün (daha doğru teşhis).
+                android.util.Log.w(
+                    "PtySession",
+                    "ptrace ön-denetimi başarısız (aşama=$stageLabel errno=$err " +
+                        "ham=$raw) — yine de proot deneniyor",
                 )
-                return@withContext false
             }
             ptracePeekPreservesErrno = ptraceProbe == 1
             val w = cols.coerceIn(VtScreen.MIN_DIM, VtScreen.MAX_DIM)
