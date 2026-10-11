@@ -268,6 +268,121 @@ if "(void) enable_syscall_filtering" in text:
 sys.stderr.write("build_termux_proot: seccomp tanı yaması doğrulandi\n")
 PY
 
+# ── tanı yaması: translate_execve_enter adım adım ───────────────────────────
+# Cihazda: execve("/usr/bin/bash"): Bad address (EFAULT), çıkış 1. Bu hata
+# print_execve_help'tan gelir (cli.c:488) yani launch_process başarısız olmuştur;
+# zincir: execvp → execve → translate_execve_enter → -EFAULT. Fonksiyonun 6
+# adımı var (yol oku, shebang, ELF, interp, loader yolu, loader'ı yaz) ve
+# hangisinin patladığı bilinmiyor. Her adımı verbose 1'de görünür kıl.
+python3 - "$BASE_SOURCE/src/execve/enter.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+MARK = "XF: adim"
+if MARK in text:
+    sys.stderr.write("build_termux_proot: execve adım tanı yaması zaten mevcut\n")
+    sys.exit(0)
+
+reps = [
+    # 1) konuk yolu okuma
+    (
+        "\tstatus = get_sysarg_path(tracee, user_path, SYSARG_1);\n"
+        "\tif (status < 0)\n"
+        "\t\treturn status;\n",
+        "\tstatus = get_sysarg_path(tracee, user_path, SYSARG_1);\n"
+        "\tif (status < 0) {\n"
+        "\t\tnote(tracee, WARNING, INTERNAL, \"XF: adim 1 get_sysarg_path basarisiz: %d\", status);\n"
+        "\t\treturn status;\n"
+        "\t}\n"
+        "\tnote(tracee, WARNING, INTERNAL, \"XF: adim 1/6 konuk yolu okundu: %s\", user_path);\n",
+    ),
+    # 2) shebang / host yolu
+    (
+        "\tstatus = expand_shebang(tracee, host_path, user_path);\n"
+        "\tif (status < 0)\n"
+        "\t\t/* The Linux kernel actually returns -EACCES when\n"
+        "\t\t * trying to execute a directory.  */\n"
+        "\t\treturn status == -EISDIR ? -EACCES : status;\n",
+        "\tstatus = expand_shebang(tracee, host_path, user_path);\n"
+        "\tif (status < 0) {\n"
+        "\t\tnote(tracee, WARNING, INTERNAL, \"XF: adim 2 expand_shebang basarisiz: %d\", status);\n"
+        "\t\treturn status == -EISDIR ? -EACCES : status;\n"
+        "\t}\n"
+        "\tnote(tracee, WARNING, INTERNAL, \"XF: adim 2/6 host yolu: %s\", host_path);\n",
+    ),
+    # 3) ELF
+    (
+        "\tstatus = extract_load_info(tracee, tracee->load_info);\n"
+        "\tif (status < 0)\n"
+        "\t\treturn status;\n",
+        "\tstatus = extract_load_info(tracee, tracee->load_info);\n"
+        "\tif (status < 0) {\n"
+        "\t\tnote(tracee, WARNING, INTERNAL, \"XF: adim 3 extract_load_info(ELF) basarisiz: %d\", status);\n"
+        "\t\treturn status;\n"
+        "\t}\n"
+        "\tnote(tracee, WARNING, INTERNAL, \"XF: adim 3/6 ELF okundu, interp=%s\",\n"
+        "\t     tracee->load_info->interp != NULL ? \"var\" : \"yok\");\n",
+    ),
+    # 4) interpreter ELF
+    (
+        "\t\tstatus = extract_load_info(tracee, tracee->load_info->interp);\n"
+        "\t\tif (status < 0)\n"
+        "\t\t\treturn status;\n",
+        "\t\tstatus = extract_load_info(tracee, tracee->load_info->interp);\n"
+        "\t\tif (status < 0) {\n"
+        "\t\t\tnote(tracee, WARNING, INTERNAL, \"XF: adim 4 extract_load_info(interp) basarisiz: %d\", status);\n"
+        "\t\t\treturn status;\n"
+        "\t\t}\n",
+    ),
+    # 5) loader yolu
+    (
+        "\tloader_path = get_loader_path(tracee);\n"
+        "\tif (loader_path == NULL)\n"
+        "\t\treturn -ENOENT;\n",
+        "\tloader_path = get_loader_path(tracee);\n"
+        "\tif (loader_path == NULL) {\n"
+        "\t\tnote(tracee, WARNING, INTERNAL, \"XF: adim 5 get_loader_path NULL (PROOT_LOADER ayarlı mı?)\");\n"
+        "\t\treturn -ENOENT;\n"
+        "\t}\n"
+        "\tnote(tracee, WARNING, INTERNAL, \"XF: adim 5/6 loader yolu: %s\", loader_path);\n",
+    ),
+    # 6) loader yolunu konuğa yaz
+    (
+        "\tstatus = set_sysarg_path(tracee, loader_path, SYSARG_1);\n"
+        "\tif (status < 0)\n"
+        "\t\treturn status;\n",
+        "\tstatus = set_sysarg_path(tracee, loader_path, SYSARG_1);\n"
+        "\tif (status < 0) {\n"
+        "\t\tnote(tracee, WARNING, INTERNAL, \"XF: adim 6 set_sysarg_path(loader) basarisiz: %d\", status);\n"
+        "\t\treturn status;\n"
+        "\t}\n"
+        "\tnote(tracee, WARNING, INTERNAL, \"XF: adim 6/6 loader yolu konuğa yazıldı\");\n",
+    ),
+]
+
+for old, new in reps:
+    if old not in text:
+        raise SystemExit("execve/enter.c: tanı yaması hedefi bulunamadı:\n" + old[:120])
+    text = text.replace(old, new, 1)
+
+path.write_text(text)
+sys.stderr.write("build_termux_proot: execve adım tanı yaması eklendi (6 adım)\n")
+PY
+
+# doğrulama: 6 adımın tamamı işaretlenmiş
+python3 - "$BASE_SOURCE/src/execve/enter.c" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+for n in range(1, 7):
+    if ("XF: adim %d" % n) not in text:
+        raise SystemExit("execve/enter.c: XF adim %d işareti yok" % n)
+sys.stderr.write("build_termux_proot: execve adım tanı yaması doğrulandi (6/6)\n")
+PY
+
 # ── NDK çözümle (yalnızca loader için) ──────────────────────────────────────
 resolve_ndk() {
   local cand sdk lp
