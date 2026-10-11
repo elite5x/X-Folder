@@ -599,8 +599,12 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     # HAVE_PROCESS_VM tanımlanmaz ⇒ mem.c ptrace (PEEKDATA/POKEDATA) dalını
     # kullanır. Uygulamanın seccomp'u ptrace'i açıkça İZİN VERİR (allowPtrace) ve
     # ön denetimde çalıştığı doğrulandı. Daha yavaş ama KILL YOK. seccomp_filter
-    # korunuyor (tracer kendi seccomp'unu PROOT_NO_SECCOMP=1 ile kapatıyor ve
-    # ön denetim onayladı).
+    # KORUNUYOR: tracer'ın kendi SECCOMP_RET_TRACE filtresi konukta (tracee)
+    # kurulur ve Android seccomp'unun KILL_PROCESS yaptığı statx/openat2/
+    # faccessat2/clone3 gibi yeni syscall'ları çalıştırılmadan yakalar; bu
+    # yüzden uygulama tarafında PROOT_NO_SECCOMP bilinçli olarak boştur.
+    # Uygulamanın allowlist filtresi ise ayrı bir süreçte (tracer) kurulur →
+    # çakışma olmaz.
     CHECK_FEATURES=seccomp_filter
     # X-Folder AYRI bir loader kullanır (PROOT_LOADER → nativeLibraryDir/
     # libproot-loader.so; SandboxRuntime.kt). PROOT_UNBUNDLE_LOADER, proot'un

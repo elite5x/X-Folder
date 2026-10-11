@@ -59,9 +59,14 @@ hareketi, CJK çift-genişlik.
 Argv: `libproot.so -r <rootfs> -0 --kill-on-exit --link2symlink -w /root -b /dev -b /proc`
 + `/bin/bash --login` (varsa) veya `/bin/sh -l`. `/sys` ve host kökleri bağlanmaz.
 Ortam (kök neden düzeltmesi): `PROOT_LOADER` (nativeLibraryDir/libproot-loader.so),
-`PROOT_TMP_DIR` (uygulama dizini; Android'de `/tmp` yok), `PROOT_NO_SECCOMP=1`,
+`PROOT_TMP_DIR` (uygulama dizini; Android'de `/tmp` yok),
 `XV_SECCOMP=1`, `XV_SECCOMP_NET=0` (yalnız açık geliştirici kabuğunda 1),
 `XV_SECCOMP_UNIX=0`. X11 soketi ve `proot-distro` kipi KALDIRILDI.
+`PROOT_NO_SECCOMP` BİLİNÇLİ OLARAK BOŞTUR: PRoot'un kendi seccomp filtresi
+(SECOMP_RET_TRACE) konukta açık kalmalıdır, yoksa Android'in seccomp politikası
+`statx`/`openat2`/`faccessat2`/`clone3`'yi KILL_PROCESS ile öldürüp konuğu
+SIGSYS ile susturur. Uygulamanın allowlist filtresi yalnızca TRACER süreçte
+kurulur (pty_bridge.cpp), dolayısıyla iki filtre çakışmaz.
 
 Neden `-0`: PRoot, guest `chroot()` çağrısını yalnız fake-root kipinde öykünür; aksi
 hâlde çekirdek gerçek `chroot()`'u çalıştırır ve yetkisiz süreçte EPERM alınır

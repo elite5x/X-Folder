@@ -61,8 +61,16 @@ data class PreflightResult(
  *    erişimine düşer. Vendored PRoot 5.3.0 tracer'ı, libc'nin önceki errno'yu
  *    koruyabildiği durumlarda PEEKDATA başarısının sahte EFAULT sayılmaması
  *    için her PEEKDATA öncesi errno=0 yamasıyla derlenir. Seccomp değişmez.
- *    `PROOT_NO_SECCOMP=1` PRoot'un kendi seccomp hızlandırıcısını kapatır
- *    (iki filtrenin çakışmasını ve "kernel bug" yanıltmasını önler).
+ *    `PROOT_NO_SECCOMP` BİLİNÇLİ OLARAK KONULMAZ. PRoot'un kendi seccomp
+ *    filtresi (SECCOMP_RET_TRACE) konuk süreçte kurulmalıdır: Android'in
+ *    seccomp politikası `statx`/`openat2`/`faccessat2`/`clone3` gibi yeni
+ *    syscall'ları KILL_PROCESS ile öldürür ve PRoot bunları izleyemez
+ *    (konuk SIGSYS ile susar). Filtre açıkken bu syscall'lar çalıştırılmadan
+ *    PTRACE_EVENT_SECCOMP ile tracer'a bildirilir, PRoot eski karşılığına
+ *    çevirir (statx→fstatat, openat2→openat). Uygulamanın allowlist filtresi
+ *    (xvault::SeccompApply) ise YALNIZCA TRACER süreçte kurulur
+ *    (pty_bridge.cpp:502, execve öncesi); iki filtre farklı süreçlerde
+ *    olduğundan çakışma olmaz.
  */
 object SandboxRuntime {
     const val GUEST_HOME: String = "/root"
@@ -134,7 +142,9 @@ object SandboxRuntime {
         // PRoot ayarları.
         config.prootLoaderBinary?.let { env["PROOT_LOADER"] = it.absolutePath }
         config.prootTmpDir?.let { env["PROOT_TMP_DIR"] = it.absolutePath }
-        env["PROOT_NO_SECCOMP"] = "1"
+        // PROOT_NO_SECCOMP KASITLI OLARAK BOŞ BIRAKILDI — yukarıki açıklama.
+        // (Sırf açıkça belirtmek için: konukta PRoot'un SECCOMP_RET_TRACE
+        //  filtresi Android'in KILL_PROCESS politikasını önler.)
         for ((k, v) in extra) {
             if (k.startsWith("XV_") || k.startsWith("PROOT_")) continue
             env[k] = v
