@@ -263,6 +263,14 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     CC="${CROSS_COMPILE}gcc"
     PKG_CONFIG=pkg-config
     HAS_SWIG=
+    # termux makefile, 64-bit arch'lerde (aarch64/x86_64) paketlenmiş 32-bit
+    # loader'ı `loader/loader-m32`'yi `-m32` ile derler (HAS_LOADER_32BIT).
+    # aarch64-linux-gnu-gcc -m32'yi tanımaz ⇒ "unrecognized option -m32" hatası.
+    # X-Folder ayrı loader kullandığı için (PROOT_LOADER → libproot-loader.so)
+    # paketlenmiş 32-bit loader hiç kullanılmaz; komut-satırında boş verip
+    # ifdef HAS_LOADER_32BIT'i kapat (yerelde doğrulandı: makefile'in
+    # `HAS_LOADER_32BIT := $(shell ...)` atamasını geçersiz kılar).
+    HAS_LOADER_32BIT=
     # X-Folder AYRI bir loader kullanır (PROOT_LOADER → nativeLibraryDir/
     # libproot-loader.so; SandboxRuntime.kt). PROOT_UNBUNDLE_LOADER, proot'un
     # GÖMÜLÜ loader'ini (loader-wrapped.o) DERLEMEMESİNİ söyler; böylece
