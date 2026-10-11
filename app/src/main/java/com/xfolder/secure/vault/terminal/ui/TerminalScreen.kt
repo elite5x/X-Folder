@@ -140,7 +140,16 @@ fun TerminalScreen(
             exited != null -> TerminalExitedPane(
                 status = exited,
                 frame = frame,
-                onRestart = { vm.restart() },
+                onRestart = {
+                    // Yarış durumu emniyeti: LaunchedEffect henüz koşmamış
+                    // olabilir; yeniden başlatma burada da kurar (tek
+                    // kullanımlık bayrak start() içinde tüketilir).
+                    if (exited.bySignal || exited.code == 255) {
+                        vm.armProotTraceForNextSession()
+                    }
+                    vm.restart()
+                },
+                onArmProotTrace = { vm.armProotTraceForNextSession() },
             )
             else -> Box(Modifier.weight(1f)) {
                 // Kararlı referans: her karede pointerInput yeniden-kurulmasın.
@@ -404,11 +413,20 @@ private fun TerminalExitedPane(
     status: PtySession.Status.Exited,
     frame: VtFrame?,
     onRestart: () -> Unit,
+    onArmProotTrace: () -> Unit,
 ) {
     val prootSignal11Warning = frame?.rows?.any { row ->
         row.joinToString(separator = "") { it.text }
             .contains("proot warning: signal 11 received from process", ignoreCase = true)
     } == true
+    // Konuğun sinyalle ölmesi (SIGSYS=31 vb.) ya da PRoot'un 255 dönmesi
+    // BAŞLANGIÇ ÇÖKMESİDİR: kullanıcı "exit" yazmadı. Bir sonraki oturumda
+    // PRoot syscall izini (verbose 5) kendiliğinden kur, böylece hangi
+    // syscall'ın öldürdüğü ekranda görünür. Tek kullanımlıktır (TerminalPrefs).
+    val abnormalExit = status.bySignal || status.code == 255
+    LaunchedEffect(status.code, status.bySignal) {
+        if (abnormalExit) onArmProotTrace()
+    }
     Column(Modifier.fillMaxSize()) {
         // Süreç kapansa da son terminal çıktısını koru; PRoot uyarısı kaybolmasın.
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -438,6 +456,15 @@ private fun TerminalExitedPane(
                 Text(
                     "PRoot signal 11 uyarısının ardından çıkış ${status.code} verdi. " +
                         "Son çıktı korunuyor; kök neden için rootfs ve çekirdek bilgisi gerekir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                    color = XPalette.Warning,
+                )
+            } else if (abnormalExit) {
+                Text(
+                    "Konuk beklenmedik şekilde sonlandı. Bir sonraki oturumda PRoot " +
+                        "syscall izi açılacak; hangi syscall'ın öldürdüğünü görmek için " +
+                        "\"Yeniden başlat\"a dokunun.",
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
                     color = XPalette.Warning,

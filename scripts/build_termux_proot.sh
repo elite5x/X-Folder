@@ -214,6 +214,60 @@ if not any(line.strip().startswith("#include <string.h>") for line in lines):
 sys.stderr.write("build_termux_proot: ashmem_memfd.c <string.h> dogrulandi\n")
 PY
 
+# ── tanı yaması: seccomp filtresi kurulumu sessizce yutuluyor ───────────────
+# event.c:138 `(void) enable_syscall_filtering(tracee);` — DÖNÜŞ DEĞERİ ATILIYOR.
+# Android'in seccomp politikası statx/openat2/faccessat2/clone3 gibi yeni
+# syscall'ları KILL_PROCESS ile öldürür; PRoot bunları YALNIZCA kendi
+# SECCOMP_RET_TRACE filtresiyle yakalar (syscall/seccomp.c). Filtre kurulamazsa
+# (prctl EINVAL/EPERM, program çok büyük, ...) konuk o syscall'da SUSAR ve
+# proot hiçbir şey yazmaz — tam da gördüğümüz "vpid 1: terminated with
+# signal 31" belirtisi. Bu yama hatayı verbose 1'de görünür kılar.
+python3 - "$BASE_SOURCE/src/tracee/event.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+
+old = (
+    '\t\tif (getenv("PROOT_NO_SECCOMP") == NULL)\n'
+    '\t\t\t(void) enable_syscall_filtering(tracee);\n'
+)
+new = (
+    '\t\tif (getenv("PROOT_NO_SECCOMP") == NULL) {\n'
+    '\t\t\t/* X-Folder tanı yaması: dönüş değeri atılıyordu. Filtre\n'
+    '\t\t\t * kurulamazsa konuk yeni syscall\'larda Android seccomp\'una\n'
+    '\t\t\t * (KILL_PROCESS) çarpar; bunu görünür kıl. */\n'
+    '\t\t\tstatus = enable_syscall_filtering(tracee);\n'
+    '\t\t\tif (status < 0)\n'
+    '\t\t\t\tnote(tracee, WARNING, SYSTEM, "PRoot seccomp filtresi kurulamadi (%ld); konuk yeni syscall\'larda susabilir", status);\n'
+    '\t\t\telse if (tracee->verbose > 0)\n'
+    '\t\t\t\tnote(tracee, WARNING, INTERNAL, "PRoot seccomp filtresi kuruldu");\n'
+    '\t\t}\n'
+)
+
+if "PRoot seccomp filtresi kurulamadi" in text:
+    sys.stderr.write("build_termux_proot: seccomp tanı yaması zaten mevcut\n")
+elif old in text:
+    path.write_text(text.replace(old, new, 1))
+    sys.stderr.write("build_termux_proot: seccomp tanı yaması eklendi\n")
+else:
+    raise SystemExit("event.c: enable_syscall_filtering cagri blogu bulunamadi")
+PY
+
+# doğrulama: yama gerçekten uygulanmış ve (void) cast kalkmış
+python3 - "$BASE_SOURCE/src/tracee/event.c" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+if "PRoot seccomp filtresi kurulamadi" not in text:
+    raise SystemExit("event.c: seccomp tanı yaması uygulanmadi")
+if "(void) enable_syscall_filtering" in text:
+    raise SystemExit("event.c: (void) cast hâlâ duruyor")
+sys.stderr.write("build_termux_proot: seccomp tanı yaması doğrulandi\n")
+PY
+
 # ── NDK çözümle (yalnızca loader için) ──────────────────────────────────────
 resolve_ndk() {
   local cand sdk lp

@@ -348,6 +348,21 @@ class TerminalViewModel @Inject constructor(
         start(cols, rows)
     }
 
+    /**
+     * Konuk beklenmedik şekilde sonlandığında (SIGSYS=31, çıkış 255) bir
+     * SONRAKI oturumda PRoot syscall izini (verbose 5) kurar. Tek kullanımlık:
+     * oturum başlarken tüketilir (consumeProotTraceNextSession), seccomp ve ağ
+     * politikasını DEĞİŞTİRMEZ — yalnızca iz dökümü açar. Böylece kabuğu öldüren
+     * syscall ekranda görünür.
+     */
+    fun armProotTraceForNextSession() {
+        terminalPrefs.setProotTraceNextSession(true)
+        liveLogs.warning(
+            "terminal",
+            "Konuk anormal sonlandı; sonraki oturumda PRoot syscall izi açılacak",
+        )
+    }
+
     override fun onCleared() {
         session.value?.close()
         session.value = null
