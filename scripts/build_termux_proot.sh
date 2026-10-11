@@ -353,6 +353,122 @@ if "#include <stdio.h>" not in text:
 sys.stderr.write("build_termux_proot: event.c dumpable yaması doğrulandi\n")
 PY
 
+python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+if "xf_untag" in text:
+    sys.stderr.write("build_termux_proot: mem.c untag yamasi zaten mevcut\n")
+    sys.exit(0)
+
+# KÖK NEDEN (cihazda kanitlandi):
+#   XF:a1src src=0xb40000788c8b7c00 fail=-5 nr=221
+# nr=221 => gerçekten execve, register okumasi dogru. Adres ASLR ile
+# degisiyor => gerçek bir gösterici. AMA üst byte 0xb4 = ARM64 TBI/MTE
+# etiketi. ptrace(PEEKDATA) ve process_vm_* bu etiketi YOK SAYMAZ:
+# find_vma() adresi TASK_SIZE disina iterek EIO döner. Çekirdek normal
+# bellek erişiminde untagged_addr() ile etiketi kendisi sıyırir, fakat
+# ptrace/process_vm yolu sıyırmaz. Çözüm: kendimiz sıyıralım.
+helper = (
+    "/* XF: ARM64 TBI/MTE etiketini sıyır. Çekirdeğin untagged_addr()\n"
+    " * yaptığının aynısı; ptrace/process_vm_* için gerekli. */\n"
+    "static inline void *xf_untag(const void *p)\n"
+    "{\n"
+    "\treturn (void *)((uintptr_t)p & (uintptr_t)0x00FFFFFFFFFFFFFFULL);\n"
+    "}\n"
+    "\n"
+)
+# ÖNEMLİ: mem.c'de read_data fonksiyonu read_string'den ÖNCE gelir; yardımcı
+# TÜM PEEKDATA çağrılarından önce tanımlanmalı, bu yüzden include'lardan
+# hemen sonraya konur.
+inc = '#include "arch.h"            /* word_t, NO_MISALIGNED_ACCESS */\n'
+if inc not in text:
+    raise SystemExit("mem.c: arch.h include çapasi bulunamadi")
+text = text.replace(inc, inc + "\n" + helper, 1)
+
+if "#include <stdint.h>" not in text:
+    text = text.replace(
+        "#include <errno.h>      /* errno, */",
+        "#include <errno.h>      /* errno, */\n"
+        "#include <stdint.h>     /* uintptr_t, */", 1)
+
+path.write_text(text)
+sys.stderr.write("build_termux_proot: mem.c untag yardimcisi eklendi\n")
+PY
+
+python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+if "xf_untag" not in text:
+    raise SystemExit("mem.c: xf_untag yok")
+if text.count("{") != text.count("}"):
+    raise SystemExit("mem.c: parantez dengesiz")
+sys.stderr.write("build_termux_proot: mem.c untag yardimcisi doğrulandi\n")
+PY
+
+python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+if "xf_untag(tracee->pid, src + i)" in text:
+    sys.stderr.write("build_termux_proot: PEEKDATA untag yamasi zaten mevcut\n")
+    sys.exit(0)
+
+reps = [
+    # döngü içindeki PEEKDATA (2 sekme)
+    (
+        "\t\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n",
+        "\t\tword = ptrace(PTRACE_PEEKDATA, tracee->pid,\n"
+        "\t\t             xf_untag(src + i), NULL);\n",
+    ),
+    # son kısmi kelime PEEKDATA (1 sekme)
+    (
+        "\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n",
+        "\tword = ptrace(PTRACE_PEEKDATA, tracee->pid,\n"
+        "\t     xf_untag(src + i), NULL);\n",
+    ),
+    # process_vm_readv uzak adresi (birincil yol)
+    (
+        "\t\tremote.iov_base = (uint8_t *)src + offset;\n",
+        "\t\tremote.iov_base = (uint8_t *)xf_untag((uint8_t *)src + offset);\n",
+    ),
+]
+
+n = 0
+for old, new in reps:
+    n += text.count(old)
+    text = text.replace(old, new)
+if n != 5:
+    raise SystemExit("mem.c: untag hedefleri bulunamadi (%d/5)" % n)
+
+path.write_text(text)
+sys.stderr.write("build_termux_proot: mem.c PEEKDATA/PVMRV untag eklendi (3/3)\n")
+PY
+
+python3 - "$BASE_SOURCE/src/tracee/mem.c" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+if text.count("xf_untag(src + i)") != 4:
+    raise SystemExit("mem.c: 4 PEEKDATA untag bekleniyor, %d var"
+                     % text.count("xf_untag(src + i)"))
+if "xf_untag((uint8_t *)src + offset)" not in text:
+    raise SystemExit("mem.c: PVMRV untag yok")
+d = text.index("static inline void *xf_untag")
+if d > text.index("ptrace(PTRACE_PEEKDATA"):
+    raise SystemExit("mem.c: untag tanimi kullanimdan SONRA")
+if text.count("{") != text.count("}"):
+    raise SystemExit("mem.c: parantez dengesiz")
+sys.stderr.write("build_termux_proot: mem.c untag yamasi doğrulandi (5/5)\n")
+PY
+
 # ── tanı yaması: read_string GERÇEK errno'yu döndürsün ──────────────────────
 # KÖK NEDEN TESPİTİNDE KRİTİK: tracee/mem.c read_string, ptrace(PEEKDATA)
 # başarısız olduğunda HANGİ errno olursa olsun sabit -EFAULT döner:
