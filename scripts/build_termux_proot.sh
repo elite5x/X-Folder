@@ -379,10 +379,14 @@ TLS_ALIGN_S="$WORK_DIR/tls_align.S"
 cat > "$TLS_ALIGN_S" <<'EOF'
 /* PT_TLS p_align >= 64 (bionic/aarch64) için .tbss bölümüne 64-byte hizalı
  * yer ayır. Derleyicinin emulated TLS seçiminden bağımsızdır.
- * NOT: .balign kullanılır — .align mimariye göre anlam değiştirir (x86'te
- * byte, ARM/AArch64'te 2^N); .balign HER mimaride byte demektir.
+ * NOT 1: .balign kullanılır — .align mimariye göre anlam değiştirir (x86'te
+ *   byte, ARM/AArch64'te 2^N); .balign HER mimaride byte demektir.
+ * NOT 2: bölüm TİPİ (@nobits/%nobits) YAZILMAZ. 32-bit ARM GNU as bu konumda
+ *   "%<type>" bekler, diğer mimariler "@<type>" — yazılırsa ARM'da
+ *   "expected '%<type>' or \"<type>\"" hatası verir. .tbss adı zaten NOBITS
+ *   TLS bölümü anlamına gelir; "awT" bayrağı (alloc/write/TLS) yeterlidir.
  * GPL-2.0 (termux/proot yamalarıyla aynı lisans). */
-    .section .tbss,"awT",@nobits
+    .section .tbss,"awT"
     .balign 64
     .globl xfolder_tls_align_pad
 xfolder_tls_align_pad:
