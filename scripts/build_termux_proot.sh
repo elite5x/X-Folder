@@ -392,16 +392,44 @@ for old, new in reps:
 if n != 2:
     raise SystemExit("mem.c: errno tanı yaması hedefleri bulunamadı (%d/2)" % n)
 
-# KESİN TANI: PEEKDATA neden başarısız? dumpable bayrağını ve errno'yu bas.
+# KESİN TANI: PEEKDATA neden başarısız? errno + tracer dumpable + konuk
+# adresi + tracee'nin GERÇEK dumpable durumu (non-dumpable süreçlerde
+# /proc/<pid>/status "Uid:" satırı sıfırlanır — güvenilir proxy).
 diag = (
     "\t\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
     "\t\t\treturn -errno;\n"
 )
 diag_new = (
     "\t\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
-    "\t\t\tfprintf(stderr, \"%s warning: XF: PEEKDATA basarisiz \"\n"
-    "\t\t\t\t\"errno=%d dumpable=%d\\n\", tracee->tool_name, errno,\n"
-    "\t\t\t\tprctl(PR_GET_DUMPABLE, 0, 0, 0, 0));\n"
+    "\t\t\t{\n"
+    "\t\t\t\tchar st_path[64];\n"
+    "\t\t\t\tchar st_buf[1024];\n"
+    "\t\t\t\tconst char* uid_line = \"?\";\n"
+    "\t\t\t\tint st_fd;\n"
+    "\t\t\t\tsnprintf(st_path, sizeof(st_path), \"/proc/%d/status\",\n"
+    "\t\t\t\t         (int)tracee->pid);\n"
+    "\t\t\t\tst_fd = open(st_path, O_RDONLY);\n"
+    "\t\t\t\tif (st_fd >= 0) {\n"
+    "\t\t\t\t\tssize_t st_r = read(st_fd, st_buf, sizeof(st_buf) - 1);\n"
+    "\t\t\t\t\tclose(st_fd);\n"
+    "\t\t\t\t\tif (st_r > 0) {\n"
+    "\t\t\t\t\t\tchar* u;\n"
+    "\t\t\t\t\t\tst_buf[st_r] = '\\0';\n"
+    "\t\t\t\t\t\tu = strstr(st_buf, \"\\nUid:\");\n"
+    "\t\t\t\t\t\tif (u != NULL) {\n"
+    "\t\t\t\t\t\t\tchar* e = strchr(u, '\\n');\n"
+    "\t\t\t\t\t\t\tif (e != NULL) *e = '\\0';\n"
+    "\t\t\t\t\t\t\tuid_line = u + 1;\n"
+    "\t\t\t\t\t\t}\n"
+    "\t\t\t\t\t}\n"
+    "\t\t\t\t}\n"
+    "\t\t\t\tfprintf(stderr,\n"
+    "\t\t\t\t        \"%s warning: XF: PEEKDATA basarisiz errno=%d \"\n"
+    "\t\t\t\t        \"tracerDumpable=%d src=%p pid=%d %s\\n\",\n"
+    "\t\t\t\t        tracee->tool_name, errno,\n"
+    "\t\t\t\t        prctl(PR_GET_DUMPABLE, 0, 0, 0, 0),\n"
+    "\t\t\t\t        (void*)(src + i), (int)tracee->pid, uid_line);\n"
+    "\t\t\t}\n"
     "\t\t\treturn -errno;\n"
 )
 if diag in text and "PEEKDATA basarisiz" not in text:
@@ -410,7 +438,8 @@ if diag in text and "PEEKDATA basarisiz" not in text:
         "#include <sys/uio.h>    /* process_vm_*, struct iovec, */",
         "#include <sys/uio.h>    /* process_vm_*, struct iovec, */\n"
         "#include <sys/prctl.h>  /* PR_GET_DUMPABLE, */\n"
-        "#include <stdio.h>      /* fprintf(3), */",
+        "#include <fcntl.h>      /* open(2), O_RDONLY, */\n"
+        "#include <stdio.h>      /* fprintf(3), snprintf(3), */",
         1,
     )
 

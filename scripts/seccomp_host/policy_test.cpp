@@ -174,8 +174,21 @@ int main() {
   // ── Ptrace istisnası (yalnız PRoot kipi) ──
   const auto ptr = Build(false, true, false);
   Check("ptrace izleyici kipinde izinli", Run(ptr, Call(__NR_ptrace)), kAllow);
-  Check("process_vm_readv izleyici kipinde HÂLÂ reddedilir",
-        Run(ptr, Call(__NR_process_vm_readv)), kEperm);
+  // process_vm_readv/writev, ptrace ile AYNI PTRACE_MODE_ATTACH denetimini
+  // kullanır (çekirdek: process_vm_readv → ptrace_may_access). İzleyici
+  // kipinde ptrace izinli olduğuna göre bunlar da izinli olmalı; ayrıca
+  // PRoot'un BİRİNCİL bellek okuma/yazma yolu bunlardır (tracee/mem.c
+  // read_string önce process_vm_readv dener). Engellendiklerinde PRoot
+  // yavaş ptrace kelime-kelime yoluna düşer.
+  Check("process_vm_readv izleyici kipinde izinli",
+        Run(ptr, Call(__NR_process_vm_readv)), kAllow);
+#ifdef __NR_process_vm_writev
+  Check("process_vm_writev izleyici kipinde izinli",
+        Run(ptr, Call(__NR_process_vm_writev)), kAllow);
+#endif
+  // İzleyici kipi KAPALIYKEN hâlâ reddedilmeli (saldırı yüzeyi dar).
+  Check("process_vm_readv izleyici kipi kapalıyken reddedilir",
+        Run(base, Call(__NR_process_vm_readv)), kEperm);
 
   // ── Yalnız AF_UNIX (VNC/masaüstü) ──
   const auto uds = Build(false, false, true);

@@ -606,6 +606,18 @@ int SeccompBuildProgram(bool allowNetwork, bool allowPtrace,
 #ifdef __NR_ptrace
     AllowNr(p, __NR_ptrace);
 #endif
+    // process_vm_readv/writev DE AYNI PTRACE_MODE_ATTACH denetimini kullanır
+    // (çekirdek: process_vm_readv → ptrace_may_access). Yani ptrace izinliyken
+    // bunlar da izinli olmalı; ek saldırı yüzeyi EKLEMEZ. PRoot'un BİRİNCİL
+    // bellek okuma/yazma yolu budur (tracee/mem.c read_string önce
+    // process_vm_readv dener). Engellendiğinde yavaş ptrace kelime-kelime
+    // yoluna düşer ve PEEKDATA'ya özgü çekirdek tuhaflıklarına açık kalır.
+#ifdef __NR_process_vm_readv
+    AllowNr(p, __NR_process_vm_readv);
+#endif
+#ifdef __NR_process_vm_writev
+    AllowNr(p, __NR_process_vm_writev);
+#endif
   }
 
   // Varsayılan: reddedilen her çağrı EPERM (kabukta net "Permission denied").
