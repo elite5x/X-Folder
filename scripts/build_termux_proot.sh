@@ -249,14 +249,16 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     CROSS_COMPILE="$CROSS_COMPILE"
     PKG_CONFIG=pkg-config
     HAS_SWIG=
-    # crossbuild-essential-arm64'nin strip'i termux'un loader.exe'sini
-    # "Unable to recognise the format" ile reddediyor (aarch64 ld/gcc üretimi
-    # geçerli ELF; strip aracı onu tanımayabiliyor). X-Folder AYRI bir
-    # libproot-loader.so kullandığı için (PROOT_LOADER, SandboxRuntime.kt) bu
-    # GÖMÜLÜ yükleyiciyi şerit etmeden geç: no-op strip ⇒ loader.exe geçerli
-    # ELF kalır, OBJIFY onu gömebilir. proot'un kendisi makefile'da strip
-    # edilmez (STRIP yalnız loader.exe kuralında).
-    STRIP=true
+    # X-Folder AYRI bir loader kullanır (PROOT_LOADER → nativeLibraryDir/
+    # libproot-loader.so; SandboxRuntime.kt). PROOT_UNBUNDLE_LOADER, proot'un
+    # GÖMÜLÜ loader'ini (loader-wrapped.o) DERLEMEMESİNİ söyler; böylece
+    # crossbuild-essential-arm64'nin aarch64 gcc çıktısını tanımayan
+    # objcopy/strip araçlarına (OBJIFY: "architecture UNKNOWN", strip: "Unable
+    # to recognise the format") hiç gerek kalmaz — proot tamamen gcc/ld ile
+    # derlenir. Çalışma zamanında getenv("PROOT_LOADER") ?: bu-yol+"/loader"
+    # çözümlenir (execve/enter.c); X-Folder PROOT_LOADER'ı her zaman set ettiği
+    # için bu derleme-zamanı yolu yalnızca kullanılmayan bir fallback'tir.
+    PROOT_UNBUNDLE_LOADER=/proot
     CFLAGS="-g -Wall -Wextra -O2 $TALLOC_CFLAGS"
     LDFLAGS="-static -Wl,-z,noexecstack $TALLOC_LIBS"
   )
