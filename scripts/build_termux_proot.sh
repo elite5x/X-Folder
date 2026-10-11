@@ -305,9 +305,11 @@ new = (
     "\t\t * prctl(PR_SET_DUMPABLE, 0) uyguladığı için bu bayrak miras\n"
     "\t\t * alındı; çekirdek dumpable=0 süreçte PTRACE_PEEKDATA'yi\n"
     "\t\t * reddeder (EIO) ⇒ ilk execve -EFAULT alıyordu. */\n"
-    "\t\t#ifdef PR_SET_DUMPABLE\n"
-    "\t\tprctl(PR_SET_DUMPABLE, 1, 0, 0, 0);\n"
-    "\t\t#endif\n"
+	    "\t\t#ifdef PR_SET_DUMPABLE\n"
+	    "\t\tprctl(PR_SET_DUMPABLE, 1, 0, 0, 0);\n"
+	    "\t\tfprintf(stderr, \"XF:CHILD dumpable=%d\\n\",\n"
+	    "\t\t        prctl(PR_GET_DUMPABLE, 0, 0, 0, 0));\n"
+	    "\t\t#endif\n"
     "\n"
     "\t\t/* SIG_IGN survives fork(2) and execve(2), so an ignored\n"
 )
@@ -320,6 +322,13 @@ if "#include <sys/prctl.h>" not in text:
     lines = text.split("\n")
     idx = next(i for i, l in enumerate(lines) if l.startswith("#include <sys/ptrace.h>"))
     lines.insert(idx, "#include <sys/prctl.h>   /* PR_SET_DUMPABLE, PR_GET_DUMPABLE, */")
+    text = "\n".join(lines)
+
+# <stdio.h> (fprintf tanı satırı için)
+if "#include <stdio.h>" not in text:
+    lines = text.split("\n")
+    idx = next(i for i, l in enumerate(lines) if l.startswith("#include <sys/prctl.h>"))
+    lines.insert(idx + 1, "#include <stdio.h>       /* fprintf(3), */")
     text = "\n".join(lines)
 
 path.write_text(text)
@@ -337,6 +346,10 @@ if "#include <sys/prctl.h>" not in text:
     raise SystemExit("event.c: sys/prctl.h include'u eklenmedi")
 if "prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);" not in text:
     raise SystemExit("event.c: prctl çağrısı yok")
+if "XF:CHILD dumpable" not in text:
+    raise SystemExit("event.c: XF:CHILD tanı satırı yok")
+if "#include <stdio.h>" not in text:
+    raise SystemExit("event.c: stdio.h include'u yok")
 sys.stderr.write("build_termux_proot: event.c dumpable yaması doğrulandi\n")
 PY
 
@@ -392,54 +405,75 @@ for old, new in reps:
 if n != 2:
     raise SystemExit("mem.c: errno tanı yaması hedefleri bulunamadı (%d/2)" % n)
 
-# KESİN TANI: PEEKDATA neden başarısız? errno + tracer dumpable + konuk
-# adresi + tracee'nin GERÇEK dumpable durumu (non-dumpable süreçlerde
-# /proc/<pid>/status "Uid:" satırı sıfırlanır — güvenilir proxy).
+# KESİN TANI: PEEKDATA neden başarısız? errno + konuk adresi + tracee'nin
+# GERÇEK dumpable durumu (non-dumpable süreçlerde /proc/<pid>/status
+# "Uid:" satırı sıfırlanır — güvenilir proxy). Mesajlar telefon ekranına
+# sığsın diye kısa tutuldu.
 diag = (
     "\t\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
     "\t\t\treturn -errno;\n"
 )
 diag_new = (
     "\t\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
-    "\t\t\t{\n"
-    "\t\t\t\tchar st_path[64];\n"
-    "\t\t\t\tchar st_buf[1024];\n"
-    "\t\t\t\tconst char* uid_line = \"?\";\n"
-    "\t\t\t\tint st_fd;\n"
-    "\t\t\t\tsnprintf(st_path, sizeof(st_path), \"/proc/%d/status\",\n"
-    "\t\t\t\t         (int)tracee->pid);\n"
-    "\t\t\t\tst_fd = open(st_path, O_RDONLY);\n"
-    "\t\t\t\tif (st_fd >= 0) {\n"
-    "\t\t\t\t\tssize_t st_r = read(st_fd, st_buf, sizeof(st_buf) - 1);\n"
-    "\t\t\t\t\tclose(st_fd);\n"
-    "\t\t\t\t\tif (st_r > 0) {\n"
-    "\t\t\t\t\t\tchar* u;\n"
-    "\t\t\t\t\t\tst_buf[st_r] = '\\0';\n"
-    "\t\t\t\t\t\tu = strstr(st_buf, \"\\nUid:\");\n"
-    "\t\t\t\t\t\tif (u != NULL) {\n"
-    "\t\t\t\t\t\t\tchar* e = strchr(u, '\\n');\n"
-    "\t\t\t\t\t\t\tif (e != NULL) *e = '\\0';\n"
-    "\t\t\t\t\t\t\tuid_line = u + 1;\n"
-    "\t\t\t\t\t\t}\n"
-    "\t\t\t\t\t}\n"
-    "\t\t\t\t}\n"
-    "\t\t\t\tfprintf(stderr,\n"
-    "\t\t\t\t        \"%s warning: XF: PEEKDATA basarisiz errno=%d \"\n"
-    "\t\t\t\t        \"tracerDumpable=%d src=%p pid=%d %s\\n\",\n"
-    "\t\t\t\t        tracee->tool_name, errno,\n"
-    "\t\t\t\t        prctl(PR_GET_DUMPABLE, 0, 0, 0, 0),\n"
-    "\t\t\t\t        (void*)(src + i), (int)tracee->pid, uid_line);\n"
-    "\t\t\t}\n"
+    "\t\t\txf_report_peek_fail(tracee, src + i, errno);\n"
     "\t\t\treturn -errno;\n"
 )
-if diag in text and "PEEKDATA basarisiz" not in text:
+if diag in text and "xf_report_peek_fail" not in text:
     text = text.replace(diag, diag_new, 1)
+    # yardımcı fonksiyon: kısa mesaj + process_vm_readv errno'su
+    helper = (
+        "/* XF: PEEKDATA/process_vm_readv neden başarısız? Kısa, telefon\n"
+        " * ekranına sığan tanı. Uid satırı non-dumpable süreçlerde sıfırlanır. */\n"
+        "static void xf_report_peek_fail(const Tracee *tracee, word_t addr, int err)\n"
+        "{\n"
+        "\tchar p[64];\n"
+        "\tchar b[1024];\n"
+        "\tconst char *uid = \"?\";\n"
+        "\tint fd;\n"
+        "\tsnprintf(p, sizeof(p), \"/proc/%d/status\", (int)tracee->pid);\n"
+        "\tfd = open(p, O_RDONLY);\n"
+        "\tif (fd >= 0) {\n"
+        "\t\tssize_t r = read(fd, b, sizeof(b) - 1);\n"
+        "\t\tclose(fd);\n"
+        "\t\tif (r > 0) {\n"
+        "\t\t\tchar *u;\n"
+        "\t\t\tb[r] = '\\0';\n"
+        "\t\t\tu = strstr(b, \"\\nUid:\");\n"
+        "\t\t\tif (u != NULL) {\n"
+        "\t\t\t\tchar *e = strchr(u, '\\n');\n"
+        "\t\t\t\tif (e != NULL) *e = '\\0';\n"
+        "\t\t\t\tuid = u + 1;\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t}\n"
+        "\tfprintf(stderr, \"XF:PTRACE errno=%d addr=%p %s\\n\", err,\n"
+        "\t        (void *)addr, uid);\n"
+        "}\n"
+        "\n"
+        "int read_string(const Tracee *tracee, char *dest_tracer, word_t src_tracee, word_t max_size)\n"
+    )
+    text = text.replace(
+        "int read_string(const Tracee *tracee, char *dest_tracer, word_t src_tracee, word_t max_size)\n",
+        helper, 1)
     text = text.replace(
         "#include <sys/uio.h>    /* process_vm_*, struct iovec, */",
         "#include <sys/uio.h>    /* process_vm_*, struct iovec, */\n"
-        "#include <sys/prctl.h>  /* PR_GET_DUMPABLE, */\n"
         "#include <fcntl.h>      /* open(2), O_RDONLY, */\n"
         "#include <stdio.h>      /* fprintf(3), snprintf(3), */",
+        1,
+    )
+    # process_vm_readv başarısızlığını da görünür kıl
+    text = text.replace(
+        "\t\tstatus = process_vm_readv(tracee->pid, &local, 1, &remote, 1, 0);\n"
+        "\t\tif ((size_t) status != size)\n"
+        "\t\t\tgoto fallback;\n",
+        "\t\tstatus = process_vm_readv(tracee->pid, &local, 1, &remote, 1, 0);\n"
+        "\t\tif ((size_t) status != size) {\n"
+        "\t\t\t/* XF: PVMRV errno=%d (birincil yol) */\n"
+        "\t\t\tfprintf(stderr, \"XF:PVMRV errno=%d addr=%p\\n\", errno,\n"
+        "\t\t\t        (void *)((uint8_t *)src + offset));\n"
+        "\t\t\tgoto fallback;\n"
+        "\t\t}\n",
         1,
     )
 
