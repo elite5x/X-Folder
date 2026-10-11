@@ -661,6 +661,65 @@ if text.count("{") != text.count("}"):
 sys.stderr.write("build_termux_proot: execve UID yardimcisi doğrulandi\n")
 PY
 
+# ── tanı yaması: get_sysarg_path basarisizliginda konuk ADRESiNİ bas ────────
+# Cihaz kanıtı: "XF:a1 fail=-5 Uid: 10500" → tracee DUMPABLE (gerçek uid,
+# sıfırlanmamış). Yani dumpable/prctl reddi DEĞİL. -5 = EIO ⇒
+# ptrace(PEEKDATA) adresi GEÇERSİZ. Kalan tek bilinmeyen: okunan konuk
+# adresi (src = SYSARG_1 registerinin kendisi). peek_reg ÖNBELLEĞE alınmış
+# registeri kullandığı için register bozuksa adres de çöptür.
+python3 - "$BASE_SOURCE/src/syscall/syscall.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+if "XF:a1src" in text:
+    sys.stderr.write("build_termux_proot: syscall.c adres tanı yaması zaten mevcut\n")
+    sys.exit(0)
+
+old = (
+    "\t/* Get the path from the tracee's memory space. */\n"
+    "\tsize = read_path(tracee, path, src);\n"
+    "\tif (size < 0)\n"
+    "\t\treturn size;\n"
+)
+new = (
+    "\t/* Get the path from the tracee's memory space. */\n"
+    "\tsize = read_path(tracee, path, src);\n"
+    "\tif (size < 0) {\n"
+    "\t\t/* XF:a1src - konuk adresi + hata kodu (tek kisa satir). */\n"
+    "\t\tfprintf(stderr, \"XF:a1src src=%p fail=%d\\n\", (void *)src, size);\n"
+    "\t\treturn size;\n"
+    "\t}\n"
+)
+if old not in text:
+    raise SystemExit("syscall.c: get_sysarg_path hedefi bulunamadi")
+text = text.replace(old, new, 1)
+
+if "#include <stdio.h>" not in text:
+    lines = text.split("\n")
+    idx = next(i for i, l in enumerate(lines) if l.startswith("#include <errno.h>"))
+    lines.insert(idx, "#include <stdio.h>   /* fprintf(3), */")
+    text = "\n".join(lines)
+
+path.write_text(text)
+sys.stderr.write("build_termux_proot: syscall.c adres tanı yaması eklendi\n")
+PY
+
+python3 - "$BASE_SOURCE/src/syscall/syscall.c" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+if "XF:a1src" not in text:
+    raise SystemExit("syscall.c: XF:a1src yok")
+if "#include <stdio.h>" not in text:
+    raise SystemExit("syscall.c: stdio.h include'u yok")
+if text.count("{") != text.count("}"):
+    raise SystemExit("syscall.c: parantez dengesiz")
+sys.stderr.write("build_termux_proot: syscall.c adres tanı yaması doğrulandi\n")
+PY
+
 # ── tanı yaması: translate_execve_enter adım adım ───────────────────────────
 # Cihazda: execve("/usr/bin/bash"): Bad address (EFAULT), çıkış 1. Bu hata
 # print_execve_help'tan gelir (cli.c:488) yani launch_process başarısız olmuştur;
