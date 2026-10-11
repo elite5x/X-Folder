@@ -687,8 +687,10 @@ new = (
     "\t/* Get the path from the tracee's memory space. */\n"
     "\tsize = read_path(tracee, path, src);\n"
     "\tif (size < 0) {\n"
-    "\t\t/* XF:a1src - konuk adresi + hata kodu (tek kisa satir). */\n"
-    "\t\tfprintf(stderr, \"XF:a1src src=%p fail=%d\\n\", (void *)src, size);\n"
+    "\t\t/* XF:a1src - konuk adresi + hata kodu + syscall no (tek kisa satir).\n"
+    "\t\t * SYSARG_NUM (ARM64'te x8) 221 ise gerçekten execve'deyiz. */\n"
+    "\t\tfprintf(stderr, \"XF:a1src src=%p fail=%d nr=%ld\\n\", (void *)src,\n"
+    "\t\t        size, (long)peek_reg(tracee, ORIGINAL, SYSARG_NUM));\n"
     "\t\treturn size;\n"
     "\t}\n"
 )
