@@ -245,6 +245,13 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
   # Upstream Makefile SWIG'ı otomatik algılayıp hedef derleyici altında host
   # Python başlıklarını içermeye çalışır; opsiyonel uzantıyı kapat. APK yalnızca
   # PRoot tracer'a ihtiyaç duyar (CARE/libarchive ayrı hedeftir, burada yok).
+  # -D'yi doğru kaçışla BASH DEĞİŞKENİ olarak tanımla — MAKE_ARGS dizisinin
+  # İÇİNDE DEĞİL (içinde olsaydı dizi elemanı olurdu ve $UNBUNDLE_DEF set -u ile
+  # "unbound variable" verirdi). UNBUNDLE_DEF'teki \" , make tarifinde
+  # $(CFLAGS) → sh → gcc zincirinde "/proot" dizge sabitine dönüşür (yerelde
+  # gcc ile doğrulandı; düz " gcc'ye çıplak /proot gider). /proot, aşağıdaki
+  # PROOT_UNBUNDLE_LOADER ile aynı (ikisi de kullanılmayan fallback).
+  UNBUNDLE_DEF='-DPROOT_UNBUNDLE_LOADER=\"/proot\"'
   MAKE_ARGS=(
     CROSS_COMPILE="$CROSS_COMPILE"
     PKG_CONFIG=pkg-config
@@ -259,14 +266,6 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
     # çözümlenir (execve/enter.c); X-Folder PROOT_LOADER'ı her zaman set ettiği
     # için bu derleme-zamanı yolu yalnızca kullanılmayan bir fallback'tir.
     PROOT_UNBUNDLE_LOADER=/proot
-    # Komut-satırı CFLAGS, makefile'in `CFLAGS += -DPROOT_UNBUNDLE_LOADER=...`
-    # eklemesini EZER (make kuralı: komut-satırı ataması +='ı geçersiz kılar).
-    # Bu yüzden -D'yi doğru kaçışla kendimiz veririz: UNBUNDLE_DEF'teki \" ,
-    # make tarifinde $(CFLAGS) → sh → gcc zincirinde bir "/proot" dizge sabitine
-    # dönüşür (yerelde gcc ile doğrulandı; düz " kullanılırsa gcc çıplak /proot
-    # görüp "expected expression before '/'" hatası verir). /proot, yukarıdaki
-    # PROOT_UNBUNDLE_LOADER ile aynı olmalı (ikisi de kullanılmayan fallback).
-    UNBUNDLE_DEF='-DPROOT_UNBUNDLE_LOADER=\"/proot\"'
     CFLAGS="-g -Wall -Wextra -O2 $TALLOC_CFLAGS $UNBUNDLE_DEF"
     LDFLAGS="-static -Wl,-z,noexecstack $TALLOC_LIBS"
   )
