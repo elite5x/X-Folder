@@ -112,6 +112,38 @@ if not any("ptrace(PTRACE_PEEKDATA" in line for line in lines):
 sys.stderr.write("build_termux_proot: PEEKDATA errno guard doğrulandı\n")
 PY
 
+# ── glibc-armhf uyumluluğu: ARM_cpsr / PSR_T_BIT ────────────────────────────
+# termux/proot bionic (Android NDK) başlıklarını varsayar: struct user_regs
+# ARM_cpsr alanı + PSR_T_BIT makrosuyla gelir. crossbuild-essential-armhf
+# (glibc) struct user_regs'i `uregs[18]` olarak tanımlar, bu makroları
+# tanımlamaz ⇒ execve/exit.c ve tracee/reg.c derlenemez ("no member ARM_cpsr",
+# "PSR_T_BIT undeclared"). ARCH_ARM_EABI bölümüne, YALNIZCA tanımlı değilse
+# ekle: CPSR = uregs[16], Thumb biti = (1 << 5). (arm64/x86_64 bu bölümü
+# görmediği için etkilenmez; bionic ARM_cpsr'ı zaten tanımlıysa #ifndef atlar.)
+python3 - "$BASE_SOURCE/src/arch.h" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+t = p.read_text()
+marker = "#define ARM_cpsr uregs[16]"
+if marker not in t:
+    anchor = "    #define user_regs_struct user_regs\n"
+    assert t.count(anchor) == 1, "arch.h: user_regs_struct çapası bulunamadı"
+    compat = (
+        "    #ifndef ARM_cpsr\n"
+        "    #define ARM_cpsr uregs[16]\n"
+        "    #endif\n"
+        "    #ifndef PSR_T_BIT\n"
+        "    #define PSR_T_BIT (1 << 5)\n"
+        "    #endif\n"
+    )
+    t = t.replace(anchor, anchor + compat)
+    p.write_text(t)
+    sys.stderr.write("build_termux_proot: arch.h ARM_cpsr/PSR_T_BIT glibc-armhf uyumluluğu eklendi\n")
+else:
+    sys.stderr.write("build_termux_proot: arch.h ARM_cpsr/PSR_T_BIT zaten mevcut\n")
+PY
+
 # ── NDK çözümle (yalnızca loader için) ──────────────────────────────────────
 resolve_ndk() {
   local cand sdk lp
