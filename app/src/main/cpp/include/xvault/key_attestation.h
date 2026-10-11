@@ -11,7 +11,7 @@
 //  Yüksek-etiket (high-tag-number) numaraları desteklenir (RootOfTrust [700]).
 //  Her adım sınır-kontrollü; bozuk/eksik girdide parsed=false + kBootUnknown.
 //
-//  Host-testli: bkz. scripts/... / aşağıdaki birim testi (sentetik DER).
+//  Host-testli: scripts/attestation_host/ (37 PASS, sentetik DER; CI'da koşar).
 // ═══════════════════════════════════════════════════════════════════════════
 #pragma once
 

@@ -26,6 +26,11 @@ jobs:
         # Monocypher RFC uyumlu Ed25519 + Python imzalayıcı ↔ C++ doğrulayıcı.
         run: bash scripts/ota_host_test/run.sh
 
+      - name: Anahtar attestation (AVB) DER ayrıştırıcı host testi
+        # Sentetik DER: RootOfTrust/verifiedBootState/deviceLocked + bozuk girdi.
+        # 39fee09'teki "host-tested 9/9" iddiasını CI'da kanıtlar.
+        run: bash scripts/attestation_host/run.sh
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
