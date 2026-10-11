@@ -375,15 +375,17 @@ if "read_string: gerçek errno" in text:
     sys.exit(0)
 
 reps = [
-    # döngü içindeki PEEKDATA (2 sekme)
+    # döngü içindeki PEEKDATA (2 sekme) — süslü parantez ZORUNLU:
+    # aksi halde "return -errno" if gövdesi dışına çıkıp KOŞULSUZ çalışır.
     (
         "\t\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n"
         "\t\tif (errno != 0)\n"
         "\t\t\treturn -EFAULT;\n",
         "\t\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n"
-        "\t\tif (errno != 0)\n"
+        "\t\tif (errno != 0) {\n"
         "\t\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
-        "\t\t\treturn -errno;\n",
+        "\t\t\treturn -errno;\n"
+        "\t\t}\n",
     ),
     # son kısmi kelime PEEKDATA (1 sekme)
     (
@@ -391,9 +393,10 @@ reps = [
         "\tif (errno != 0)\n"
         "\t\treturn -EFAULT;\n",
         "\tword = ptrace(PTRACE_PEEKDATA, tracee->pid, src + i, NULL);\n"
-        "\tif (errno != 0)\n"
+        "\tif (errno != 0) {\n"
         "\t\t/* XF: read_string: gerçek errno'yu döndür (maskeleme yok). */\n"
-        "\t\treturn -errno;\n",
+        "\t\treturn -errno;\n"
+        "\t}\n",
     ),
 ]
 
@@ -424,7 +427,7 @@ if diag in text and "xf_report_peek_fail" not in text:
     helper = (
         "/* XF: PEEKDATA/process_vm_readv neden başarısız? Kısa, telefon\n"
         " * ekranına sığan tanı. Uid satırı non-dumpable süreçlerde sıfırlanır. */\n"
-        "static void xf_report_peek_fail(const Tracee *tracee, word_t addr, int err)\n"
+        "static void xf_report_peek_fail(const Tracee *tracee, const void *addr, int err)\n"
         "{\n"
         "\tchar p[64];\n"
         "\tchar b[1024];\n"
