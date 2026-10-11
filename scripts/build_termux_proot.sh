@@ -254,6 +254,13 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
   UNBUNDLE_DEF='-DPROOT_UNBUNDLE_LOADER=\"/proot\"'
   MAKE_ARGS=(
     CROSS_COMPILE="$CROSS_COMPILE"
+    # Makefile `CC ?= $(CROSS_COMPILE)gcc` (?) demek ki ENV'daki CC varsa onu
+    # KORUR — güncellenen CI runner'ı CC'yi export ediyor, o yüzden derleme
+    # host gcc (x86_64) ile yapılıp "ELF makine uyuşmazlığı expected=183
+    # actual=62" hatası veriyordu. Komut-satırında CC'yi açıkca vermek hem
+    # env'i hem `?=`'ı geçersiz kılar; LD=$(CC) olduğu için link de cross-ld
+    # olur (skipping-incompatible/usr/bin/ld uyarısı da biter).
+    CC="${CROSS_COMPILE}gcc"
     PKG_CONFIG=pkg-config
     HAS_SWIG=
     # X-Folder AYRI bir loader kullanır (PROOT_LOADER → nativeLibraryDir/
