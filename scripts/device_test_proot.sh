@@ -6,7 +6,7 @@
 # bir rootfs'i gerçekten ayağa kaldırıp kaldırmadığını sınar. Uygulamanın
 # SandboxRuntime.kt'sindeki argv/ortamı BİREBİR taklit eder:
 #   proot -r <rootfs> -0 --kill-on-exit --link2symlink -w <cwd> -b /dev -b /proc <cmd>
-#   env: PROOT_LOADER=libproot-loader.so  PROOT_TMP_DIR=…   (PROOT_NO_SECCOMP BOŞ)
+#   env: PROOT_LOADER=libproot-loader.so  PROOT_TMP_DIR=…  PROOT_NO_SECCOMP=1
 #
 # KULLANIM (arm64-v8a cihaz):
 #   1) CI APK'sından ikilileri çıkar:
@@ -65,7 +65,7 @@ done
 
 echo "[4/5] MOTOR DUMAN TESTİ (tracer + loader + rootfs birlikte)"
 hr
-PROOT_LOADER="$LOADER" PROOT_TMP_DIR="$DIR" \
+PROOT_LOADER="$LOADER" PROOT_TMP_DIR="$DIR" PROOT_NO_SECCOMP=1 \
   "$PROOT" -r "$ROOTFS" -0 --kill-on-exit --link2symlink -w /root \
   -b /dev -b /proc \
   "$GUEST" -c 'echo PROOT_ENGINE_OK; echo -n "arch="; uname -m; echo -n "kernel="; uname -s; echo "--- os-release ---"; head -2 /etc/os-release 2>/dev/null; echo -n "id="; id 2>/dev/null; echo -n "root-ls="; ls / 2>/dev/null | tr "\n" " "; echo'

@@ -61,16 +61,23 @@ data class PreflightResult(
  *    erişimine düşer. Vendored PRoot 5.3.0 tracer'ı, libc'nin önceki errno'yu
  *    koruyabildiği durumlarda PEEKDATA başarısının sahte EFAULT sayılmaması
  *    için her PEEKDATA öncesi errno=0 yamasıyla derlenir. Seccomp değişmez.
- *    `PROOT_NO_SECCOMP` BİLİNÇLİ OLARAK KONULMAZ. PRoot'un kendi seccomp
- *    filtresi (SECCOMP_RET_TRACE) konuk süreçte kurulmalıdır: Android'in
- *    seccomp politikası `statx`/`openat2`/`faccessat2`/`clone3` gibi yeni
- *    syscall'ları KILL_PROCESS ile öldürür ve PRoot bunları izleyemez
- *    (konuk SIGSYS ile susar). Filtre açıkken bu syscall'lar çalıştırılmadan
- *    PTRACE_EVENT_SECCOMP ile tracer'a bildirilir, PRoot eski karşılığına
- *    çevirir (statx→fstatat, openat2→openat). Uygulamanın allowlist filtresi
- *    (xvault::SeccompApply) ise YALNIZCA TRACER süreçte kurulur
- *    (pty_bridge.cpp:502, execve öncesi); iki filtre farklı süreçlerde
- *    olduğundan çakışma olmaz.
+ *    `PROOT_NO_SECCOMP=1` BİLİNÇLİ OLARAK KONULUR. PRoot'un KENDİ seccomp
+ *    filtresi (SECCOMP_RET_TRACE) KAPATILIR; nedeni iki katlı:
+ *    (a) Bu filtre kurulduğunda konuğun İLK execve'si EFAULT ile dönüyor
+ *        (`execve("/usr/bin/bash"): Bad addresses`). Cihazda ölçüldü: filtre
+ *        açıkken kabuk hiç açılmıyor, kapalıyken açılıp PTY işlemleri
+ *        yapıyordu. Filtre kapalıyken aynı execve ptrace yoluyla sorunsuz
+ *        çevrilir — yani bu yapılandırmada proot'un seccomp yolu bozuk.
+ *    (b) Android seccomp'unun KILL_PROCESS yaptığı yeni syscall'lar
+ *        (`statx`, `openat2`, `faccessat2`) zaten BU uygulamanın
+ *        allowlist'inde izinlidir (seccomp_policy.cpp `kBaseAllow`),
+ *        `clone3`/`rseq` → ENOSYS. Konukta PRoot filtresine gerek kalmaz.
+ *    Uygulamanın allowlist filtresi (xvault::SeccompApply) YALNIZCA TRACER
+ *    süreçte kurulur (pty_bridge.cpp:502, execve öncesi); konuk onu fork
+ *    yoluyla miras alır. İki filtre farklı süreçlerde → çakışma olmaz.
+ *    NOT: PRoot'un syscall'ları "void" ederken registera yazdığı
+ *    SYSCALL_AVOIDER (-1) değeri de bu allowlist'te izinlidir; aksi halde
+ *    konuk SIGSYS(31) ile susuyordu (bkz. seccomp_policy.cpp).
  */
 object SandboxRuntime {
     const val GUEST_HOME: String = "/root"
@@ -142,9 +149,11 @@ object SandboxRuntime {
         // PRoot ayarları.
         config.prootLoaderBinary?.let { env["PROOT_LOADER"] = it.absolutePath }
         config.prootTmpDir?.let { env["PROOT_TMP_DIR"] = it.absolutePath }
-        // PROOT_NO_SECCOMP KASITLI OLARAK BOŞ BIRAKILDI — yukarıki açıklama.
-        // (Sırf açıkça belirtmek için: konukta PRoot'un SECCOMP_RET_TRACE
-        //  filtresi Android'in KILL_PROCESS politikasını önler.)
+        // PRoot'un kendi seccomp filtresini KAPAT (bkz. yukarıdaki kdoc):
+        // filtre açıkken konuğun ilk execve'si EFAULT alıyor, kapalıyken
+        // ptrace yoluyla sorunsuz çevriliyor. Yeni syscall'lar zaten
+        // uygulamanın allowlist'inde izinli.
+        env["PROOT_NO_SECCOMP"] = "1"
         for ((k, v) in extra) {
             if (k.startsWith("XV_") || k.startsWith("PROOT_")) continue
             env[k] = v

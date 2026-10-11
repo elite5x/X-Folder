@@ -60,13 +60,18 @@ Argv: `libproot.so -r <rootfs> -0 --kill-on-exit --link2symlink -w /root -b /dev
 + `/bin/bash --login` (varsa) veya `/bin/sh -l`. `/sys` ve host kökleri bağlanmaz.
 Ortam (kök neden düzeltmesi): `PROOT_LOADER` (nativeLibraryDir/libproot-loader.so),
 `PROOT_TMP_DIR` (uygulama dizini; Android'de `/tmp` yok),
-`XV_SECCOMP=1`, `XV_SECCOMP_NET=0` (yalnız açık geliştirici kabuğunda 1),
-`XV_SECCOMP_UNIX=0`. X11 soketi ve `proot-distro` kipi KALDIRILDI.
-`PROOT_NO_SECCOMP` BİLİNÇLİ OLARAK BOŞTUR: PRoot'un kendi seccomp filtresi
-(SECOMP_RET_TRACE) konukta açık kalmalıdır, yoksa Android'in seccomp politikası
-`statx`/`openat2`/`faccessat2`/`clone3`'yi KILL_PROCESS ile öldürüp konuğu
-SIGSYS ile susturur. Uygulamanın allowlist filtresi yalnızca TRACER süreçte
-kurulur (pty_bridge.cpp), dolayısıyla iki filtre çakışmaz.
+`PROOT_NO_SECCOMP=1`, `XV_SECCOMP=1`, `XV_SECCOMP_NET=0` (yalnız açık geliştirici
+kabuğunda 1), `XV_SECCOMP_UNIX=0`. X11 soketi ve `proot-distro` kipi KALDIRILDI.
+
+`PROOT_NO_SECCOMP=1` bilinçlidir: PRoot'un kendi `SECCOMP_RET_TRACE` filtresi
+açıkken konuğun **ilk execve'si EFAULT** alıyor (`execve("/usr/bin/bash"): Bad
+addresses`, cihazda ölçüldü); kapalıyken aynı execve ptrace yoluyla sorunsuz
+çevriliyor. Android seccomp'unun KILL_PROCESS yaptığı yeni syscall'lar
+(`statx`, `openat2`, `faccessat2`) zaten bu uygulamanın allowlist'inde izinlidir,
+`clone3`/`rseq` → ENOSYS. Uygulamanın allowlist filtresi yalnızca TRACER süreçte
+kurulur (pty_bridge.cpp) ve konuk onu fork yoluyla miras alır; PRoot'un
+syscall'ları "void" ederken yazdığı `SYSCALL_AVOIDER` (-1) de izinlidir — aksi
+halde konuk SIGSYS(31) ile susuyordu.
 
 Neden `-0`: PRoot, guest `chroot()` çağrısını yalnız fake-root kipinde öykünür; aksi
 hâlde çekirdek gerçek `chroot()`'u çalıştırır ve yetkisiz süreçte EPERM alınır

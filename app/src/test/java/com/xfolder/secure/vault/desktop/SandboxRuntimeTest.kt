@@ -112,15 +112,10 @@ class SandboxRuntimeTest {
         assertEquals("1", command.env["XV_SECCOMP_PTRACE"])
         assertEquals("0", command.env["XV_SECCOMP_NET"])
         assertEquals("0", command.env["XV_SECCOMP_UNIX"])
-        // PRoot'un kendi SECCOMP_RET_TRACE filtresi konukta ACIK kalmali:
-        // Android seccomp'u statx/openat2/faccessat2/clone3'yu KILL_PROCESS
-        // ile oldurur; filtre bu syscall'lari calistirilmadan tracer'a
-        // bildirip eski karsiligina cevirir. Uygulama filtresi zaten ayri
-        // (tracer) surecte kuruluyor -> cakisma yok.
-        assertNull(
-            "PROOT_NO_SECCOMP konukta PRoot filtresini kapatir, konulmamali",
-            command.env["PROOT_NO_SECCOMP"],
-        )
+        // PRoot'un kendi seccomp filtresi KAPATILIR: filtre açıkken konuğun
+        // ilk execve'si EFAULT alıyor (cihazda ölçüldü). Yeni syscall'lar
+        // (statx/openat2/faccessat2) zaten uygulamanın allowlist'inde izinli.
+        assertEquals("1", command.env["PROOT_NO_SECCOMP"])
     }
 
     @Test
@@ -173,9 +168,9 @@ class SandboxRuntimeTest {
         assertEquals("1", env["XV_SECCOMP"])
         assertEquals("0", env["XV_SECCOMP_NET"])
         assertEquals("0", env["XV_SECCOMP_UNIX"])
-        // PRoot'un kendi seccomp filtresi konukta etkin kalir (bkz.
-        // SandboxRuntime kdoc); PROOT_NO_SECCOMP bilincli olarak bos.
-        assertNull("PROOT_NO_SECCOMP konulmamali", env["PROOT_NO_SECCOMP"])
+        // PRoot'un kendi seccomp filtresi kapalı (bkz. SandboxRuntime kdoc):
+        // filtre açıkken ilk execve EFAULT alıyor.
+        assertEquals("1", env["PROOT_NO_SECCOMP"])
         assertEquals("/root", env["HOME"])
     }
 
