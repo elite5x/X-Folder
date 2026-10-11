@@ -35,6 +35,7 @@
 
 #include <sys/ioctl.h>
 #include <sys/poll.h>
+#include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
 #include <sys/types.h>
@@ -495,6 +496,22 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSpawn(
     // JVM SIGPIPE'i yoksayar — boru hatları için varsayılana döndür.
     signal(SIGPIPE, SIG_DFL);
     signal(SIGWINCH, SIG_DFL);
+
+    // ══ PRoot İZLEYİCİSİ İÇİN KRİTİK: dumpable bayrağını geri al ══
+    // KÖK NEDEN (cihazda kanıtlandı): uygulama init'inde
+    // anti_tamper.cpp:174 → HardenProcess() → prctl(PR_SET_DUMPABLE, 0)
+    // uygulanır ve BU BAYRAK fork() VE execve() ÜZERİNDEN MİRAS ALINIR.
+    // Çekirdek, dumpable=0 bir süreç üzerinde ptrace(PTRACE_PEEKDATA) ve
+    // process_vm_readv'i CAP_SYS_PTRACE olmadan REDDEDER (yerel testle
+    // doğrulandı: PEEKDATA errno=5 ile başarısız). PRoot konuk yolunu
+    // okumak için bu yolu kullandığından (tracee/mem.c read_string) ilk
+    // execve -EFAULT alıyordu ⇒ "execve(/usr/bin/bash): Bad address",
+    // kabuk hiç açılmıyordu, çıkış kodu 1.
+    //
+    // Sadece BU izleyici dalında bayrak geri alınır; uygulamanın KENDİ
+    // süreci dumpable=0 kaldığı için anti-tamper etkilenmez. prctl(2)
+    // async-signal-safe'tir (çocuk dalı kuralı).
+    prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
 
     // ── ÇEKİRDEK SALDIRI-YÜZEYİ DARALTMA (seccomp-BPF allowlist) ──
     // FAIL-CLOSED: izolasyon istendi ama filtre kurulamadıysa program
