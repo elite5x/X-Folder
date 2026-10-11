@@ -126,18 +126,28 @@ fun DesktopScreen(vm: DesktopViewModel = hiltViewModel()) {
                     onPointer = { m, x, y -> vm.pointer(m, x, y) },
                     onKey = { d, k -> vm.key(d, k) },
                 )
-                ui.apps.isEmpty() -> EmptyDesktopPane(
-                    onOpenDisplay = {
-                        vm.ensureDisplay()
-                        vm.setLiveView(true)
-                    },
-                )
                 else -> Column(Modifier.fillMaxSize()) {
+                    // Kurulum düğmesi UYGULAMA LİSTESİNDEN BAĞIMSIZ görünür.
+                    // Xvnc kurulu değilken liste boştur; `apps.isEmpty()` dalı
+                    // `else`'den önce geldiği için kurulum düğmesi hiç
+                    // gösterilmezdi ve kullanıcı çıkmaz sokakta kalıyordu
+                    // ("masaüstü paketleri kurulu değil (Xvnc yok)" fakat
+                    // kuracak bir yol yok).
                     if (!ui.desktopReady) {
                         DesktopSetupBanner(onInstall = { vm.installDesktop() })
                     }
-                    Box(Modifier.weight(1f)) {
-                        AppGrid(apps = ui.apps, onLaunch = { vm.launch(it) })
+                    if (ui.apps.isEmpty()) {
+                        EmptyDesktopPane(
+                            desktopReady = ui.desktopReady,
+                            onOpenDisplay = {
+                                vm.ensureDisplay()
+                                vm.setLiveView(true)
+                            },
+                        )
+                    } else {
+                        Box(Modifier.weight(1f)) {
+                            AppGrid(apps = ui.apps, onLaunch = { vm.launch(it) })
+                        }
                     }
                 }
             }
@@ -312,7 +322,10 @@ private fun SandboxMissingPane(onRetry: () -> Unit) {
 
 /** Kurulu ama grafiksel uygulama yoksa. */
 @Composable
-private fun EmptyDesktopPane(onOpenDisplay: () -> Unit) {
+private fun EmptyDesktopPane(
+    desktopReady: Boolean,
+    onOpenDisplay: () -> Unit,
+) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -321,8 +334,14 @@ private fun EmptyDesktopPane(onOpenDisplay: () -> Unit) {
         ) {
             Text("Grafiksel uygulama yok", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Sandbox içine `apt install` ile bir GUI uygulaması kurun; " +
-                    ".desktop dosyası görülünce simgesi buraya düşer.",
+                // Konuk Alpine'dir: paket yöneticisi apk'dır (apt değil).
+                if (desktopReady) {
+                    "Sandbox içine `apk add` ile bir GUI uygulaması kurun; " +
+                        ".desktop dosyası görününce simgesi buraya düşer."
+                } else {
+                    "Önce masaüstü bileşenlerini (tigervnc) kurun; kurulum " +
+                        "internet gerektirir."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Center,
             )
