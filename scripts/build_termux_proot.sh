@@ -572,6 +572,95 @@ if text.count("{") != text.count("}"):
 sys.stderr.write("build_termux_proot: execve tracer tanı yaması doğrulandi\n")
 PY
 
+# ── tanı yaması: tracee Uid proxy'si + kısa hata satırı ─────────────────────
+# Dar telefon ekranı satırları sağdan kesiyor ("basaris", "I/0"). Uzun ayrı
+# tanı satırları bu yüzden hiç görünmüyor. Bu yama (a) tek kısa yardımcı
+# fonksiyon ekler: tracee'nin /proc/<pid>/status "Uid:" satırı — non-dumpable
+# süreçlerde sıfırlanır, yani dumpable durumunun güvenilir proxy'si;
+# (b) adım-1 hata satırını kısaltıp bu bilgiyi AYNI satıra koyar.
+python3 - "$BASE_SOURCE/src/execve/enter.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+if "xf_uid_of" in text:
+    sys.stderr.write("build_termux_proot: execve UID yardimcisi zaten mevcut\n")
+    sys.exit(0)
+
+helper = (
+    "static const char *xf_uid_of(const Tracee *tracee)\n"
+    "{\n"
+    "\tstatic char xf_buf[160];\n"
+    "\tchar p[64];\n"
+    "\tchar b[1024];\n"
+    "\tint fd;\n"
+    "\tsnprintf(p, sizeof(p), \"/proc/%d/status\", (int)tracee->pid);\n"
+    "\tfd = open(p, O_RDONLY);\n"
+    "\tif (fd < 0)\n"
+    "\t\treturn \"Uid:?\";\n"
+    "\t{\n"
+    "\t\tssize_t r = read(fd, b, sizeof(b) - 1);\n"
+    "\t\tclose(fd);\n"
+    "\t\tif (r <= 0)\n"
+    "\t\t\treturn \"Uid:?\";\n"
+    "\t\tb[r] = '\\0';\n"
+    "\t\t{\n"
+    "\t\t\tchar *u = strstr(b, \"\\nUid:\");\n"
+    "\t\t\tchar *e;\n"
+    "\t\t\tif (u == NULL)\n"
+    "\t\t\t\treturn \"Uid:?\";\n"
+    "\t\t\te = strchr(u, '\\n');\n"
+    "\t\t\tif (e != NULL)\n"
+    "\t\t\t\t*e = '\\0';\n"
+    "\t\t\tsnprintf(xf_buf, sizeof(xf_buf), \"%s\", u + 1);\n"
+    "\t\t}\n"
+    "\t}\n"
+    "\treturn xf_buf;\n"
+    "}\n"
+    "\n"
+    "int translate_execve_enter(Tracee *tracee)\n"
+    "{\n"
+)
+anchor = "int translate_execve_enter(Tracee *tracee)\n{\n"
+if anchor not in text:
+    raise SystemExit("execve/enter.c: translate_execve_enter bulunamadi")
+text = text.replace(anchor, helper, 1)
+
+# adım-1 hata satırını KISALT (telefon ekranı sağdan kesiyor) ve Uid
+# bilgisini AYNI satıra koy. Notu oluşturan yama aşağıda çalıştığı için
+# kısaltma orada yapılır; burada yalnızca yardımcı fonksiyon eklenir.
+if "#include <fcntl.h>" not in text:
+    text = text.replace(
+        "#include <sys/types.h>  /* lstat(2), lseek(2), */",
+        "#include <fcntl.h>      /* open(2), O_RDONLY, */\n"
+        "#include <sys/types.h>  /* lstat(2), lseek(2), */", 1)
+if "#include <stdio.h>" not in text:
+    text = text.replace(
+        "#include <string.h>     /* strlen(3), strcpy(3), */",
+        "#include <stdio.h>      /* snprintf(3), */\n"
+        "#include <string.h>     /* strlen(3), strcpy(3), */", 1)
+
+path.write_text(text)
+sys.stderr.write("build_termux_proot: execve UID yardimcisi eklendi\n")
+PY
+
+python3 - "$BASE_SOURCE/src/execve/enter.c" <<'PY'
+from pathlib import Path
+import sys
+
+text = Path(sys.argv[1]).read_text()
+if "xf_uid_of" not in text:
+    raise SystemExit("execve/enter.c: xf_uid_of yok")
+# Not: "XF:a1 fail=" satirini ADIM yamasi (asagida) uretir; burada
+# kontrol edilmez, cunku bu blok ondan ONCE calisir.
+if "#include <fcntl.h>" not in text or "#include <stdio.h>" not in text:
+    raise SystemExit("execve/enter.c: fcntl.h/stdio.h include'lari yok")
+if text.count("{") != text.count("}"):
+    raise SystemExit("execve/enter.c: parantez dengesiz")
+sys.stderr.write("build_termux_proot: execve UID yardimcisi doğrulandi\n")
+PY
+
 # ── tanı yaması: translate_execve_enter adım adım ───────────────────────────
 # Cihazda: execve("/usr/bin/bash"): Bad address (EFAULT), çıkış 1. Bu hata
 # print_execve_help'tan gelir (cli.c:488) yani launch_process başarısız olmuştur;
@@ -597,7 +686,8 @@ reps = [
         "\t\treturn status;\n",
         "\tstatus = get_sysarg_path(tracee, user_path, SYSARG_1);\n"
         "\tif (status < 0) {\n"
-        "\t\tnote(tracee, WARNING, INTERNAL, \"XF: adim 1 get_sysarg_path basarisiz: %d\", status);\n"
+        "\t\tnote(tracee, WARNING, INTERNAL, \"XF:a1 fail=%d %s\", status,\n"
+        "\t\t      xf_uid_of(tracee));\n"
         "\t\treturn status;\n"
         "\t}\n"
         "\tnote(tracee, WARNING, INTERNAL, \"XF: adim 1/6 konuk yolu okundu: %s\", user_path);\n",
