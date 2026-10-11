@@ -158,6 +158,17 @@ int main() {
     Check("i386 mimari → öldür", Run(base, d), kKill);
     Data x = Call(__NR_read | 0x40000000);
     Check("x32 nr biti → öldür", Run(base, x), kKill);
+    // Gerçek x32 syscall numaraları (0x40000000 + küçük nr) hâlâ ölür.
+    Data x2 = Call(0x40000000u + __NR_getpid);
+    Check("x32 getpid → öldür", Run(base, x2), kKill);
+    // PRoot'un SYSCALL_AVOIDER değerleri ÖLDÜRÜLMEMELİ: konuk bu filtreyi
+    // tracer'dan miras alır (pty_bridge.cpp:502) ve PRoot "void" ettiği
+    // syscall'ların registerına bu değerleri yazar. Eski JSET denetimi
+    // konuğu KILL_PROCESS ile öldürüp kabuğu "signal 31" ile susduruyordu.
+    Data a1 = Call(0xffffffffu);  // ARM64 SYSCALL_AVOIDER = -1
+    Check("avoider 0xffffffff öldürülmez", Run(base, a1), kAllow);
+    Data a2 = Call(0xfffffffEu);  // x86_64/i386 SYSCALL_AVOIDER = -2
+    Check("avoider 0xfffffffe öldürülmez", Run(base, a2), kAllow);
   }
 
   // ── Ptrace istisnası (yalnız PRoot kipi) ──

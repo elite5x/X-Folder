@@ -528,14 +528,47 @@ int SeccompBuildProgram(bool allowNetwork, bool allowPtrace,
   Emit(p, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K,
                                        SECCOMP_RET_KILL_PROCESS));
   // x32 ABI (x86_64'te nr'nin 0x40000000 biti): reddet.
+  //
+  // KÖK NEDEN DÜZELTMESİ — "vpid 1: terminated with signal 31" (SIGSYS):
+  // Konuk (bash), TRACER'ın fork'u olduğu için BU filtreyi miras alır
+  // (pty_bridge.cpp:502, execve öncesi kurulur). PRoot bir syscall'u
+  // "void" ettiğinde — örneğin loader'ın "yükleme bitti" bildirimi için
+  // açtığı SAHTE execve (execve/enter.c:608) — syscall registerına
+  // SYSCALL_AVOIDER yazar: ARM64'te -1 (arch.h:150), diğerlerinde -2
+  // (arch.h:34). Bunların düşük 32 biti 0xffffffff / 0xfffffffe olduğundan
+  // ESKİ JSET(0x40000000) denetimi bu biti SET görüp konuğu
+  // KILL_PROCESS ile öldürüyordu ⇒ kabuk hiç açılmıyordu.
+  //
+  // x32 ABI YALNIZCA x86_64'te vardır ve nr = 0x40000000 + küçük nr
+  // aralığındadır (bkz. scripts/seccomp_host/x32_getpid.s: 0x40000027).
+  // Bu yüzden denetim (a) yalnızca x86_64'te yapılır, (b) avoider
+  // değerlerini öldürmeyen bir ARALIK denetimine dönüştürülmüştür.
+  // Böylece mevcut x32 regresyon testi (0x40000000 / 0x40000027 → KILL)
+  // korunurken avoider (0xffffffff / 0xfffffffe) geçer.
+#if defined(__x86_64__)
   Emit(p, (struct sock_filter)BPF_STMT(
               BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)));
-  Emit(p, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K,
-                                       0x40000000u, 0, 1));
+  Emit(p, (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K,
+                                       0x40000000u));
+  Emit(p, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 4, 0));
+  Emit(p, (struct sock_filter)BPF_STMT(
+              BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)));
+  Emit(p, (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K,
+                                       0xBFFFFC00u));
+  Emit(p, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1));
   Emit(p, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K,
                                        SECCOMP_RET_KILL_PROCESS));
+#endif
   Emit(p, (struct sock_filter)BPF_STMT(
               BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)));
+
+  // PRoot'un "void" işareti (SYSCALL_AVOIDER) konukta GEÇERLİ olmalı.
+  // Termux'ta (uygulama filtresi yok) bu değer proot'un kendi filtresinden
+  // ALLOW alıp gerçekten çalışır ve çekirdek geçersiz nr'ya ENOSYS döner.
+  // Konuk BU filtreyi de miras aldığı için (pty_bridge.cpp:502) aynı
+  // davranışı sağlamalıyız; aksi halde kabuk SIGSYS ile susuyordu.
+  AllowNr(p, (int)0xffffffff);  // ARM64 SYSCALL_AVOIDER = -1 (arch.h:150)
+  AllowNr(p, (int)0xfffffffe);  // x86_64/i386 SYSCALL_AVOIDER = -2 (arch.h:34)
 
   AllowList(p, kBaseAllow, sizeof(kBaseAllow) / sizeof(kBaseAllow[0]));
 
