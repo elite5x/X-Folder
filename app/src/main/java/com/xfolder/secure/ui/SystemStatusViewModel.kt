@@ -2,12 +2,9 @@ package com.xfolder.secure.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.xfolder.secure.boot.AppProcessLogReader
-import com.xfolder.secure.boot.AppProcessLogSnapshot
 import com.xfolder.secure.boot.BootDiagnostics
 import com.xfolder.secure.boot.BootState
 import com.xfolder.secure.boot.LiveLogRepository
-import com.xfolder.secure.boot.LiveLogState
 import com.xfolder.secure.vault.virt.HybridVirtualizationEngine
 import com.xfolder.secure.vault.virt.installFailureMessage
 import com.xfolder.secure.vault.terminal.TerminalPrefs
@@ -44,7 +41,6 @@ class SystemStatusViewModel @Inject constructor(
     private val apkInstaller: com.xfolder.secure.vault.ota.ApkInstaller,
     private val sandboxManager: com.xfolder.secure.vault.virt.SandboxManager,
     private val liveLogs: LiveLogRepository,
-    private val appProcessLogReader: AppProcessLogReader,
 ) : ViewModel() {
 
     data class UiState(
@@ -56,54 +52,6 @@ class SystemStatusViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
-
-    /** Seçilmiş X-Folder tanılama olayları; dosya okuma/yazma arka plandadır. */
-    val liveLogState: StateFlow<LiveLogState> = liveLogs.state
-
-    private val _appProcessLogState = MutableStateFlow(AppProcessLogSnapshot())
-    /** Android logcat'ten yalnızca X-Folder UID/PID kayıtlarının anlık görüntüsü. */
-    val appProcessLogState: StateFlow<AppProcessLogSnapshot> = _appProcessLogState.asStateFlow()
-
-    fun displayLiveLogs(): String = liveLogs.displayText()
-
-    fun exportLiveLogs(): String = liveLogs.exportText()
-
-    fun refreshAppProcessLogs() {
-        if (_appProcessLogState.value.loading) return
-        _appProcessLogState.value = _appProcessLogState.value.copy(loading = true, error = null)
-        viewModelScope.launch {
-            val snapshot = try {
-                withContext(Dispatchers.IO) { appProcessLogReader.readSnapshot() }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                AppProcessLogSnapshot(
-                    error = "X-Folder logcat okunamadı: ${failure.javaClass.simpleName}",
-                    updatedAtEpochMs = System.currentTimeMillis(),
-                )
-            }
-            _appProcessLogState.value = snapshot.copy(loading = false)
-        }
-    }
-
-    fun exportAppProcessLogs(): String {
-        val snapshot = _appProcessLogState.value
-        return buildString {
-            appendLine("# X-Folder Android logcat · yalnız uygulama UID/PID filtresi")
-            appendLine("# Sürüm ${com.xfolder.secure.BuildConfig.VERSION_NAME} (${com.xfolder.secure.BuildConfig.VERSION_CODE})")
-            appendLine("# Filtre: ${snapshot.filterDescription.ifBlank { "henüz okunmadı" }}")
-            appendLine("# Aktif X-Folder PID'leri: ${snapshot.runningPids.joinToString().ifBlank { "bilinmiyor" }}")
-            if (snapshot.truncated) appendLine("# Not: boyut sınırı nedeniyle eski satırlar kesildi.")
-            snapshot.error?.let { appendLine("# Hata: $it") }
-            append(snapshot.text)
-        }
-    }
-
-    fun clearLiveLogs() {
-        liveLogs.clear()
-        liveLogs.info("diagnostics", "Kullanıcı tanılama kayıtlarını temizledi")
-        viewModelScope.launch(Dispatchers.IO) { boot.clearCrash() }
-    }
 
     // ── Geliştirici kabuğu (ağ) opt-in'i ────────────────────────────
 

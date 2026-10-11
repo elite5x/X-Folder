@@ -12,6 +12,11 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * X-Vault Modül 4 — güvenlik-durumu yöneticisi (tekil).
@@ -32,11 +37,18 @@ import kotlinx.coroutines.flow.asStateFlow
 class AntiTamperManager @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val liveLogs: LiveLogRepository,
+    private val bootProbe: BootIntegrityProbe,
 ) {
 
     companion object {
         private const val TAG = "XVault:Tamper"
         const val WATCHDOG_INTERVAL_SEC = 5
+
+        /** Yazilim-sezgi (fatal=false) root bitleri — yalnizca bunlar bastirilabilir. */
+        private val SOFT_ROOT_MASK =
+            TamperFinding.ROOT_SU.mask or
+                TamperFinding.ROOT_MAGISK.mask or
+                TamperFinding.ROOT_KSU.mask
     }
 
     private val startLock = Any()
@@ -53,6 +65,21 @@ class AntiTamperManager @Inject constructor(
 
     /** Kasa işlemleri engellensin mi? */
     val isLockedDown: Boolean get() = _state.value.isLockedDown
+
+    /** Donanim-destekli boot butunlugu kaniti (UI/teshis icin). */
+    private val _bootIntegrity = MutableStateFlow(BootIntegrity.unavailable("henuz olculmedi"))
+    val bootIntegrity: StateFlow<BootIntegrity> = _bootIntegrity.asStateFlow()
+
+    /**
+     * Donanim AVB kaniti "dogrulanmis + kilitli + TEE/StrongBox" ise true olur.
+     * True iken [publish] yalnizca yazilim su/Magisk/KernelSU sezgi-bitlerini bastirir
+     * (yanlis-pozitif); FATAL bulgulara ASLA dokunulmaz. Tek-yonlu mandal.
+     */
+    @Volatile
+    private var suppressSoftwareRoot = false
+
+    /** Kisa-omurlu boot-kaniti olcumu icin kapsam (uygulama omru). */
+    private val probeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /**
      * Çekirdeği başlatır + bekçiyi kurar. İlk çağrıda tam-tarama yapar.
@@ -103,6 +130,7 @@ class AntiTamperManager @Inject constructor(
                     "başlatıldı süreç-sonlandırma=$strict level=${_state.value.level} " +
                         "mask=0x${mask.toString(16)}",
                 )
+                measureBootIntegrityAsync()
             } catch (e: VaultException) {
                 // Native YOK → fail-closed FATAL.
                 Log.e(TAG, "native yüklenemedi — fail-closed FATAL", e)
@@ -154,11 +182,12 @@ class AntiTamperManager @Inject constructor(
         enforced: Boolean,
         signatureChecked: Boolean,
     ): TamperState {
-        val level = TamperFinding.levelFor(mask)
+        val effectiveMask = if (suppressSoftwareRoot) mask and SOFT_ROOT_MASK.inv() else mask
+        val level = TamperFinding.levelFor(effectiveMask)
         val next = TamperState(
-            findingsMask = mask,
+            findingsMask = effectiveMask,
             level = level,
-            decoded = TamperFinding.decode(mask),
+            decoded = TamperFinding.decode(effectiveMask),
             enforced = enforced,
             signatureChecked = signatureChecked,
             observedAtMs = SystemClock.elapsedRealtime(),
@@ -172,6 +201,49 @@ class AntiTamperManager @Inject constructor(
             liveLogs.warning("anti-tamper", details)
         }
         return next
+    }
+
+    /**
+     * Donanim-destekli boot kanitini arka planda olcer. Tamamen guvenli: herhangi bir
+     * hata yutulur; yalnizca kanit gercekten "dogrulanmis + kilitli + TEE/StrongBox" ise
+     * yazilim su/Magisk/KernelSU sezgileri bastirilir (tek-yonlu mandal).
+     */
+    private fun measureBootIntegrityAsync() {
+        probeScope.launch {
+            val integrity = runCatching {
+                withContext(Dispatchers.IO) { bootProbe.probe() }
+            }.getOrElse { BootIntegrity.unavailable("olcum hatasi: ${it.javaClass.simpleName}") }
+            _bootIntegrity.value = integrity
+            val strongHardware =
+                integrity.securityLevel == AttestationSecurityLevel.TRUSTED_ENVIRONMENT ||
+                    integrity.securityLevel == AttestationSecurityLevel.STRONGBOX
+            val cleanVerifiedBoot =
+                integrity.attested &&
+                    integrity.state == VerifiedBootState.VERIFIED &&
+                    integrity.deviceLocked == true &&
+                    strongHardware
+            if (cleanVerifiedBoot) {
+                val already = suppressSoftwareRoot
+                suppressSoftwareRoot = true
+                bootProbe.clearProbeKey()
+                liveLogs.info(
+                    "anti-tamper",
+                    "Donanim AVB kaniti GEÇERLİ (${integrity.detail}); " +
+                        "yazilim su/Magisk/KernelSU sezgileri yanlis-pozitif olarak bastirildi.",
+                )
+                if (!already) {
+                    val cur = _state.value
+                    if (!cur.linkFailed) {
+                        publish(cur.findingsMask, cur.enforced, cur.signatureChecked)
+                    }
+                }
+            } else {
+                liveLogs.info(
+                    "anti-tamper",
+                    "Donanim boot kaniti yazilim-root sezgilerini bastirmadi: ${integrity.detail}",
+                )
+            }
+        }
     }
 
     private fun publishLinkFailure(cause: String): TamperState {

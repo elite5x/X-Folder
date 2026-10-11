@@ -132,12 +132,40 @@ class PtySession(
                 return@withContext false
             }
             ptracePeekPreservesErrno = false
-            val ptraceProbe = runCatching { PtyNative.nativeProbePtrace() }
-                .getOrElse { -android.system.OsConstants.EIO }
-            if (ptraceProbe < 0) {
+            val probeDetail = IntArray(3)
+            val ptraceProbe: Int = try {
+                PtyNative.nativeProbePtraceDetail(probeDetail)
+            } catch (_: UnsatisfiedLinkError) {
+                // Ayrıntılı girişi olmayan eski yerel kitaplık: basit sözleşmeye
+                // düş (errno yine kesindir; yalnız aşama etiketi olmaz).
+                try {
+                    PtyNative.nativeProbePtrace()
+                } catch (t: Throwable) {
+                    _status.value = Status.Failed(
+                        "PRoot ptrace ön-denetimi çağrılamadı: " +
+                            "${t.javaClass.simpleName}: ${t.message ?: "?"}",
+                    )
+                    return@withContext false
+                }
+            } catch (t: Throwable) {
+                // Gerçek istisnayı -EIO'ya çevirip "cihaz politikası engelliyor
+                // olabilir" DEME — kök nedeni doğrudan göster.
                 _status.value = Status.Failed(
-                    "PRoot için ptrace(TRACEME/PEEKDATA/POKEDATA) ön denetimi başarısız " +
-                        "(errno ${-ptraceProbe}); cihaz politikası PRoot'u engelliyor olabilir",
+                    "PRoot ptrace ön-denetimi çağrılamadı: " +
+                        "${t.javaClass.simpleName}: ${t.message ?: "?"}",
+                )
+                return@withContext false
+            }
+            if (ptraceProbe < 0) {
+                val stage = probeDetail[0]
+                val raw = probeDetail[1]
+                val err = -ptraceProbe
+                val stageLabel =
+                    if (stage == PtyNative.PTRACE_STAGE_OK) "bilinmiyor"
+                    else PtyNative.ptraceStageName(stage)
+                _status.value = Status.Failed(
+                    "PRoot ptrace ön-denetimi başarısız — aşama=$stageLabel, " +
+                        "errno=$err (${PtyNative.errnoName(err)}), ham=$raw",
                 )
                 return@withContext false
             }

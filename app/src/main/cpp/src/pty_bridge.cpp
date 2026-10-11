@@ -47,6 +47,21 @@
 
 #define LOG_TAG "XVault:PTY"
 
+// ── PTrace ön-denetim aşama kodları ──────────────────────────────────────
+// PtyNative.PTRACE_STAGE_* ile BİREBİR aynı olmalıdır (JNI sözleşmesi).
+// Amaç: nativeProbePtrace'nin dönüşünü tek bir belirsiz "-EIO"ya
+// YIĞMAK yerine, başarısızlığı HANGİ aşamada ve HANGİ ham errno ile
+// ürettiğini açıkça raporlamak (kök neden gizlenmesin).
+#define XV_PTRACE_STAGE_OK 0       // geçti
+#define XV_PTRACE_STAGE_FORK 1     // fork() başarısız
+#define XV_PTRACE_STAGE_SECCOMP 2  // çocukta seccomp filtresi kurulamadı
+#define XV_PTRACE_STAGE_TRACEME 3  // çocukta PTRACE_TRACEME başarısız
+#define XV_PTRACE_STAGE_STOP 4     // çocukta kendi-kendine SIGSTOP başarısız
+#define XV_PTRACE_STAGE_WAIT 5     // ebeveyn waitpid / durdurulma gözlemi
+#define XV_PTRACE_STAGE_PEEK 6     // ilk PTRACE_PEEKDATA
+#define XV_PTRACE_STAGE_POKE 7     // PTRACE_POKEDATA
+#define XV_PTRACE_STAGE_VERIFY 8   // doğrulama PTRACE_PEEKDATA
+
 namespace {
 
 std::mutex g_mu;
@@ -162,6 +177,187 @@ void ErasePid(int fd) {
   g_children.erase(fd);
 }
 
+// ── PRoot ptrace ön-denetimi (paylaşılan çekirdek) ───────────────────────
+// PRoot, konuk süreçlerini PTRACE_TRACEME + PEEKDATA/POKEDATA ile yönetir.
+// Uygulama sürecinin KENDİSİ yerine, sahipli ve durdurulmuş kısa-ömürlü bir
+// çocukta bu yeteneği ölçeriz. Çocuk, GERÇEK terminal çocuğuyla AYNI seccomp
+// politikasını (XV_SECCOMP_PTRACE=1, ağ/yerel-soket kapalı) kurar; böylece
+// ön-denetim terminalin gerçekten çalışıp çalışmayacağını yansıtır.
+//
+// Hata RAPORLAMA (düzeltme): eskiden çocuktaki seccomp kurulum hatası
+// (_exit(255)) ve diğer birkaç ayrı neden HEPSİ "-EIO"ya çöküyor ve gerçek
+// errno kayboluyordu; Ek olarak Kotlin tarafı her istisnayı -EIO sayıp
+// "cihaz politikası engelliyor olabilir" diyordu. Artık:
+//   • Çocuk, başarısızlığı (aşama, errno) ikiliğini bir BORU üzerinden
+//     ebeveyne iletir (async-signal-safe: yalnız write + _exit).
+//   • Dönüş, BAŞARISIZ aşamanın GERÇEK errno'sudur (ör. seccomp → -EPERM),
+//     artık sahte -EIO'ya yığılmaz.
+//   • detail[3] = {aşama, hamSonuç, errno} doldurulur (nativeProbePtraceDetail).
+// @return 0 geçti; 1 geçti (PEEKDATA#1 errno'yu korudu — PRoot 5.3 yaması
+//         bunu temizler); <0 = başarısız aşamanın -errno'su.
+int ProbePtraceCore(int* detail) {
+  volatile long probe_word = 0x5a13;
+  const long changed_word = 0x5a13 ^ 0x1357;
+  void* probe_address = const_cast<long*>(&probe_word);
+
+  // Çocuk→ebeveyn hata kanalı (boru kurulumu ebeveynde; malloc yok).
+  int chPipe[2] = {-1, -1};
+  const bool havePipe = (pipe(chPipe) == 0);
+
+  pid_t pid = fork();
+  if (pid < 0) {
+    const int e = errno;
+    if (havePipe) { close(chPipe[0]); close(chPipe[1]); }
+    if (detail) { detail[0] = XV_PTRACE_STAGE_FORK; detail[1] = pid; detail[2] = e; }
+    return -e;
+  }
+  if (pid == 0) {
+    // ── ÇOCUK: yalnızca async-signal-safe çağrılar ──
+    if (havePipe) close(chPipe[0]);
+    int failStage = 0;
+    int failErrno = 0;
+    const int sc = xvault::SeccompApply(false, true, false);
+    if (sc != 0) {
+      failStage = XV_PTRACE_STAGE_SECCOMP;
+      failErrno = -sc;  // SeccompApply -errno döner.
+    } else {
+      errno = 0;
+      if (ptrace(PTRACE_TRACEME, 0, nullptr, nullptr) != 0) {
+        failStage = XV_PTRACE_STAGE_TRACEME;
+        failErrno = errno;
+      } else if (kill(getpid(), SIGSTOP) != 0) {
+        failStage = XV_PTRACE_STAGE_STOP;
+        failErrno = errno;
+      }
+    }
+    if (failStage != 0) {
+      // Gerçek aşama + errno'yu ebeveyne ilet (yalnız write + _exit).
+      if (havePipe) {
+        const char msg[2] = {(char)failStage, (char)(failErrno & 0xff)};
+        ssize_t w = write(chPipe[1], msg, 2);
+        (void)w;
+        close(chPipe[1]);
+      }
+      const int code = (failErrno > 0 && failErrno < 256) ? failErrno : 255;
+      _exit(code);
+    }
+    if (havePipe) close(chPipe[1]);
+    // Başarı: SIGSTOP bizi durdurur; ebeveyn PEEK/POKE yapıp öldürür.
+    // (SIGSTOP durdurmayı başarırmazsa — beklenmeyen — buradayız.)
+    _exit(0);
+  }
+
+  // ── EBEVEYN ──
+  if (havePipe) close(chPipe[1]);
+
+  int status = 0;
+  pid_t waited;
+  do {
+    waited = waitpid(pid, &status, WUNTRACED);
+  } while (waited < 0 && errno == EINTR);
+  if (waited < 0) {
+    const int e = errno;
+    if (havePipe) close(chPipe[0]);
+    KillAndReapProbe(pid);
+    if (detail) { detail[0] = XV_PTRACE_STAGE_WAIT; detail[1] = waited; detail[2] = e; }
+    return -e;
+  }
+  if (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGSTOP) {
+    if (WIFEXITED(status)) {
+      const int code = WEXITSTATUS(status);
+      int childStage = 0;
+      int childErrno = 0;
+      if (havePipe) {
+        char msg[2] = {0, 0};
+        const ssize_t r = read(chPipe[0], msg, 2);
+        if (r == 2) {
+          childStage = (unsigned char)msg[0];
+          childErrno = (unsigned char)msg[1];
+        }
+        close(chPipe[0]);
+      }
+      if (childStage != 0 && childErrno != 0) {
+        // Kesin kök neden: çocuğun bildirdiği aşama + gerçek errno.
+        if (detail) { detail[0] = childStage; detail[1] = code; detail[2] = childErrno; }
+        return -childErrno;
+      }
+      // Rapor yok: çocuk durmadan çıktı (beklenmeyen) — burada EIO gerçek.
+      if (detail) { detail[0] = XV_PTRACE_STAGE_WAIT; detail[1] = code; detail[2] = EIO; }
+      return -EIO;
+    }
+    if (WIFSIGNALED(status)) {
+      if (havePipe) close(chPipe[0]);
+      if (detail) { detail[0] = XV_PTRACE_STAGE_WAIT; detail[1] = WTERMSIG(status); detail[2] = EACCES; }
+      return -EACCES;
+    }
+    if (havePipe) close(chPipe[0]);
+    KillAndReapProbe(pid);
+    if (detail) { detail[0] = XV_PTRACE_STAGE_WAIT; detail[1] = status; detail[2] = EACCES; }
+    return -EACCES;
+  }
+
+  // Çocuk SIGSTOP ile durduruldu ve izlenebilir. Artık PEEK/POKE ölçülür.
+  if (havePipe) close(chPipe[0]);  // başarı yolunda çocuk hata raporu yok.
+
+  // PTRACE_PEEKDATA meşru -1 kelime dönebilir. errno'yu bir SENTINEL ile
+  // tohumla: başarılı peek'ten sonra errno'yu temizlemeyen libc sarmalaı
+  // (PRoot 5.3 toplu-bellek geri-çekilmesi bunu açıkça temizler) tespit.
+  errno = EPERM;
+  const long initial = ptrace(PTRACE_PEEKDATA, pid, probe_address, nullptr);
+  const int peekErrno = errno;
+  if (initial == -1 && peekErrno != 0) {
+    KillAndReapProbe(pid);
+    errno = 0;
+    if (detail) { detail[0] = XV_PTRACE_STAGE_PEEK; detail[1] = initial; detail[2] = peekErrno; }
+    return -peekErrno;
+  }
+  if (initial != probe_word) {
+    KillAndReapProbe(pid);
+    errno = 0;
+    if (detail) { detail[0] = XV_PTRACE_STAGE_PEEK; detail[1] = initial; detail[2] = EIO; }
+    return -EIO;
+  }
+  const bool peekPreservedErrno = peekErrno != 0;
+
+  errno = 0;
+  const long pokeStatus = ptrace(
+      PTRACE_POKEDATA, pid, probe_address,
+      reinterpret_cast<void*>(static_cast<uintptr_t>(changed_word)));
+  const int pokeErrno = errno;
+  if (pokeStatus != 0) {
+    const int e = pokeErrno > 0 ? pokeErrno : EIO;
+    KillAndReapProbe(pid);
+    errno = 0;
+    if (detail) { detail[0] = XV_PTRACE_STAGE_POKE; detail[1] = pokeStatus; detail[2] = e; }
+    return -e;
+  }
+
+  errno = 0;
+  const long verified = ptrace(PTRACE_PEEKDATA, pid, probe_address, nullptr);
+  const int verifyErrno = errno;
+  if (verified == -1 && verifyErrno != 0) {
+    KillAndReapProbe(pid);
+    errno = 0;
+    if (detail) { detail[0] = XV_PTRACE_STAGE_VERIFY; detail[1] = verified; detail[2] = verifyErrno; }
+    return -verifyErrno;
+  }
+  if (verified != changed_word) {
+    KillAndReapProbe(pid);
+    errno = 0;
+    if (detail) { detail[0] = XV_PTRACE_STAGE_VERIFY; detail[1] = verified; detail[2] = EIO; }
+    return -EIO;
+  }
+
+  KillAndReapProbe(pid);
+  errno = 0;
+  if (detail) {
+    detail[0] = XV_PTRACE_STAGE_OK;
+    detail[1] = 0;
+    detail[2] = peekPreservedErrno ? 1 : 0;
+  }
+  return peekPreservedErrno ? 1 : 0;
+}
+
 }  // namespace
 
 extern "C" {
@@ -183,99 +379,24 @@ Java_com_xfolder_secure_vault_terminal_PtyNative_nativeSystemPageSizeBytes(
 }
 
 JNIEXPORT jint JNICALL
-Java_com_xfolder_secure_vault_terminal_PtyNative_nativeProbePtrace(JNIEnv*, jobject) {
-  // PRoot needs TRACEME plus PEEKDATA/POKEDATA; test an owned, stopped child
-  // rather than tracing the application process itself.
-  volatile long probe_word = 0x5a13;
-  const long changed_word = 0x5a13 ^ 0x1357;
-  const void* probe_address = const_cast<long*>(&probe_word);
+Java_com_xfolder_secure_vault_terminal_PtyNative_nativeProbePtrace(JNIEnv*,
+                                                                   jobject) {
+  // Geriye-dönük uyum sözleşmesi: 0 geçti, 1 geçti (errno korundu),
+  // <0 = başarısız aşamanın GERÇEK -errno'su (artık sahte -EIO'ya yığılmaz).
+  return ProbePtraceCore(nullptr);
+}
 
-  pid_t pid = fork();
-  if (pid < 0) return -errno;
-  if (pid == 0) {
-    // Terminal child policy: ptrace is enabled; other calls stay under the
-    // default-deny profile.
-    if (xvault::SeccompApply(false, true, false) != 0) _exit(255);
-    errno = 0;
-    if (ptrace(PTRACE_TRACEME, 0, nullptr, nullptr) != 0) {
-      const int e = errno;
-      _exit(e > 0 && e < 255 ? e : 255);
-    }
-    if (kill(getpid(), SIGSTOP) != 0) {
-      const int e = errno;
-      _exit(e > 0 && e < 255 ? e : 255);
-    }
-    _exit(0);
+JNIEXPORT jint JNICALL
+Java_com_xfolder_secure_vault_terminal_PtyNative_nativeProbePtraceDetail(
+    JNIEnv* env, jobject, jintArray outArr) {
+  // Ayrıntılı kök neden: out[0]=aşama, out[1]=hamSonuç, out[2]=errno.
+  int detail[3] = {0, 0, 0};
+  const jint rc = ProbePtraceCore(detail);
+  if (env != nullptr && outArr != nullptr && env->GetArrayLength(outArr) >= 3) {
+    const jint tmp[3] = {detail[0], detail[1], detail[2]};
+    env->SetIntArrayRegion(outArr, 0, 3, tmp);
   }
-
-  int status = 0;
-  pid_t waited;
-  do {
-    waited = waitpid(pid, &status, WUNTRACED);
-  } while (waited < 0 && errno == EINTR);
-  if (waited < 0) {
-    const int e = errno;
-    KillAndReapProbe(pid);
-    return -e;
-  }
-  if (!WIFSTOPPED(status) || WSTOPSIG(status) != SIGSTOP) {
-    if (WIFEXITED(status)) {
-      const int e = WEXITSTATUS(status);
-      return e > 0 && e < 255 ? -e : -EIO;
-    }
-    if (WIFSIGNALED(status)) return -EACCES;  // waitpid уже собрал ребёнка.
-    KillAndReapProbe(pid);
-    return -EACCES;
-  }
-
-  // PTRACE_PEEKDATA may return a legitimate -1 word. Seed errno with a
-  // sentinel to detect libc wrappers that leave it stale after successful
-  // peeks—the PRoot 5.3 bulk-memory fallback must explicitly clear it.
-  errno = EPERM;
-  const long initial = ptrace(PTRACE_PEEKDATA, pid,
-                              const_cast<void*>(probe_address), nullptr);
-  const int peek_errno = errno;
-  if (initial == -1 && peek_errno != 0) {
-    KillAndReapProbe(pid);
-    errno = 0;
-    return -peek_errno;
-  }
-  if (initial != probe_word) {
-    KillAndReapProbe(pid);
-    errno = 0;
-    return -EIO;
-  }
-  const bool peek_preserved_errno = peek_errno != 0;
-
-  errno = 0;
-  const long poke_status = ptrace(
-      PTRACE_POKEDATA, pid, const_cast<void*>(probe_address),
-      reinterpret_cast<void*>(static_cast<uintptr_t>(changed_word)));
-  if (poke_status != 0) {
-    const int e = errno > 0 ? errno : EIO;
-    KillAndReapProbe(pid);
-    errno = 0;
-    return -e;
-  }
-
-  errno = 0;
-  const long verified = ptrace(PTRACE_PEEKDATA, pid,
-                               const_cast<void*>(probe_address), nullptr);
-  const int verify_errno = errno;
-  if (verified == -1 && verify_errno != 0) {
-    KillAndReapProbe(pid);
-    errno = 0;
-    return -verify_errno;
-  }
-  if (verified != changed_word) {
-    KillAndReapProbe(pid);
-    errno = 0;
-    return -EIO;
-  }
-
-  KillAndReapProbe(pid);
-  errno = 0;
-  return peek_preserved_errno ? 1 : 0;
+  return rc;
 }
 
 JNIEXPORT jint JNICALL

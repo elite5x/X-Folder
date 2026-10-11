@@ -32,6 +32,51 @@ object PtyNative {
     const val SIGKILL: Int = 9
     const val SIGTERM: Int = 15
 
+    // ── nativeProbePtraceDetail aşama kodları ───────────────────────────
+    // Native `XV_PTRACE_STAGE_*` sabitleriyle BİREBİR aynıdır. Amaç: ön
+    // denetimin neden başarısız olduğunu tek bir belirsiz "errno" yerine
+    // HANGİ aşamada ve HANGİ gerçek errno ile bildirmek.
+    const val PTRACE_STAGE_OK = 0
+    const val PTRACE_STAGE_FORK = 1
+    const val PTRACE_STAGE_SECCOMP = 2
+    const val PTRACE_STAGE_TRACEME = 3
+    const val PTRACE_STAGE_STOP = 4
+    const val PTRACE_STAGE_WAIT = 5
+    const val PTRACE_STAGE_PEEK = 6
+    const val PTRACE_STAGE_POKE = 7
+    const val PTRACE_STAGE_VERIFY = 8
+
+    /** Aşama kodunu kullanıcıya gösterilebilir Türkçe etikete çevirir. */
+    fun ptraceStageName(stage: Int): String = when (stage) {
+        PTRACE_STAGE_OK -> "tamam"
+        PTRACE_STAGE_FORK -> "fork (süreç oluşturma)"
+        PTRACE_STAGE_SECCOMP -> "seccomp filtresi kurulumu"
+        PTRACE_STAGE_TRACEME -> "PTRACE_TRACEME"
+        PTRACE_STAGE_STOP -> "SIGSTOP (kendi-kendine durdurma)"
+        PTRACE_STAGE_WAIT -> "süreç durdurma/bekleme"
+        PTRACE_STAGE_PEEK -> "PEEKDATA (bellek okuma)"
+        PTRACE_STAGE_POKE -> "POKEDATA (bellek yazma)"
+        PTRACE_STAGE_VERIFY -> "PEEKDATA (yazma doğrulama)"
+        else -> "bilinmeyen($stage)"
+    }
+
+    /** Yaygın errno değerlerini anlaşılır Türkçe etiketlerle eşler. */
+    fun errnoName(errno: Int): String = when (errno) {
+        1 -> "EPERM (izin reddedildi)"
+        2 -> "ENOENT (dosya/dizin yok)"
+        3 -> "ESRCH (süreç bulunamadı)"
+        5 -> "EIO (G/Ç hatası)"
+        11 -> "EAGAIN (kaynak geçici olarak yok)"
+        12 -> "ENOMEM (bellek yetersiz)"
+        13 -> "EACCES (erişim reddedildi)"
+        14 -> "EFAULT (geçersiz adres)"
+        16 -> "EBUSY (meşgul)"
+        22 -> "EINVAL (geçersiz argüman)"
+        28 -> "ENOSPC (kapasite/alan dolu)"
+        38 -> "ENOSYS (çağrı desteklenmiyor)"
+        else -> "errno $errno"
+    }
+
     init {
         try {
             System.loadLibrary("xvault")
@@ -60,9 +105,20 @@ object PtyNative {
 
     /**
      * Kısa ömürlü test sürecinde TRACEME/PEEKDATA/POKEDATA yeteneğini denetler.
-     * 0 = geçti; 1 = PEEKDATA geçti ama önceki errno korunuyor; negatif = -errno.
+     * 0 = geçti; 1 = PEEKDATA geçti ama önceki errno korunuyor; negatif = başarısız
+     * aşamanın GERÇEK -errno'su (artık farklı nedenler sahte -EIO'ya yığılmaz).
      */
     external fun nativeProbePtrace(): Int
+
+    /**
+     * Ayrıntılı ptrace ön-denetimi. [out] (en az 3 uzunlukta) doldurulur:
+     * `out[0]`=aşama ([PTRACE_STAGE_OK]…[PTRACE_STAGE_VERIFY]),
+     * `out[1]`=ham sonuç (ptrace/waitpid/çıkış kodu), `out[2]`=o aşamadaki errno.
+     * Dönüş [nativeProbePtrace] ile aynıdır (0/1/negatif gerçek -errno).
+     * Böylece kök neden (örn. seccomp kurulumu mu, yoksa ptrace mi) gizlenmeden
+     * kullanıcıya gösterilebilir.
+     */
+    external fun nativeProbePtraceDetail(out: IntArray): Int
 
     /**
      * PTY üretir ve çocuğu başlatır (fork + execve, kabuk YOK).

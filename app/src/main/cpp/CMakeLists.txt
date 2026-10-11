@@ -58,6 +58,9 @@ set(XVAULT_SOURCES
   src/anti_tamper.cpp
   src/crash_capture.cpp
   src/seccomp_policy.cpp
+  # X-Vault cihaz-bütünlüğü: Android Anahtar Attestation (AVB) ayrıştırıcı + JNI
+  src/key_attestation.cpp
+  src/jni_key_attestation.cpp
 )
 
 # X-Vault Masaüstü: X11 köprüsü YOKTUR. GUI, rootless VNC ile (guest'te
