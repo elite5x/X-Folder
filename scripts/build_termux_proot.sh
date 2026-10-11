@@ -196,7 +196,6 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
       PKG_CONFIG_LIBDIR="/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
       EXPECTED_MACHINE=183 # EM_AARCH64
       EXPECTED_CLASS=2      # ELFCLASS64
-      BUILD_M32_LOADER=0
       LOADER_TRIPLE="aarch64-linux-android"
       LOADER_ADDRESS="0x2000000000"
       ;;
@@ -205,7 +204,6 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
       PKG_CONFIG_LIBDIR="/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig"
       EXPECTED_MACHINE=40  # EM_ARM
       EXPECTED_CLASS=1     # ELFCLASS32
-      BUILD_M32_LOADER=0
       LOADER_TRIPLE="armv7a-linux-androideabi"
       LOADER_ADDRESS="0x20000000" # termux/proot değeri (v5.3.0: 0x10000000)
       ;;
@@ -214,7 +212,6 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
       PKG_CONFIG_LIBDIR=""
       EXPECTED_MACHINE=62  # EM_X86_64
       EXPECTED_CLASS=2     # ELFCLASS64
-      BUILD_M32_LOADER=1
       LOADER_TRIPLE="x86_64-linux-android"
       LOADER_ADDRESS="0x600000000000"
       ;;
@@ -258,13 +255,14 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
 
   # ── TRACER (cross-GCC, statik) ────────────────────────────────────────────
   make -C "$SRC_DIR/src" clean "${MAKE_ARGS[@]}"
-  if [ "$BUILD_M32_LOADER" = 1 ]; then
-    make -C "$SRC_DIR/src" loader.elf loader-m32.elf build.h "${MAKE_ARGS[@]}"
-  else
-    make -C "$SRC_DIR/src" loader.elf build.h "${MAKE_ARGS[@]}"
-  fi
-  # Makefile değişkenleri komut satırında verilir; tracer'ın statik bağını
-  # libtalloc ile sınırlar (kullanılmayan CARE hedefi libarchive ister).
+  # termux/proot GNUmakefile'ı loader'ı proot içine gömer (loader/loader →
+  # loader/loader-wrapped.o) ve build.h'yi USE_BUILD_H ile otomatik üretir; bu
+  # yüzden `make proot` tek başına tracer + loader + build.h'yi derler. (v5.3.0'daki
+  # `loader.elf`/`loader-m32.elf` hedefleri termux çatallamasında YOKtur — onlar
+  # `loader/loader` adını taşır.) .check_* probe'ları ikiliyi ÇALIŞTIRMAZ, yalnız
+  # varlığını denetler ⇒ cross-ABI derlemesi güvenli. Makefile değişkenleri komut
+  # satırında verilir; tracer'ın statik bağını libtalloc ile sınırlar (CARE/libarchive
+  # ayrı hedeftir, burada yok).
   make -C "$SRC_DIR/src" proot "${MAKE_ARGS[@]}"
 
   BUILT="$SRC_DIR/src/proot"
