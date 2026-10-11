@@ -350,6 +350,45 @@ build_talloc() {
   printf '%s\n' "$obj"
 }
 
+# ── PT_TLS hizalama düzeltmesi (bionic/Android) ─────────────────────────────
+# Cihazda şu hata görüldü:
+#   libc: error: ".../lib/arm64/libproot.so": executable's TLS section is 8
+#         (skew 0), needs to be at least 64 for ARM64 private alignment
+#   Kabuk sonlandı — çıkış 127
+#
+# Neden: statik libc.a'nin ürettiği PT_TLS p_align değeri 8'dir; bionic linker
+# ANA ÇALIŞTIRILABİLİR dosyada aarch64 için en az 64 ister. Bu, NDK ile statik
+# derlenen her ikilide karşılaşılan bilinen bir sorundur (7-Zip, syncthing,
+# v2ray-plugin, rclone, foundry/forge aynı hatayı almıştır).
+#
+# Çözüm: 64 byte hizalanmış bir kukla __thread değişkeni bağlantıya eklenir.
+# Bu, .tdata/.tbss bölüm hizalamasını (ve dolayısıyla PT_TLS p_align'i) 64'e
+# çeker. AŞIRI hizalama güvenlidir: çalışma zamanı TLS bloğunu 64'e hizalı
+# adrese koyar, değişkenlerin içerideki ofsetleri değişmez (yalnızca blok
+# birkaç byte büyür). Yerelde doğrulandı: PT_TLS ALIGN=8 → 64 ve ikili
+# çalışmaya devam etti.
+TLS_ALIGN_C="$WORK_DIR/tls_align.c"
+cat > "$TLS_ALIGN_C" <<'EOF'
+/* Bionic (Android) ANA ÇALIŞTIRILABİLİR dosyada PT_TLS p_align >= 64 ister
+ * (aarch64). Statik libc.a yalnızca 8 üretir ve bionic linker
+ * "executable's TLS segment is underaligned" ile reddeder. Bu kukla değişken
+ * .tdata/.tbss hizalamasını 64'e çeker; aşırı hizalama güvenlidir.
+ * GPL-2.0 (termux/proot yamalarıyla aynı lisans). */
+__thread int xfolder_tls_align_pad __attribute__((aligned(64))) = 0;
+EOF
+
+# build_tls_align <triple> <workdir>  →  nesne dosyasının yolunu yazar
+build_tls_align() {
+  local triple="$1" work="$2"
+  local cc="$NDK_BIN/${triple}${NDK_API}-clang"
+  [ -x "$cc" ] || fail "NDK clang yok: $cc"
+  local obj="$work/tls-align"
+  mkdir -p "$obj"
+  "$cc" -O2 -fPIC -c "$TLS_ALIGN_C" -o "$obj/tls_align.o"
+  [ -s "$obj/tls_align.o" ] || fail "tls_align.o üretilemedi (triple=$triple)"
+  printf '%s\n' "$obj/tls_align.o"
+}
+
 # Ortak ELF doğrulayıcı (tracer + loader): ELF, class/endian, machine, boyut,
 # ve isteğe bağlı PT_INTERP yasağı (statik app-process ikilisi loader istemez).
 verify_elf() {
@@ -391,6 +430,47 @@ for i in range(phnum):
     p_type = int.from_bytes(data[offset : offset + 4], order)
     if p_type == 3 and forbid_interp:  # PT_INTERP
         raise SystemExit("statik değil: ELF PT_INTERP içeriyor")
+PY
+}
+
+# PT_TLS p_align denetimi. Bionic linker ANA ÇALIŞTIRILABİLİR dosyada
+# aarch64/x86_64 için en az 64, 32-bit ARM için en az 16 ister; aksi halde
+# çalışma anında "executable's TLS segment is underaligned" ile çöker
+# (çıkış 127). Fail-closed: hizalama yetersizse derleme düşer.
+verify_tls_align() {
+  python3 - "$@" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+expected_class = int(sys.argv[2])
+want = 64 if expected_class == 2 else 16
+data = path.read_bytes()
+order = "little" if data[5] == 1 else "big"
+i32 = lambda o: int.from_bytes(data[o : o + 4], order)
+i64 = lambda o: int.from_bytes(data[o : o + 8], order)
+if expected_class == 2:
+    phoff = i64(32)
+    phentsize = data[54] | (data[55] << 8)
+    phnum = data[56] | (data[57] << 8)
+else:
+    phoff = i32(28)
+    phentsize = data[42] | (data[43] << 8)
+    phnum = data[44] | (data[45] << 8)
+found = None
+for i in range(phnum):
+    off = phoff + i * phentsize
+    if i32(off) == 7:  # PT_TLS
+        found = i64(off + 48) if expected_class == 2 else i32(off + 28)
+        break
+if found is None:
+    raise SystemExit("PT_TLS bölümü yok (beklenmeyen)")
+if found < want:
+    raise SystemExit(
+        f"PT_TLS hizalaması yetersiz: {found} (bionic en az {want} ister) — "
+        "tls_align nesnesi bağlantıya eklenmemiş olabilir"
+    )
+sys.stderr.write(f"PT_TLS align={found} (en az {want}) tamam\n")
 PY
 }
 
@@ -447,6 +527,11 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
   TALLOC_CFLAGS="-I$TALLOC_SRC -I$TALLOC_DIR"
   TALLOC_LIBS="-L$TALLOC_DIR -ltalloc"
   echo "XVAULT_TERMUX_PROOT_STEP abi=$ABI step=talloc inc=$TALLOC_CFLAGS lib=$TALLOC_LIBS"
+
+  # ── PT_TLS hizalama düzeltmesi (bionic) ──────────────────────────────────
+  TLS_ALIGN_OBJ="$(build_tls_align "$TRACER_TRIPLE" "$WORK_DIR/build/$ABI")" \
+    || fail "tls_align derlenemedi ($ABI triple=$TRACER_TRIPLE)"
+  echo "XVAULT_TERMUX_PROOT_STEP abi=$ABI step=tls-align obj=$TLS_ALIGN_OBJ"
 
   # Upstream Makefile SWIG'ı otomatik algılayıp hedef derleyici altında host
   # Python başlıklarını içermeye çalışır; opsiyonel uzantıyı kapat. APK yalnızca
@@ -532,8 +617,12 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
   TRACER_LINK_USED=""
   for LINK_FLAGS in "${LINK_FLAG_SETS[@]}"; do
     echo "XVAULT_TERMUX_PROOT_STEP abi=$ABI step=tracer-link flags=$LINK_FLAGS"
+    # $TLS_ALIGN_OBJ: PT_TLS p_align'i 64'e çıkaran kukla TLS nesnesi (bionic).
+    # LINK kuralı `$(LD) -o $@ $^ $(LDFLAGS)` olduğundan LDFLAGS'a konan nesne
+    # bağlantıya dahil edilir; loader/loader ayrı LOADER_LDFLAGS kullandığı için
+    # etkilenmez.
     if ! make -C "$SRC_DIR/src" proot "${MAKE_ARGS[@]}" \
-        LDFLAGS="$LINK_FLAGS -Wl,-z,noexecstack $TALLOC_LIBS"; then
+        LDFLAGS="$LINK_FLAGS -Wl,-z,noexecstack $TALLOC_LIBS $TLS_ALIGN_OBJ"; then
       echo "build_termux_proot: tracer derlemesi başarısız abi=$ABI flags=$LINK_FLAGS" >&2
       continue
     fi
@@ -548,6 +637,7 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
   [ "$TRACER_LINKED" = 1 ] || fail \
     "PRoot tracer üretilemedi ($ABI): hiçbir bağlantı bayrağı geçerli statik ELF vermedi"
   echo "XVAULT_TERMUX_PROOT_STEP abi=$ABI step=tracer-linked flags=$TRACER_LINK_USED"
+  verify_tls_align "$BUILT" "$EXPECTED_CLASS"
 
   TRACER_OUT="$OUT_DIR/$ABI/libproot.so"
   mkdir -p "$(dirname "$TRACER_OUT")"
