@@ -361,20 +361,33 @@ build_talloc() {
 # derlenen her ikilide karşılaşılan bilinen bir sorundur (7-Zip, syncthing,
 # v2ray-plugin, rclone, foundry/forge aynı hatayı almıştır).
 #
-# Çözüm: 64 byte hizalanmış bir kukla __thread değişkeni bağlantıya eklenir.
-# Bu, .tdata/.tbss bölüm hizalamasını (ve dolayısıyla PT_TLS p_align'i) 64'e
-# çeker. AŞIRI hizalama güvenlidir: çalışma zamanı TLS bloğunu 64'e hizalı
-# adrese koyar, değişkenlerin içerideki ofsetleri değişmez (yalnızca blok
-# birkaç byte büyür). Yerelde doğrulandı: PT_TLS ALIGN=8 → 64 ve ikili
-# çalışmaya devam etti.
-TLS_ALIGN_C="$WORK_DIR/tls_align.c"
-cat > "$TLS_ALIGN_C" <<'EOF'
-/* Bionic (Android) ANA ÇALIŞTIRILABİLİR dosyada PT_TLS p_align >= 64 ister
- * (aarch64). Statik libc.a yalnızca 8 üretir ve bionic linker
- * "executable's TLS segment is underaligned" ile reddeder. Bu kukla değişken
- * .tdata/.tbss hizalamasını 64'e çeker; aşırı hizalama güvenlidir.
+# Çözüm: bağlantıya, DOĞRUDAN .tbss bölümüne 64-byte hizalı yer ayıran küçük
+# bir assembly nesnesi eklenir. Bu, .tdata/.tbss bölüm hizalamasını (ve
+# dolayısıyla PT_TLS p_align'i) 64'e çeker ve bağlayıcı p_vaddr'i de hizalı
+# yerleştirir — yani ELF tutarlı kalır. AŞIRI hizalama güvenlidir: çalışma
+# zamanı TLS bloğunu 64'e hizalı adrese koyar, değişkenlerin ofsetleri
+# değişmez (blok yalnızca birkaç byte büyür). Yerelde doğrulandı:
+# PT_TLS ALIGN=8 -> 64 ve proot --help çalışmaya devam etti.
+#
+# Neden C yerine ASSEMBLY: NDK clang Android hedefinde __thread değişkenlerini
+# EMULATED TLS'e (.emutls, normal veri bölümü) koyabilir (LLVM D64457 notu da
+# bunu doğrular). O durumda .tbss hizalaması hiç değişmez ve PT_TLS 8 kalarak
+# bionic tarafından reddedilir — aarch64 CI'da tam olarak bu gözlendi.
+# Assembly, derleyicinin TLS modeli seçiminden bağımsız olarak gerçek .tbss
+# bölümünü garanti eder.
+TLS_ALIGN_S="$WORK_DIR/tls_align.S"
+cat > "$TLS_ALIGN_S" <<'EOF'
+/* PT_TLS p_align >= 64 (bionic/aarch64) için .tbss bölümüne 64-byte hizalı
+ * yer ayır. Derleyicinin emulated TLS seçiminden bağımsızdır.
+ * NOT: .balign kullanılır — .align mimariye göre anlam değiştirir (x86'te
+ * byte, ARM/AArch64'te 2^N); .balign HER mimaride byte demektir.
  * GPL-2.0 (termux/proot yamalarıyla aynı lisans). */
-__thread int xfolder_tls_align_pad __attribute__((aligned(64))) = 0;
+    .section .tbss,"awT",@nobits
+    .balign 64
+    .globl xfolder_tls_align_pad
+xfolder_tls_align_pad:
+    .zero 4
+    .size xfolder_tls_align_pad, 4
 EOF
 
 # build_tls_align <triple> <workdir>  →  nesne dosyasının yolunu yazar
@@ -384,10 +397,17 @@ build_tls_align() {
   [ -x "$cc" ] || fail "NDK clang yok: $cc"
   local obj="$work/tls-align"
   mkdir -p "$obj"
-  "$cc" -O2 -fPIC -c "$TLS_ALIGN_C" -o "$obj/tls_align.o"
+  "$cc" -c "$TLS_ALIGN_S" -o "$obj/tls_align.o"
   [ -s "$obj/tls_align.o" ] || fail "tls_align.o üretilemedi (triple=$triple)"
   printf '%s\n' "$obj/tls_align.o"
 }
+
+# NOT: PT_TLS p_align'i POST-LINK YAMALAMAK DENENDİ ve GERİ ALINDI. Yalnızca
+# p_align'i 8'den 64'e çevirmek, p_vaddr'ı hizalı yapmadığı için TUTARSIZ bir
+# program başlığı üretir; yerelde test edildiğinde ikili SEGFAULT oldu
+# (proot --help çöktü). O yüzden hizalama yalnızca BAĞLANTI seviyesinde,
+# kukla TLS nesnesiyle çözülür — bağlayıcı p_vaddr/p_offset/p_align'i tutarlı
+# yerleştirir.
 
 # Ortak ELF doğrulayıcı (tracer + loader): ELF, class/endian, machine, boyut,
 # ve isteğe bağlı PT_INTERP yasağı (statik app-process ikilisi loader istemez).
@@ -637,6 +657,8 @@ for ABI in arm64-v8a armeabi-v7a x86_64; do
   [ "$TRACER_LINKED" = 1 ] || fail \
     "PRoot tracer üretilemedi ($ABI): hiçbir bağlantı bayrağı geçerli statik ELF vermedi"
   echo "XVAULT_TERMUX_PROOT_STEP abi=$ABI step=tracer-linked flags=$TRACER_LINK_USED"
+  # Fail-closed son kapı: PT_TLS hizalaması yetersizse derleme düşer. Böylece
+  # cihazda "çıkış 127" ile çökmek yerine CI'da yakalanır.
   verify_tls_align "$BUILT" "$EXPECTED_CLASS"
 
   TRACER_OUT="$OUT_DIR/$ABI/libproot.so"
