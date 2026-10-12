@@ -112,8 +112,12 @@ class VncSession @Inject constructor(
         val result = runCatching {
             withContext(Dispatchers.IO) {
                 check(config.isInstalled()) { "sandbox kurulu değil" }
-                _state.value = VncState.Preparing("depolar yapılandırılıyor")
-                writeGuestFile("/etc/apk/repositories", VncGuest.repositoriesFile())
+                // KÖK NEDEN: depo dalı rootfs'in GERÇEK sürümünden okunur.
+                // Sabit "v3.22" kullanılırsa ve rootfs başka bir sürümse
+                // apk indeksi eşleştiremez → "update başarısız (kod=1)".
+                val branch = VncGuest.alpineBranch(config.rootfsDir)
+                _state.value = VncState.Preparing("depolar yapılandırılıyor ($branch)")
+                writeGuestFile("/etc/apk/repositories", VncGuest.repositoriesFile(branch))
                 ensureResolvConf()
                 _state.value = VncState.Preparing("paket listesi güncelleniyor")
                 runGuestCommand(VncGuest.apkUpdateArgv(), APK_TIMEOUT_MS)
@@ -301,10 +305,20 @@ class VncSession @Inject constructor(
     }
 
     /** Guest'te tek komut çalıştırır (ağ kipi FULL); başarısız çıkış → hata. */
+    /**
+     * Konuk komutunu çalıştırır (TAM AĞ — kurulum indirme yapar).
+     *
+     * Başarısızlıkta konuk ekran metni de hataya eklenir: yalnızca
+     * "update başarısız (kod=1)" görmek sebebi gizliyordu (depo sürümü
+     * uyuşmazlığı mı, DNS mi, ağ mı?) ve teşhis imkânsız oluyordu.
+     */
     private suspend fun runGuestCommand(argv: List<String>, timeoutMs: Long) {
-        val session = PtySession(120, 40)
+        // Ekranı büyük tut: apk'ın hata çıktısı görünür kalsın.
+        val cols = 160
+        val rows = 100
+        val session = PtySession(cols, rows)
         val cmd = SandboxRuntime.command(config, argv, GuestNet.FULL)
-        check(session.open(cmd, 120, 40)) { "komut başlatılamadı: ${argv.last()}" }
+        check(session.open(cmd, cols, rows)) { "komut başlatılamadı: ${argv.last()}" }
         try {
             val st = withTimeout(timeoutMs) {
                 session.status.first {
@@ -314,11 +328,30 @@ class VncSession @Inject constructor(
             val ok = st is PtySession.Status.Exited && st.code == 0 && !st.bySignal
             if (!ok) {
                 val code = (st as? PtySession.Status.Exited)?.code
-                throw IOException("${argv.last()} başarısız (kod=${code ?: "?"})")
+                val out = guestScreenText(session)
+                throw IOException(
+                    buildString {
+                        append("${argv.last()} başarısız (kod=${code ?: "?"})")
+                        if (out.isNotBlank()) {
+                            append("\n--- konuk çıktısı ---\n")
+                            append(out)
+                        }
+                    },
+                )
             }
         } finally {
             runCatching { session.close() }
         }
+    }
+
+    /** Oturumun ekran metni (teşhis için; yalnızca görünür bölge). */
+    private fun guestScreenText(session: PtySession): String {
+        val f = session.frame.value ?: return ""
+        return f.rows
+            .map { spans -> spans.joinToString("") { it.text }.trimEnd() }
+            .dropLastWhile { it.isBlank() }
+            .joinToString("\n")
+            .trim()
     }
 
     private fun writeGuestFile(guestPath: String, content: String) {

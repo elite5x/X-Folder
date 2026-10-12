@@ -4,13 +4,18 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /**
  * Guest VNC sözleşmesi: Xvnc argv'si (yalnız UNIX soketi, TCP kapalı),
  * depo dosyası (community deposu şart) ve soket yolu UNIX sınırı.
  */
 class VncGuestTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
 
     @Test
     fun xvncArgvYalnizUnixSoketiVeTcpKapali() {
@@ -63,5 +68,37 @@ class VncGuestTest {
     fun guestSoketiTmpAltinda() {
         assertTrue(VncGuest.GUEST_SOCKET.startsWith(VncGuest.GUEST_SOCKET_DIR + "/"))
         assertTrue(VncGuest.GUEST_SOCKET_DIR.startsWith("/tmp/"))
+    }
+
+    // ── KÖK NEDEN regresyonu: depo dalı rootfs sürümünden okunmalı ──
+    // Sabit "v3.22" kullanıldığında rootfs başka bir Alpine sürümüyse
+    // apk indeksini eşleştiremez → "update başarısız (kod=1)" → Xvnc
+    // kurulamaz → VNC hiç açılmaz.
+    @Test
+    fun alpineBranchRootfsSurumundenOkunur() {
+        val root = tmp.newFolder("rootfs")
+        File(root, "etc").mkdirs()
+        File(root, "etc/alpine-release").writeText("3.19.1\n")
+        assertEquals("v3.19", VncGuest.alpineBranch(root))
+    }
+
+    @Test
+    fun alpineBranchRcSonEkiniVeEksikDosyayiTolerEder() {
+        val root = tmp.newFolder("rootfs2")
+        File(root, "etc").mkdirs()
+        File(root, "etc/alpine-release").writeText("3.20.2-r0\n")
+        assertEquals("v3.20", VncGuest.alpineBranch(root))
+
+        // Dosya hiç yok → sabite düşer; çökmez.
+        val bos = tmp.newFolder("rootfs3")
+        assertEquals(VncGuest.ALPINE_BRANCH, VncGuest.alpineBranch(bos))
+    }
+
+    @Test
+    fun repositoriesFileDalIcerirVeCommunitySart() {
+        val r = VncGuest.repositoriesFile("v3.19")
+        assertTrue(r.contains("/v3.19/main"))
+        // tigervnc community deposundadır — main tek başına yetmez.
+        assertTrue(r.contains("/v3.19/community"))
     }
 }

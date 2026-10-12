@@ -33,6 +33,9 @@ object VncGuest {
     const val ALPINE_BRANCH: String = "v3.22"
     const val ALPINE_MIRROR: String = "https://dl-cdn.alpinelinux.org/alpine"
 
+    /** `/etc/alpine-release` içeriğinden "3.19.1" gibi sürümü yakalar. */
+    private val ALPINE_VERSION_RE = Regex("""^(\d+)\.(\d+)""")
+
     /** Masaüstü için kurulacak paketler (bağımlılıklar apk tarafından çözülür). */
     val PACKAGES: List<String> = listOf("tigervnc")
 
@@ -50,6 +53,23 @@ object VncGuest {
      */
     fun repositoriesFile(branch: String = ALPINE_BRANCH): String =
         "$ALPINE_MIRROR/$branch/main\n$ALPINE_MIRROR/$branch/community\n"
+
+    /**
+     * Rootfs'in GERÇEK Alpine sürümünü okur (örn. "3.19.1" → "v3.19").
+     *
+     * KÖK NEDEN (cihazda gözlendi): `apk update` sabit [ALPINE_BRANCH] ile
+     * "kod=1" çıkıyordu. Rootfs minirootfs'in sürümü depoda yazan sürümden
+     * farklıysa apk indeks imzalarını/sürümünü eşleştiremez ve HİÇBİR paket
+     * kurulamaz — tigervnc de kuramayınca Xvnc bulunamaz, VNC açılmaz.
+     * Dosya yoksa/okunamazsa [ALPINE_BRANCH]'e düşer.
+     */
+    fun alpineBranch(rootfsDir: File): String {
+        val f = GuestPath.resolve(rootfsDir, "/etc/alpine-release") ?: return ALPINE_BRANCH
+        val raw = runCatching { f.readText(Charsets.UTF_8).trim() }.getOrNull()
+            ?: return ALPINE_BRANCH
+        val m = ALPINE_VERSION_RE.find(raw) ?: return ALPINE_BRANCH
+        return "v${m.groupValues[1]}.${m.groupValues[2]}"
+    }
 
     /**
      * Xvnc argv'si (kabuksuz). Tüm seçenekler TigerVNC `Xvnc` tarafından tanınır:
