@@ -67,6 +67,16 @@ class TerminalViewModel @Inject constructor(
     /** Sanallaştırma motoru durumu (UI rozeti). */
     val virtState: StateFlow<HybridVirtualizationEngine.State> = virtEngine.state
 
+    /**
+     * Ağlı geliştirici kabuğu (XV_SECCOMP_NET=1).
+     *
+     * DURUM GÖRÜNÜR OLSUN DİYE AYRICA YAYINLANIR: kullanıcı "internete
+     * çıkamıyorum" dediğinde ağın kapalı mı yoksa DNS/ağ mı bozuk olduğu
+     * ayırt edilemiyordu — hiçbir yerde gösterilmiyordu. Değişiklik
+     * YALNIZ yeni oturuma düşer (çalışan oturumun izinleri değiştirilemez).
+     */
+    val netEnabled: StateFlow<Boolean> = terminalPrefs.devNetShell
+
     private val session = MutableStateFlow<PtySession?>(null)
 
     val frame: StateFlow<VtFrame?> = session
@@ -375,4 +385,13 @@ class TerminalViewModel @Inject constructor(
             netShell = terminalPrefs.devNetShell.value,
             traceSyscalls = traceSyscalls,
         )
+
+    /**
+     * Ağı açar/kapatır. Etkisi YALNIZ YENİ oturuma düşer; çalışan oturumun
+     * seccomp filtresi değiştirilemez (kernel kısıtı). Bu yüzden rozet
+     * "yeni oturum" notu taşır.
+     */
+    fun setNetEnabled(enabled: Boolean) {
+        terminalPrefs.setDevNetShell(enabled)
+    }
 }

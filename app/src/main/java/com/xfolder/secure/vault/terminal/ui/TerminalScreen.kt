@@ -76,6 +76,7 @@ fun TerminalScreen(
     val fault by vm.fault.collectAsStateWithLifecycle()
     val install by vm.installState.collectAsStateWithLifecycle()
     val virt by vm.virtState.collectAsStateWithLifecycle()
+    val netEnabled by vm.netEnabled.collectAsStateWithLifecycle()
 
     var ctrl by remember { mutableStateOf(false) }
     var alt by remember { mutableStateOf(false) }
@@ -109,6 +110,21 @@ fun TerminalScreen(
             // Sanallaştırma motoru rozeti (pKVM pVM ↔ PRoot fallback).
             EngineBadge(virt)
             StatusIndicator(status)
+            // Ağ rozeti: KULLANICI DURUMU GÖREBİLSİN. Aksi halde "internete
+            // çıkamıyorum" şikâyeti sebepsiz kalıyor — ağ kapalı mı, DNS mi
+            // bozuk, ayırt edilemiyordu. Değişiklik yeni oturuma düşer.
+            Text(
+                text = if (netEnabled) "ağ: AÇIK" else "ağ: KAPALI",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (netEnabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
+            )
+            TextButton(onClick = { vm.setNetEnabled(!netEnabled) }) {
+                Text(if (netEnabled) "Ağı kapat" else "Ağı aç")
+            }
             if (onOpenIsolatedArea != null) {
                 TextButton(onClick = onOpenIsolatedArea) { Text("İzole Alan") }
             }
