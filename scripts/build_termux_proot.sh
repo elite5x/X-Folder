@@ -1046,6 +1046,57 @@ for n in range(1, 7):
 sys.stderr.write("build_termux_proot: execve adım tanı yaması doğrulandi (6/6)\n")
 PY
 
+# ── tanı iletilerini KALDIR (kullanıcı "abuk subuk çıktı" şikâyeti) ────────
+# XF: iletileri YALNIZCA ARM64 TBI/MTE kök-neden araştırması için eklenmişti.
+# Kök neden bulunup cihazda doğrulandı (kabuk açılıyor); artık HER komutta
+# birkaç satır gereksiz çıktı üretiyorlardı.
+#   DAVRANIŞ DÜZELTMELERİNE DOKUNULMAZ: xf_untag (TBI/MTE), read_string
+#   dürüst errno, prctl(PR_SET_DUMPABLE,1), statx, PT_TLS, x32-SIGSYS.
+python3 "$ROOT_DIR/scripts/strip_proot_diagnostics.py" "$BASE_SOURCE/src"
+
+# doğrulama: kullanıcıya görünen hiçbir XF: iletisi kalmadı (yorumlar hariç)
+python3 - "$BASE_SOURCE/src" <<'PY'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+bad = []
+for p in root.rglob('*'):
+    if p.suffix not in ('.c', '.h'):
+        continue
+    for i, line in enumerate(p.read_text(errors='surrogateescape').split('\n'), 1):
+        s = line.strip()
+        if s.startswith(('*', '/*', '//')):
+            continue
+        if 'XF:' in line:
+            bad.append('%s:%d' % (p, i))
+if bad:
+    raise SystemExit('XF: tanı iletisi hâlâ var: %s' % ', '.join(bad[:5]))
+sys.stderr.write('build_termux_proot: XF: tanı iletileri temizlendi\n')
+PY
+
+# doğrulama: davranış düzeltmeleri SAĞLAM (temizleyici yanlışlıkla silmemiş olmalı)
+python3 - "$BASE_SOURCE/src" <<'PY'
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+mem = (src / 'tracee' / 'mem.c').read_text()
+if 'xf_untag(' not in mem:
+    raise SystemExit('mem.c: xf_untag kayboldu (TBI/MTE düzeltmesi bozuldu)')
+if '0x00FFFFFFFFFFFFFF' not in mem:
+    raise SystemExit('mem.c: TBI/MTE maskesi kayboldu')
+if 'return -errno' not in mem:
+    raise SystemExit('mem.c: dürüst errno kayboldu')
+if 'xf_report_peek_fail' in mem or 'xf_uid_of' in (src / 'execve' / 'enter.c').read_text():
+    raise SystemExit('boşalan tanı yardımcıları hâlâ duruyor')
+ev = (src / 'tracee' / 'event.c').read_text()
+if 'PR_SET_DUMPABLE' not in ev:
+    raise SystemExit('event.c: dumpable düzeltmesi kayboldu')
+sys.stderr.write('build_termux_proot: davranış düzeltmeleri sağlam '
+                 '(xf_untag / errno / dumpable)\n')
+PY
+
 # ── NDK çözümle (yalnızca loader için) ──────────────────────────────────────
 resolve_ndk() {
   local cand sdk lp
