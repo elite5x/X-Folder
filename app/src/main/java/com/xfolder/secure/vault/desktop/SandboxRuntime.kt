@@ -1,6 +1,5 @@
 package com.xfolder.secure.vault.desktop
 
-import com.xfolder.secure.BuildConfig
 import com.xfolder.secure.vault.virt.GuestPath
 import com.xfolder.secure.vault.virt.RootfsStatus
 import java.io.File
@@ -204,11 +203,11 @@ object SandboxRuntime {
         } else {
             listOf(shellPath, "-l")
         }
-        val verboseLevel = when {
-            traceSyscalls -> PROOT_SYSCALL_TRACE_VERBOSE_LEVEL
-            BuildConfig.DEBUG -> 1 // Debug APK'da yalnız PRoot yaşam döngüsü izi.
-            else -> null
-        }
+        // Ayrıntı seviyesi YALNIZCA kullanıcı açıkça isterse (Sistem Durumu →
+        // "PRoot syscall tanılaması"). BuildConfig.DEBUG ile otomatik açmak
+        // cihazda her komutta onlarca "proot info: vpid … exited" satırı
+        // basıyordu — kullanıcı buna "abuk subuk çıktı" dedi.
+        val verboseLevel = if (traceSyscalls) PROOT_SYSCALL_TRACE_VERBOSE_LEVEL else null
         return command(
             config,
             shell,

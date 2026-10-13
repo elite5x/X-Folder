@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicTextField
@@ -91,6 +92,13 @@ fun TerminalScreen(
     Column(
         Modifier
             .fillMaxSize()
+            // KLAVYE ÜSTÜNE BİNME FIX: targetSdk 36 (Android 15+) ile
+            // edge-to-edge ZORUNLU hâle geldi; `adjustResize` IME için
+            // yok sayılıyor ve klavye uygulamayı kapatlıyor. Column IME
+            // boşluğunu kendi tüketmeli — böylece Canvas küçülür,
+            // TerminalGrid onResize tetikler, VT daha az satıra iner ve
+            // imleç satırı (istem) görünür kalır.
+            .imePadding()
             .background(Color(VtTheme.DEFAULT_BG)),
     ) {
         // Başlık şeridi.
