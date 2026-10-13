@@ -1,6 +1,7 @@
 package com.xfolder.secure.vault.vnc
 
 import com.xfolder.secure.vault.desktop.SandboxConfig
+import com.xfolder.secure.vault.virt.GuestDistro
 import com.xfolder.secure.vault.virt.GuestPath
 import java.io.File
 
@@ -36,7 +37,10 @@ object VncGuest {
     /** `/etc/alpine-release` içeriğinden "3.19.1" gibi sürümü yakalar. */
     private val ALPINE_VERSION_RE = Regex("""^(\d+)\.(\d+)""")
 
-    /** Masaüstü için kurulacak paketler (bağımlılıklar apk tarafından çözülür). */
+    /**
+     * Masaüstü için kurulacak paketler (geriye dönük uyumluluk).
+     * Yeni kod [desktopPackages] kullanmalı: paket adları dağıtıma göre değişir.
+     */
     val PACKAGES: List<String> = listOf("tigervnc")
 
     /** Varsayılan geometri ve sınırlar (istemci boyutu ile kırpılır). */
@@ -101,8 +105,62 @@ object VncGuest {
         hostSocket.absolutePath.toByteArray(Charsets.UTF_8).size <= MAX_SOCKET_PATH_BYTES
 
     /** Paket kurulum komutu (ağ GEREKİR; yalnız açık kullanıcı eyleminde). */
-    fun apkUpdateArgv(): List<String> = listOf("/sbin/apk", "update")
+    /**
+     * Paket listesi güncelleme komutu — DAĞITIMA GÖRE.
+     *
+     * Eskiden sabit `/sbin/apk update` vardı; Kali/Debian rootfs'inde bu
+     * komut * olmadığı için masaüstü kurulumu "update başarısız" ile
+     * düşüyordu. Yani "Desktop UI Alpine'a mı bağlı?" sorusunun yanıtı
+     * EVET'ti — bu fonksiyon o sabitliği kaldırır.
+     */
+    fun updateArgv(distro: GuestDistro): List<String> = when {
+        distro.usesApk -> listOf("/sbin/apk", "update")
+        // apt-get daha kararlı (apt'un CLI çıktısı sürümler arası değişir).
+        distro.usesApt -> listOf("apt-get", "update")
+        else -> listOf(
+            "/bin/sh", "-c",
+            "echo 'bilinmeyen paket yöneticisi' >&2; exit 1",
+        )
+    }
 
-    fun apkAddArgv(): List<String> =
-        listOf("/sbin/apk", "add", "--no-cache") + PACKAGES
+    /**
+     * Masaüstü paketlerini kurma komutu — DAĞITIMA GÖRE.
+     *
+     * Paket adları da dağıtımdan dağıtıma değişir: Alpine'de `tigervnc`,
+     * Debian/Kali'de `tigervnc-standalone-server`.
+     */
+    fun addArgv(distro: GuestDistro): List<String> = when {
+        distro.usesApk ->
+            listOf("/sbin/apk", "add", "--no-cache") + desktopPackages(distro)
+        distro.usesApt ->
+            listOf("apt-get", "install", "-y", "--no-install-recommends") +
+                desktopPackages(distro)
+        else -> listOf(
+            "/bin/sh", "-c",
+            "echo 'bilinmeyen paket yöneticisi' >&2; exit 1",
+        )
+    }
+
+    /** Dağıtımın Xvnc sağlayan paket adları (bağımlılıklar yönetici çözer). */
+    fun desktopPackages(distro: GuestDistro): List<String> = when (distro) {
+        GuestDistro.ALPINE -> listOf("tigervnc")
+        GuestDistro.DEBIAN, GuestDistro.KALI, GuestDistro.UBUNTU ->
+            listOf("tigervnc-standalone-server", "dbus-x11")
+        GuestDistro.UNKNOWN -> emptyList()
+    }
+
+    /**
+     * Debian türevi için `/etc/apt/sources.list` içeriği (yalnızca boşsa yazılır).
+     *
+     * Kali kendi aynasını kullanır; Debian/Ubuntu resmi ana+güvenlik dalı.
+     */
+    fun debianSources(distro: GuestDistro): String = when (distro) {
+        GuestDistro.KALI ->
+            "deb http://http.kali.org/kali kali-rolling main contrib non-free non-free-firmware\n"
+        GuestDistro.UBUNTU ->
+            "deb http://archive.ubuntu.com/ubuntu noble main universe\n" +
+                "deb http://security.ubuntu.com/ubuntu noble-security main universe\n"
+        else ->
+            "deb http://deb.debian.org/debian stable main contrib non-free non-free-firmware\n"
+    }
 }

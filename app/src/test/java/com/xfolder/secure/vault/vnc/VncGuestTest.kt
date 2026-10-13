@@ -1,5 +1,6 @@
 package com.xfolder.secure.vault.vnc
 
+import com.xfolder.secure.vault.virt.GuestDistro
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,7 +55,10 @@ class VncGuestTest {
     @Test
     fun paketListesiTigervncIcerir() {
         assertEquals(listOf("tigervnc"), VncGuest.PACKAGES)
-        assertEquals(listOf("/sbin/apk", "add", "--no-cache", "tigervnc"), VncGuest.apkAddArgv())
+        assertEquals(
+            listOf("/sbin/apk", "add", "--no-cache", "tigervnc"),
+            VncGuest.addArgv(GuestDistro.ALPINE),
+        )
     }
 
     @Test

@@ -7,6 +7,7 @@ import com.xfolder.secure.vault.desktop.GuestNet
 import com.xfolder.secure.vault.desktop.SandboxConfig
 import com.xfolder.secure.vault.desktop.SandboxRuntime
 import com.xfolder.secure.vault.terminal.PtySession
+import com.xfolder.secure.vault.virt.GuestDistro
 import com.xfolder.secure.vault.virt.GuestPath
 import java.io.File
 import java.io.IOException
@@ -112,17 +113,28 @@ class VncSession @Inject constructor(
         val result = runCatching {
             withContext(Dispatchers.IO) {
                 check(config.isInstalled()) { "sandbox kurulu değil" }
-                // KÖK NEDEN: depo dalı rootfs'in GERÇEK sürümünden okunur.
+                // KÖK NEDEN 1: depo dalı rootfs'in GERÇEK sürümünden okunur.
                 // Sabit "v3.22" kullanılırsa ve rootfs başka bir sürümse
                 // apk indeksi eşleştiremez → "update başarısız (kod=1)".
-                val branch = VncGuest.alpineBranch(config.rootfsDir)
-                _state.value = VncState.Preparing("depolar yapılandırılıyor ($branch)")
-                writeGuestFile("/etc/apk/repositories", VncGuest.repositoriesFile(branch))
-                ensureResolvConf()
+                // KÖK NEDEN 2: paket yöneticisi DAĞITIMA GÖRE seçilir. Eskiden
+                // sabit `/sbin/apk` vardı; Kali/Debian içinde bu komut yoktur.
+                val distro = GuestDistro.detect(config.rootfsDir)
+                if (!distro.isSupported) {
+                    throw IOException(
+                        "konuk dağıtımı tanınamadı; masaüstü kurulumu apk/apt gerektirir",
+                    )
+                }
+                _state.value = VncState.Preparing(
+                    "depolar yapılandırılıyor (${distro.label})",
+                )
+                configureRepositories(distro)
+                ensureResolvConf(distro)
                 _state.value = VncState.Preparing("paket listesi güncelleniyor")
-                runGuestCommand(VncGuest.apkUpdateArgv(), APK_TIMEOUT_MS)
-                _state.value = VncState.Preparing("masaüstü paketleri kuruluyor (tigervnc)")
-                runGuestCommand(VncGuest.apkAddArgv(), APK_TIMEOUT_MS)
+                runGuestCommand(VncGuest.updateArgv(distro), APK_TIMEOUT_MS)
+                _state.value = VncState.Preparing(
+                    "masaüstü paketleri kuruluyor (${distro.label})",
+                )
+                runGuestCommand(VncGuest.addArgv(distro), APK_TIMEOUT_MS)
                 check(desktopInstalled()) { "kurulumdan sonra Xvnc bulunamadı" }
             }
         }
@@ -362,10 +374,40 @@ class VncSession @Inject constructor(
     }
 
     /** DNS yoksa genel çözümleyicileri yazar (apk ağ erişimi için). */
-    private fun ensureResolvConf() {
+    private fun ensureResolvConf(distro: GuestDistro) {
         val f = GuestPath.resolve(config.rootfsDir, "/etc/resolv.conf") ?: return
         if (!f.isFile || f.length() == 0L) {
             writeGuestFile("/etc/resolv.conf", "$DNS_PRIMARY\n$DNS_SECONDARY\n")
         }
     }
+    /**
+     * Dağıtımın depo dosyasını yazar.
+     *
+     * Alpine: `/etc/apk/repositories` — rootfs sürümüyle AYNI dal (sabit dal
+     *          kullanmak apk indeks uyuşmazlığına yol açıyordu).
+     * Debian/Kali/Ubuntu: `/etc/apt/sources.list` varsayılanı genelde
+     *          yeterlidir; yalnızca boşsa resmi ayna yazılır.
+     */
+    private fun configureRepositories(distro: GuestDistro) {
+        when (distro) {
+            GuestDistro.ALPINE -> {
+                val branch = VncGuest.alpineBranch(config.rootfsDir)
+                writeGuestFile(
+                    "/etc/apk/repositories",
+                    VncGuest.repositoriesFile(branch),
+                )
+            }
+            GuestDistro.DEBIAN, GuestDistro.KALI, GuestDistro.UBUNTU -> {
+                val f = GuestPath.resolve(config.rootfsDir, "/etc/apt/sources.list")
+                if (f != null && (!f.isFile || f.length() == 0L)) {
+                    writeGuestFile(
+                        "/etc/apt/sources.list",
+                        VncGuest.debianSources(distro),
+                    )
+                }
+            }
+            GuestDistro.UNKNOWN -> Unit
+        }
+    }
+
 }
