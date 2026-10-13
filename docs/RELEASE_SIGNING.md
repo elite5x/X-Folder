@@ -29,9 +29,11 @@
     Secrets'a `XV_OTA_SEED_HEX` olarak girin; yerel kopyayı güvenli bir yedekte tutun.
   - `keys/ota_release_anchor.h` yalnız ORTAK anahtarı içerir; commit edilir.
     Anchor yoksa yayın derlemesi `FATAL_ERROR` ile durur.
-  - ✅ **BU ADIM TAMAMLANDI (2026-10-13):** anahtar üretildi,
-    `keys/ota_release_anchor.h` commit edildi, seed `ota-seed.hex` olarak
-    bekliyor. Komutu YENİDEN çalıştırmayın (§4.1).
+  - 🔑 **BU ADIM SİZİN:** anahtarı kendi makinenizde üretin.
+    `--seed-out` dosyasının içeriğini (64 hex) GitHub Secret'ına
+    `XV_OTA_SEED_HEX` olarak girin; **ortak anahtar başlığını**
+    (`--header-out` çıktısı) iletilin — o repoya commit edilir.
+    Özel anahtar ne repoya ne de sohbete girer.
 - **Keystore:** §1 ile üretin, sonra `base64 -w0 xfolder-release.jks` çıktısını
   `XV_RELEASE_KEYSTORE_B64` olarak ekleyin.
 - **CI kapıları (sırayla):** sürüm/etiket; seed ↔ anchor eşleşmesi; sertifika SPKI
@@ -90,12 +92,10 @@ apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
 | Variable | `RELEASE_KEY_ALIAS` | `xfolder` |
 | Variable | `XV_SIGNER_SPKI_SHA256` | sertifika SPKI-SHA256 pini (ilk yayında boş bırakılabilir) |
 
-> **OTA seed'i zaten üretildi.** `app/src/main/cpp/keys/ota_release_anchor.h`
-> (yalnızca ORTAK anahtar) repoya commit edilmiştir; seed `ota-seed.hex`
-> (depo kökü, **.gitignore'da**) olarak durur. **`keygen`'i YENİDEN
-> ÇALIŞTIRMAYIN** — farklı bir anahtar üretirsiniz ve `check-anchor` kapısı
-> yayını reddeder. Yapmanız gereken tek şey `ota-seed.hex` içindeki 64 hex
-> karakteri `XV_OTA_SEED_HEX` secret'ına koymak ve yerel dosyayı silmek.
+> **OTA anahtarını siz üretiyorsunuz.** `keys/ota_release_anchor.h`
+> (yalnızca ORTAK anahtar) sizin makinenizdeki `keygen` çıktısından commit
+> edilir; özel seed doğrudan GitHub Secret'a gider, repoya HİÇ girmez.
+> Anchor dosyası olmadan yayın derlemesi `FATAL_ERROR` ile durur.
 
 Kod tarafı hiçbir değişiklik istemez: `signingProp()` önce
 `keystore.properties`, sonra ortam değişkenlerine bakar; ikisi de yoksa
@@ -107,13 +107,14 @@ debug anahtarına düşer (test/CI kurulabilirliği korunur).
 
 1. **Settings → Environments → New environment** → ad: `release` → oluştur.
 2. **Settings → Secrets and variables → Actions → Secrets** sekmesine 4 secret ekle
-   (yukarıdaki tablo). `XV_OTA_SEED_HEX` = depo kökündeki `ota-seed.hex`
-   dosyasının içindeki 64 hex karakter.
+   (yukarıdaki tablo). `XV_OTA_SEED_HEX` = kendi makinenizdeki seed dosyasının
+   içindeki 64 hex karakter (depoya koymayın).
 3. Aynı ekranda **Variables** sekmesine 2 değişken ekle: `RELEASE_KEY_ALIAS`
    (`xfolder`) ve `XV_SIGNER_SPKI_SHA256` (ilk yayında BOŞ bırakılabilir — iş
    akışı doğru pini hata mesajında yazar; onu Variables'a yapıştırın ve iş
    akışını yeniden çalıştırın).
-4. `ota-seed.hex` dosyasını silin (görevini tamamladı).
+4. Yerel seed dosyasını güvenli bir yedeğe alın (kaybedilirse yeni anahtar
+   gerekir); depo içinde bırakmayın.
 
 ### 4.2 İlk yayın (bir kez)
 
