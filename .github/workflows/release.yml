@@ -18,6 +18,9 @@ jobs:
     environment: release
     permissions:
       contents: write          # YALNIZCA bu job; diğer job'lar salt okunur.
+      # "release" environment'ı henüz oluşturulmadıysa ilk çalıştırmada
+      # otomatik oluşsun (aksi hâlde "Environment not found" ile durur).
+      deployments: write
     env:
       RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
       RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}

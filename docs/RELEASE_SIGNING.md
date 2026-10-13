@@ -20,7 +20,7 @@
 - **Üretim OTA anahtarı (tek sefer, kendi makinenizde):**
 
   ```bash
-  python3 scripts/ota_tool.py keygen --key-id release-2026-01 \
+  python3 scripts/ota_tool.py keygen --key-id xfolder-ota-release-2026-10 \
     --seed-out ~/xfolder-ota-seed.hex \
     --header-out app/src/main/cpp/keys/ota_release_anchor.h
   ```
@@ -29,6 +29,9 @@
     Secrets'a `XV_OTA_SEED_HEX` olarak girin; yerel kopyayı güvenli bir yedekte tutun.
   - `keys/ota_release_anchor.h` yalnız ORTAK anahtarı içerir; commit edilir.
     Anchor yoksa yayın derlemesi `FATAL_ERROR` ile durur.
+  - ✅ **BU ADIM TAMAMLANDI (2026-10-13):** anahtar üretildi,
+    `keys/ota_release_anchor.h` commit edildi, seed `ota-seed.hex` olarak
+    bekliyor. Komutu YENİDEN çalıştırmayın (§4.1).
 - **Keystore:** §1 ile üretin, sonra `base64 -w0 xfolder-release.jks` çıktısını
   `XV_RELEASE_KEYSTORE_B64` olarak ekleyin.
 - **CI kapıları (sırayla):** sürüm/etiket; seed ↔ anchor eşleşmesi; sertifika SPKI
@@ -78,16 +81,63 @@ apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
 
 ## 3) CI'ya bağla (GitHub → Settings → Secrets and variables → Actions)
 
-| Secret | Değer |
-|---|---|
-| `RELEASE_STORE_FILE` | base64(.jks) — workflow'da `echo "$KEY_B64" \| base64 -d > release.jks` |
-| `RELEASE_STORE_PASSWORD` | şifre |
-| `RELEASE_KEY_ALIAS` | `xfolder` |
-| `RELEASE_KEY_PASSWORD` | şifre |
+| Tür | Ad | Değer |
+|---|---|---|
+| Secret | `XV_RELEASE_KEYSTORE_B64` | `base64 -w0 xfolder-release.jks` çıktısı |
+| Secret | `RELEASE_STORE_PASSWORD` | keystore şifresi |
+| Secret | `RELEASE_KEY_PASSWORD` | anahtar şifresi |
+| Secret | `XV_OTA_SEED_HEX` | OTA Ed25519 seed'i (64 hex) |
+| Variable | `RELEASE_KEY_ALIAS` | `xfolder` |
+| Variable | `XV_SIGNER_SPKI_SHA256` | sertifika SPKI-SHA256 pini (ilk yayında boş bırakılabilir) |
+
+> **OTA seed'i zaten üretildi.** `app/src/main/cpp/keys/ota_release_anchor.h`
+> (yalnızca ORTAK anahtar) repoya commit edilmiştir; seed `ota-seed.hex`
+> (depo kökü, **.gitignore'da**) olarak durur. **`keygen`'i YENİDEN
+> ÇALIŞTIRMAYIN** — farklı bir anahtar üretirsiniz ve `check-anchor` kapısı
+> yayını reddeder. Yapmanız gereken tek şey `ota-seed.hex` içindeki 64 hex
+> karakteri `XV_OTA_SEED_HEX` secret'ına koymak ve yerel dosyayı silmek.
 
 Kod tarafı hiçbir değişiklik istemez: `signingProp()` önce
 `keystore.properties`, sonra ortam değişkenlerine bakar; ikisi de yoksa
 debug anahtarına düşer (test/CI kurulabilirliği korunur).
+
+## 4) İlk yayın ve OTA güncellemesi (çalışma akışı)
+
+### 4.1 Tek seferlik GitHub kurulumu (~5 dakika)
+
+1. **Settings → Environments → New environment** → ad: `release` → oluştur.
+2. **Settings → Secrets and variables → Actions → Secrets** sekmesine 4 secret ekle
+   (yukarıdaki tablo). `XV_OTA_SEED_HEX` = depo kökündeki `ota-seed.hex`
+   dosyasının içindeki 64 hex karakter.
+3. Aynı ekranda **Variables** sekmesine 2 değişken ekle: `RELEASE_KEY_ALIAS`
+   (`xfolder`) ve `XV_SIGNER_SPKI_SHA256` (ilk yayında BOŞ bırakılabilir — iş
+   akışı doğru pini hata mesajında yazar; onu Variables'a yapıştırın ve iş
+   akışını yeniden çalıştırın).
+4. `ota-seed.hex` dosyasını silin (görevini tamamladı).
+
+### 4.2 İlk yayın (bir kez)
+
+```bash
+git tag v1.1.0 && git push origin v1.1.0
+```
+
+`release.yml` çalışır: testler → seed↔anchor eşleşmesi → imzalı APK →
+`index.json` + `index.sig` → GitHub Release. APK'yı **telefona bir kez**
+kurun (önce debug sürümü kaldırın — imza farkı vardır).
+
+### 4.3 Sonraki her güncelleme (OTA — kur/kaldır YOK)
+
+1. `app/build.gradle.kts` içinde sürümü bir adım büyüt
+   (`1.1.0` → `1.1.1`; versionCode `10100` → `10101`). **Monoton artmak
+   zorunda** — OTA anti-rollback buna dayanır.
+2. `git tag v1.1.1 && git push origin v1.1.1`
+3. Telefonda: **Sistem Durumu → Güncellemeleri Denetle → Uygula**.
+   APK indirilir, SHA-256 doğrulanır ve sistem onay ekranı açılır.
+
+> `releases/latest/download/index.json` adresi sabittir
+> (`BuildConfig.OTA_INDEX_URL`); kullanıcı URL giremez. Debug derlemelerde
+> OTA doğrulaması test anchor'ıyla, release derlemelerde üretim anchor'ıyla
+> çalışır — OTA güncellemesi almak için cihazda **release** APK kurulu olmalıdır.
 
 ## Notlar
 

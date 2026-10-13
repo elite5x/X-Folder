@@ -28,3 +28,11 @@ app/src/main/jniLibs/*/libproot.so
 
 # Derlenen PRoot yükleyicisi (buildProotLoader; vendor kaynağından üretilir).
 app/src/main/jniLibs/*/libproot-loader.so
+
+# ── OTA özel imza seed'i (ASLA commit edilmez) ─────────────────────────
+# Üretim Ed25519 seed'i yalnızca GitHub Actions Secret "XV_OTA_SEED_HEX"
+# olarak taşınır. Yerel kopya (ota-seed.hex) SADECE kullanıcının okuması
+# içindir; GitHub'a eklendikten sonra silinmelidir.
+ota-seed.hex
+*.seed.hex
+secrets/
