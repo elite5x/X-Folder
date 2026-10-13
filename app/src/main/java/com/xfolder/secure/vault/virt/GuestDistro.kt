@@ -66,16 +66,31 @@ enum class GuestDistro(
             val osRelease = GuestPath.resolve(rootfsDir, "/etc/os-release")
             if (osRelease != null && osRelease.isFile) {
                 val text = runCatching { osRelease.readText(Charsets.UTF_8) }.getOrNull().orEmpty()
-                val id = OS_RELEASE_ID.find(text)?.groupValues?.get(1)
-                if (!id.isNullOrBlank()) {
-                    val d = fromId(id)
-                    if (d != UNKNOWN) return d
+                val id = OS_RELEASE_ID.find(text)?.groupValues?.get(1)?.trim()?.lowercase().orEmpty()
+
+                // ID açıkça bir türevi işaret ediyorsa onu kullan.
+                when (id) {
+                    "kali" -> return KALI
+                    "ubuntu" -> return UBUNTU
+                    "alpine" -> return ALPINE
+                    "debian" -> {
+                        // Debian imi taşıyan ama kendini duyuran türev: bazı
+                        // Kali fork'u ID=debian bırakır. PRETTY_NAME/NAME'e
+                        // bakılmazsa apt kaynağı Kali yerine Debian'e yazılır
+                        // ve tigervnc sürümü uyuşmaz.
+                        if (text.contains("kali", ignoreCase = true)) return KALI
+                        if (text.contains("ubuntu", ignoreCase = true)) return UBUNTU
+                        return DEBIAN
+                    }
                 }
-                // Bazı türevler ID=debian bırakır ama PRETTY_NAME'de kendini
-                // duyurur (örn. Kali). İmi metin üzerinden de bakılır.
+
+                // ID yok/bilinmiyor: metin imlerinden çıkar.
                 if (text.contains("kali", ignoreCase = true)) return KALI
                 if (text.contains("ubuntu", ignoreCase = true)) return UBUNTU
                 if (text.contains("debian", ignoreCase = true)) return DEBIAN
+                if (text.contains("alpine", ignoreCase = true)) return ALPINE
+                val fromText = fromId(id)
+                if (fromText != UNKNOWN) return fromText
             }
 
             // 2) Alpine minirootfs imzası
